@@ -260,7 +260,7 @@ echo
 # path that was resolved and the version that binary reported about ITSELF (the
 # loop above refuses any binary whose `--version` disagrees).
 #
-# This replaces a guard that required `reference_mcpp` to equal the `.xlings.json`
+# This replaces a guard that required `reference_mcpp` to equal the `xlings.toml`
 # bootstrap pin. Making the report self-describing removes the drift instead of
 # policing it: a reader never has to hold two files in their head to know what
 # the "old" column is, and the two pins are free to be what they each are.

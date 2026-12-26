@@ -59,9 +59,19 @@ struct Root {
     std::int64_t lastUse = 0;    // seconds since the epoch; 0: unknown
 };
 
+// Makes `root` a link to the directory `target`, with the time of now. Any number of programs may renew one root at
+// once: one renewed by another meanwhile is renewed, and nothing stays beside it.
+std::expected<void, std::string> renew(const std::filesystem::path& target, const std::filesystem::path& root);
+
 // The roots last used more than `olderThan` seconds ago, removed unless
 // `dryRun`.
 std::vector<Root> expire(std::int64_t olderThan, bool dryRun);
+
+// What builds that were cut left beside the roots of `directory`, an owner's: the names that begin with a dot, made
+// more than an hour ago, and a seeding of the owner that was never published. A link among them holds its payload as
+// a root does, and no build renews it. Removed unless `dryRun`; how many there were.
+std::size_t sweep(const std::filesystem::path& directory, bool dryRun);
+std::size_t sweep(bool dryRun);
 
 } // namespace mcpp::provider::roots
 
@@ -149,12 +159,10 @@ std::optional<std::pair<fs::path, fs::path>> components_of(const fs::path& store
     return std::pair{ *rel.begin(), *std::next(rel.begin()) };
 }
 
-// The root of one payload, `<dir>/<storeName>@<version>`, made at `at`: a link
-// relative to the owner's directory, as the specification recommends, which
-// survives a move of the home.
-auto link_root(const fs::path& store, const fs::path& dir, const fs::path& storeName, const fs::path& version,
-               const fs::path& at) {
-    return mcpplibs::os::fs::create_link(store.lexically_relative(dir) / storeName / version, at, true);
+// What the root of one payload names: relative to the owner's directory, as the
+// specification recommends, which survives a move of the home.
+fs::path target_of(const fs::path& store, const fs::path& dir, const fs::path& storeName, const fs::path& version) {
+    return store.lexically_relative(dir) / storeName / version;
 }
 
 fs::path root_name(const fs::path& storeName, const fs::path& version) {
@@ -211,9 +219,52 @@ std::vector<std::string> named_in(std::string_view text, const fs::path& store, 
     return out;
 }
 
+std::expected<void, std::string> renew(const fs::path& target, const fs::path& root) {
+    // Made under a temporary name and renamed over the root, so that its own time is now (xlings, store roots §2).
+    // Windows refuses a rename over a directory's link (measured: `permission denied` on every build after the
+    // first): there the root is moved aside under a name of this program's own, and the link put in its place.
+    auto staged = root.parent_path() / ".";
+    staged += root.filename();
+    staged += std::format(".{:08x}", std::random_device{}());
+    auto aside = staged;
+    aside += ".before";
+    const auto began = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    if (auto made = mcpplibs::os::fs::create_link(target, staged, true); !made)
+        return std::unexpected(made.error().message());
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds{2};
+    auto pause = std::chrono::milliseconds{1};
+    std::error_code ec;
+    std::expected<void, std::string> out;
+    for (;;) {
+        auto placed = mcpplibs::os::fs::rename(staged, root);
+        if (!placed) {
+            fs::rename(root, aside, ec);
+            placed = mcpplibs::os::fs::place(staged, root);
+            if (!placed) fs::rename(aside, root, ec);
+            fs::remove(aside, ec);
+        }
+        if (placed) break;
+        // Another program's root of now is what this one was to make.
+        if (const auto there = mcpplibs::os::fs::stamp_of(root, false); there && seconds_of(there->modified_ns) >= began) break;
+        if (std::chrono::steady_clock::now() + pause > deadline) {
+            out = std::unexpected(placed.error().message());
+            break;
+        }
+        std::this_thread::sleep_for(pause);
+        pause = std::min(pause * 2, std::chrono::milliseconds{50});
+    }
+    fs::remove(staged, ec);
+    return out;
+}
+
+// One thread renews at a time: the legs of a build name the same payloads.
+static std::mutex g_renewing;
+
 void use(const std::vector<std::string>& payloads) {
     const auto s = store();
     if (!s || payloads.empty()) return;
+    const std::lock_guard one(g_renewing);
     const auto dir = directory(*s);
     std::error_code ec;
     fs::create_directories(dir, ec);
@@ -221,27 +272,8 @@ void use(const std::vector<std::string>& payloads) {
         const auto parts = components_of(*s, *s / path_of(p));
         if (!parts || !fs::is_directory(*s / path_of(p), ec)) continue;
         const auto name = root_name(parts->first, parts->second);
-        // Made under a temporary name and exchanged with the root, so that its
-        // own time is now. A rename over a directory's link is refused on
-        // Windows (measured: `permission denied` on every build after the
-        // first), so a present root is exchanged, atomically where the volume
-        // can; the previous root is then removed.
-        auto staged = dir / ".";
-        staged += name;
-        staged += std::format(".{:08x}", std::random_device{}());
-        if (auto made = link_root(*s, dir, parts->first, parts->second, staged); !made) {
-            report_once(made.error().message());
-            return;
-        }
-        const auto root = dir / name;
-        const bool present = fs::symlink_status(root, ec).type() != fs::file_type::not_found;
-        auto placed = present ? mcpplibs::os::fs::exchange(staged, root) : mcpplibs::os::fs::place(staged, root);
-        // Another build placed it in between.
-        if (!placed && !present && placed.error().code == mcpplibs::os::errc::exists)
-            placed = mcpplibs::os::fs::exchange(staged, root);
-        fs::remove(staged, ec);
-        if (!placed) {
-            report_once(placed.error().message());
+        if (auto renewed = renew(target_of(*s, dir, parts->first, parts->second), dir / name); !renewed) {
+            report_once(renewed.error());
             return;
         }
     }
@@ -289,8 +321,8 @@ bool seed() {
     for (const auto& e : mcpp::provider::layout().entries(*s)) {
         const auto parts = components_of(*s, e.dir);
         if (!parts) continue;
-        if (auto made = link_root(*s, dir, parts->first, parts->second,
-                                  staged / root_name(parts->first, parts->second)); !made) {
+        if (auto made = mcpplibs::os::fs::create_link(target_of(*s, dir, parts->first, parts->second),
+                                                      staged / root_name(parts->first, parts->second), true); !made) {
             fs::remove_all(staged, ec);
             report_once(made.error().message());
             return false;
@@ -327,6 +359,39 @@ std::vector<Root> expire(std::int64_t olderThan, bool dryRun) {
     }
     std::ranges::sort(out, {}, &Root::name);
     return out;
+}
+
+std::size_t sweep(const fs::path& directory, bool dryRun) {
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto seeding = "." + utf8_of(directory.filename()) + ".seeding.";
+    std::vector<fs::path> left;
+    for (const auto& [where, prefix] : {std::pair{directory, std::string(".")}, {directory.parent_path(), seeding}}) {
+        std::error_code ec;
+        for (auto it = fs::directory_iterator(where, ec); !ec && it != fs::directory_iterator{}; it.increment(ec)) {
+            const auto made = mcpplibs::os::fs::stamp_of(it->path(), false);
+            if (utf8_of(it->path().filename()).starts_with(prefix) && made && now - seconds_of(made->modified_ns) > 3600)
+                left.push_back(it->path());
+        }
+    }
+    if (dryRun) return left.size();
+    // Each as a name, and never through a link: what a link reaches is the store's. The directories among them, a
+    // seeding and one the library measured the volume in, hold links and files alone.
+    return static_cast<std::size_t>(std::ranges::count_if(left, [&](const fs::path& at) {
+        const auto name = utf8_of(at.filename());
+        std::error_code ec;
+        if (name.starts_with(seeding) || name.starts_with(".os-measure-"))
+            for (const auto& entry : fs::directory_iterator(at, ec)) {
+                std::error_code one;
+                fs::remove(entry.path(), one);
+            }
+        return fs::remove(at, ec);
+    }));
+}
+
+std::size_t sweep(bool dryRun) {
+    const auto s = store();
+    return s ? sweep(directory(*s), dryRun) : 0;
 }
 
 } // namespace mcpp::provider::roots

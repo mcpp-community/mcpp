@@ -1321,7 +1321,10 @@ one. `mcpp::graph_file()` names a JSON document that states the resolved graph:
   engine does not interpret the table. A path in it is resolved by the reader
   against the entry's `manifest_dir`, because only the reader knows which values
   are paths. Older engines ignore the table, so a published package may state
-  it before its consumers upgrade.
+  it before its consumers upgrade. The document holds the tables as they are for
+  the target of the build: one written for that target
+  (`[target.<selector>.package.metadata.<name>]`, 2026.12.26.1+) stands in place
+  of the general one.
 - **The document's content is part of the re-run key.** Editing a dependency's
   `[package.metadata]` re-runs the root program; editing that dependency's
   sources does not.
@@ -1534,7 +1537,7 @@ The running program receives the build context as `MCPP_*` variables
 
 | Variable | Typed reader | Value |
 |---|---|---|
-| `MCPP_TARGET` | `mcpp::target()` | resolved canonical triple (the `--target` triple under cross; the host triple natively) |
+| `MCPP_TARGET` | `mcpp::target()` | resolved canonical triple (the `--target` triple under cross; otherwise the target the toolchain builds for, `x86_64-windows-gnu` for GCC on Windows, or the host triple; [21](21-the-target-triple.md)) |
 | `MCPP_TARGET_OS` *(0.0.100+)* | `mcpp::target_os()` | the target's OS segment (`linux`/`macos`/`windows`) — no need to hand-split `MCPP_TARGET` |
 | `MCPP_TARGET_ARCH` *(0.0.100+)* | `mcpp::target_arch()` | the target's arch segment (GNU spelling: `x86_64`, `aarch64`, …) |
 | `MCPP_TARGET_ENV` *(0.0.100+)* | `mcpp::target_env()` | the target's env segment (`gnu`/`musl`/`msvc`); empty string when the triple has none (macOS) |

@@ -171,6 +171,46 @@ E2E entries{"entries", s::home_fixture, [] {
         expect(fatal(s::count_matching(graph(one.dir()), compile_edges) > 0u)) << "a new dependency version was served from the old entry\n" << s::text(r);
     };
 
+    "1140 a payload packaged again is compiled again, and so is what reads its headers"_test[s::gcc][s::fresh_sandbox] = [] {
+        // A newer packaging revision replaces a version's files under the same path, and an archive's files keep
+        // their times, so only the revision tells. A: the next `mcpp run`, which the fast path would replay, names
+        // the payload and uses the files it has now; B: what was built is replayed after that; C: neither the
+        // package cache nor the unit cache serves a fresh checkout anything of another revision.
+        const s::options home{.where = s::home::inherited};
+        const auto index = s::case_dir() / "local-index";
+        auto lua = descriptor("held", "Packaged again", "src/held.cpp", false);
+        lua.insert(lua.find("        targets ="), "        include_dirs = { \"include\" },\n");
+        s::project app(s::case_dir() / "app", {{"mcpp.toml", consumer("app", "0.1.0", index, "\"local-dev.held\" = \"1.0.0\"")},
+                                               {"src/main.cpp", "#include <cstdio>\n#include <held.h>\nint main() { std::printf(\"library %d, header %d\\n\", held(), HELD); }\n"}});
+        const std::string payload = ".mcpp/.xlings/data/xpkgs/local-dev.held/1.0.0";
+        const auto packaged = [&](int value, int revision) {
+            auto entry = lua;
+            entry.insert(entry.find("sha256 ="), std::format("revision = {},\n                ", revision));
+            s::project(index, {{"pkgs/h/held.lua", entry}});
+            app.write(payload + "/include/held.h", std::format("#pragma once\n#define HELD {}\nint held();\n", value));
+            app.write(payload + "/src/held.cpp", "#include <held.h>\nint held() { return HELD; }\n");
+            app.write(payload + "/.xpkg-install.json", std::format("{{\"revision\": {}}}\n", revision));
+            age(app.at(payload), std::chrono::hours(24 * 30));
+        };
+        const auto run = [&](std::string_view what, std::string_view want) {
+            const auto r = app.mcpp({"run"}, home);
+            expect(fatal(e2e::succeeded(r))) << what << ": " << s::text(r);
+            expect(eq(s::last_line(r.out), std::string(want))) << what << ": " << s::text(r);
+            return s::text(r);
+        };
+        packaged(1, 0);
+        run("the first build", "library 1, header 1");
+        packaged(2, 1);
+        expect(e2e::contains(run("A", "library 2, header 2"), "local-dev.held/1.0.0 was packaged again (revision 1, was 0)"));
+        const auto again = run("B", "library 2, header 2");
+        expect(!e2e::contains(again, "packaged again") && s::no_line(again, "^ *(Compiling|Linking)")) << again;
+        app.remove("target");
+        run("C: revision 1", "library 2, header 2");
+        packaged(1, 0);
+        app.remove("target");
+        run("C: revision 0", "library 1, header 1");
+    };
+
     "174 cache modes and commands"_test[s::gcc][s::fresh_sandbox] = [] {
         // --cache=global|local|off, --no-cache, MCPP_BUILD_CACHE and [build] cache; the fast path
         // honours the mode; cache dir, list, info, verify, gc (by last use), clean.
@@ -461,6 +501,57 @@ E2E entries{"entries", s::home_fixture, [] {
         expect(s::no_line(s::text(r), R"(cache: \S*(upper|lower) 0\.1\.0 not served)")) << "an entry filled against its interfaces was not served\n" << s::text(r);
     };
 
+    "an entry of a module serves where the headers it was compiled with are gone"_test[s::llvm] = [] {
+        // mcpp#1131 item 1 (SPEC-001 §10.4 item 8). A Clang interface names the headers its module
+        // read, and an importer that emits an inline function of one with debug information opens the
+        // file. The package lies in the first project's own store, and the entry that project filled
+        // serves the second one after the first is removed.
+        s::own_home(s::home::inherited);
+        const auto tmp = s::case_dir();
+        s::project(tmp / "index", {{"pkgs/p/point.lua", descriptor("point", "a module over a header", "src/point.cppm", false)}});
+        const auto tree = [&](std::string_view name) {
+            return s::project(tmp / name, {{"mcpp.toml", consumer("app", "0.1.0", tmp / "index", "\"local-dev.point\" = \"1.0.0\"")},
+                                           {"src/main.cpp", "import point;\nint main() {\n    Point p{1, 1};\n    return inside(&p) ? 0 : 1;\n}\n"},
+                                           {".mcpp/.xlings/data/xpkgs/local-dev.point/1.0.0/src/point.h", "#pragma once\nstruct Point { int x, y; };\ninline int inside(const Point* p) { return p->x > 0 && p->y > 0; }\n"},
+                                           {".mcpp/.xlings/data/xpkgs/local-dev.point/1.0.0/src/point.cppm", "module;\n#include \"point.h\"\nexport module point;\nexport using ::Point;\nexport using ::inside;\n"}});
+        };
+        const auto toolchain = "llvm@" + s::llvm_version();
+        auto r = tree("first").mcpp({"run", "--toolchain", toolchain});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        fs::remove_all(tmp / "first");
+        r = tree("second").mcpp({"run", "--toolchain", toolchain});
+        expect(fatal(e2e::succeeded(r))) << "the entry needed a file of the first project\n" << s::text(r);
+        expect(s::has_line(s::text(r), R"(Cached local-dev\.point v1\.0\.0)")) << "the second project did not take the entry\n" << s::text(r);
+    };
+
+    "an entry whose file was cut short is made again"_test[s::gcc] = [] {
+        // mcpp#1132 (SPEC-011 §5.2, item 4). A machine that stopped while an entry was written leaves
+        // an empty file under its name. A second project over the same package compiles it again, with a
+        // word of why, and the entry it writes serves the third.
+        s::own_home(s::home::inherited);
+        const auto tmp = s::case_dir();
+        s::project(tmp / "lib", {{"mcpp.toml", "[package]\nname = \"seven\"\nversion = \"0.1.0\"\n\n[targets.seven]\nkind = \"lib\"\n"},
+                                 {"src/seven.cppm", "export module seven;\nexport int seven_v();\n"},
+                                 {"src/seven.cpp", "module seven;\nint seven_v() { return 7; }\n"}});
+        const auto app = [&](std::string_view name) {
+            return s::project(tmp / name, {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nseven = { path = \"../lib\" }\n"},
+                                           {"src/main.cpp", "import seven;\nint main() { return seven_v() == 7 ? 0 : 1; }\n"}});
+        };
+        auto r = app("one").mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto entries = s::glob(s::case_home(s::home::inherited) / "build-cache/v1/pkg", "*/*seven@0.1.0+path.*/*");
+        expect(fatal(entries.size() == 1)) << "one entry was expected\n" << s::text(r);
+        const auto objects = s::find_files(entries.front() / "obj", R"(.*\.o)");
+        expect(fatal(!objects.empty())) << "the entry holds no object";
+        for (const auto& f : objects) std::ofstream(f, std::ios::binary | std::ios::trunc);
+        r = app("two").mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << "an object with nothing in it was used\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "missing or cut short")) << s::text(r);
+        r = app("three").mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::has_line(s::text(r), R"(Cached \S*seven v0\.1\.0)")) << "the entry was not written again\n" << s::text(r);
+    };
+
     "1029 an unused std module is collected by age"_test = [] {
         // mcpp#874: `cache prune --older-than` and `cache gc --older-than` collect a std module
         // unused for 3 days and keep one used now; `cache gc --max-size 0` keeps std modules.
@@ -495,7 +586,7 @@ E2E entries{"entries", s::home_fixture, [] {
         // Design 2026-11-22 §3.11: A a build records the store's payloads its graph names
         // (`roots.list`) and holds each as a root, a link to the payload; B the store's collection
         // does not list them; C a root no build used for the period is released first, and a dry
-        // run removes nothing.
+        // run removes nothing. (E: 2026.12.26.1.)
         const s::options home{.where = s::home::inherited};
         const auto mcpp_home = s::case_home(s::home::inherited);
         s::project p({{"mcpp.toml", "[package]\nname    = \"held\"\nversion = \"0.1.0\"\n"},
@@ -532,11 +623,19 @@ E2E entries{"entries", s::home_fixture, [] {
         r = p.mcpp({"cache", "gc", "--older-than", "30d", "--dry-run"}, home);
         expect(fatal(e2e::succeeded(r))) << "D: " << s::text(r);
         expect(fatal(s::lacks(s::text(r), "Would release the store's root " + aged.filename().string()))) << "D: " << s::text(r);
+        // E: a link that an interrupted build left beside the roots holds its payload as a root does: it is released.
+        const auto left = roots / ("." + aged.filename().string() + ".0123abcd");
+        fs::create_symlink(fs::read_symlink(aged), left);
+        const auto old = e2e::run({.argv = {"touch", "-h", "-t", "200001010000", left.string()}});
+        r = p.mcpp({"cache", "gc", "--older-than", "3650d", "--dry-run"}, home);
+        fs::remove(left);
+        expect(fatal(e2e::succeeded(old) && e2e::succeeded(r))) << "E: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "that interrupted builds left beside the store's roots"))) << "E: " << s::text(r);
     };
 
     "1158 every build registers its roots, a present root too"_test[s::fresh_sandbox] = [] {
         // Design 2026-11-22 §3.11: a root already present is replaced by the next build's on every
-        // system; a rename over a directory's link is refused on Windows, so it is exchanged.
+        // system; a rename over a directory's link is refused on Windows, so it is moved aside.
         const s::options home{.where = s::home::inherited};
         s::project p({{"mcpp.toml", "[package]\nname    = \"held\"\nversion = \"0.1.0\"\n"},
                       {"src/main.cpp", "import std;\nint main() { std::println(\"held\"); }\n"}});

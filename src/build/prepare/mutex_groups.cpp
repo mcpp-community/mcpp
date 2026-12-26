@@ -439,7 +439,7 @@ struct VoteAccumulator {
 };
 
 void collect_edge_votes(const PrepareState& state,
-                        const InstanceReachability& reach,
+                        InstanceRequests& requests,
                         const GraphEdgeIndex& edgeIdx,
                         std::size_t pkgIndex,
                         bool buildProgramInstance,
@@ -448,12 +448,13 @@ void collect_edge_votes(const PrepareState& state,
                         bool& seedDefault) {
     for (const auto ei : edgeIdx.incomingByDependency[pkgIndex]) {
         const auto& edge = state.dependencyEdges[ei];
-        if (!edge_serves_instance(reach, edge, buildProgramInstance)) continue;
+        if (!requests.has(edge, buildProgramInstance)) continue;
         anyEdge = true;
         if (edge.defaultFeatures) seedDefault = true;
         const auto requester = package_label(state, edge.consumerPackageIndex);
         if (!edge.featureRequestSites.empty()) {
             for (auto const& site : edge.featureRequestSites) {
+                if (!requests.asks(edge, site.feature, buildProgramInstance)) continue;
                 if (auto it = acc.memberToGroup.find(site.feature); it != acc.memberToGroup.end()) {
                     acc.add_vote(it->second, {
                         site.feature, requester, site.table,
@@ -468,6 +469,7 @@ void collect_edge_votes(const PrepareState& state,
             const std::string tbl = edge.buildTable ? "[build-dependencies]"
                 : (edge.devTable ? "[dev-dependencies]" : "[dependencies]");
             for (auto const& f : edge.requestedFeatures) {
+                if (!requests.asks(edge, f, buildProgramInstance)) continue;
                 if (auto it = acc.memberToGroup.find(f); it != acc.memberToGroup.end())
                     acc.add_vote(it->second, {f, requester, tbl, MutexGroupRequestRole::Request});
                 else
@@ -490,7 +492,7 @@ void collect_manifest_decisions(const mcpp::manifest::Manifest& srcManifest,
 
 std::expected<PackageResolutionOutcome, std::string>
 resolve_package_groups(PrepareState& state,
-                       const InstanceReachability& reach,
+                       InstanceRequests& requests,
                        const GraphEdgeIndex& edgeIdx,
                        std::size_t pkgIndex,
                        bool buildProgramInstance,
@@ -534,7 +536,7 @@ resolve_package_groups(PrepareState& state,
                 acc.add_non_group(f);
         }
     } else {
-        collect_edge_votes(state, reach, edgeIdx, pkgIndex, buildProgramInstance,
+        collect_edge_votes(state, requests, edgeIdx, pkgIndex, buildProgramInstance,
                            acc, anyEdge, seedDefault);
         if (!anyEdge) seedDefault = true;
 
@@ -877,6 +879,8 @@ resolve_mutex_groups_round(PrepareState& state, bool buildProgramInstance, bool 
                            bool finalPass) {
     const auto edgeIdx = build_edge_index(state);
     const auto reach = compute_instance_reachability(state, edgeIdx);
+    InstanceRequests requests(state, [&](const DependencyEdge& edge, bool buildProgram) {
+        return edge_serves_instance(reach, edge, buildProgram); });
 
     if (finalPass) {
         if (!buildProgramInstance) {
@@ -904,7 +908,7 @@ resolve_mutex_groups_round(PrepareState& state, bool buildProgramInstance, bool 
         } else {
             if (!reach.target[i]) continue;
         }
-        auto outcome = resolve_package_groups(state, reach, edgeIdx, i, buildProgramInstance, finalPass);
+        auto outcome = resolve_package_groups(state, requests, edgeIdx, i, buildProgramInstance, finalPass);
         if (!outcome) return std::unexpected(outcome.error());
 
         winnersVec[i]  = outcome->winners;

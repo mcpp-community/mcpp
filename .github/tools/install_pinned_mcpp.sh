@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# install_pinned_mcpp.sh — install the bootstrap mcpp that .xlings.json pins,
+# install_pinned_mcpp.sh — install the bootstrap mcpp that xlings.toml pins,
 # and print the resolved binary's path on stdout.
 #
 # WHY THIS EXISTS. Six places bootstrapped mcpp with `xlings install mcpp -y`.
@@ -13,7 +13,7 @@
 #
 # WHAT THIS DOES NOT DO. It does not parse the pin to decide what to install,
 # does not refresh the index, and does not go looking for the binary on disk.
-# `.xlings.json` is xlings' own file and xlings already does all three:
+# `xlings.toml` is xlings' own file and xlings already does all three:
 #
 #     $ xlings install                 # no package name
 #     [xlings] 'mcpp@0.0.108' not in current index; refreshing index...
@@ -38,8 +38,8 @@
 set -euo pipefail
 
 REPO_DIR="${1:-$(pwd)}"
-[ -f "$REPO_DIR/.xlings.json" ] || {
-  echo "FAIL: no .xlings.json at $REPO_DIR" >&2; exit 1; }
+[ -f "$REPO_DIR/xlings.toml" ] || {
+  echo "FAIL: no xlings.toml at $REPO_DIR" >&2; exit 1; }
 
 case "$(uname -s)" in
   MINGW*|MSYS*|CYGWIN*) XL_HOME="${USERPROFILE:-$HOME}"; EXE=".exe" ;;
@@ -73,8 +73,7 @@ XL="$XL_HOME/.xlings/subos/default/bin/xlings${EXE}"
   echo "FAIL: no xlings at $XL_HOME/.xlings/subos/default/bin nor on PATH" >&2
   exit 1; }
 
-PIN=$(grep -oE '"mcpp"[[:space:]]*:[[:space:]]*"[^"]+"' "$REPO_DIR/.xlings.json" \
-      | grep -oE '[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?' | head -1 || true)
+PIN=$(bash "$REPO_DIR/.github/tools/pinned_mcpp.sh" "$REPO_DIR")
 
 # XLINGS FIRST, ITS MIRRORS IN TURN, THE RELEASE LAST. A job's xlings comes from
 # the cache with the index of when the cache was saved, and xlings keeps that
@@ -144,7 +143,7 @@ GOT=$("$MCPP" --version 2>/dev/null | head -1 \
 # Exact comparison: a substring match would let a pin of 0.0.10 be satisfied by
 # a 0.0.109 binary.
 [ -n "$PIN" ] && [ "$GOT" = "$PIN" ] || {
-  echo "FAIL: .xlings.json pins '${PIN:-?}' but the active mcpp is '${GOT:-?}'" >&2
+  echo "FAIL: xlings.toml pins '${PIN:-?}' but the active mcpp is '${GOT:-?}'" >&2
   exit 1; }
 echo "bootstrap mcpp: $MCPP ($GOT)" >&2
 

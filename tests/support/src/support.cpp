@@ -435,6 +435,20 @@ void link_or_copy(const fs::path& from, const fs::path& to) {
     if (ec)
         fs::copy(from, to, fs::copy_options::recursive, ec);
 }
+// AN INDEX OF A CASE'S HOME IS A DIRECTORY OF ITS OWN, whose directories are links to the user's. The provider
+// keeps what it read of an index in the index's directory, with the paths of the home it ran in: through a link
+// to the whole directory each case wrote the user's file, and one that added a package to its index could be
+// answered from what another had read without it.
+void link_index(const fs::path& from, const fs::path& to) {
+    std::error_code ec;
+    if (fs::exists(fs::symlink_status(to, ec))) return;
+    fs::create_directories(to);
+    for (const auto& e : fs::directory_iterator(from, ec)) {
+        const auto name = e.path().filename();
+        if (e.is_directory(ec)) link_or_copy(e.path(), to / name);
+        else if (!name.string().contains(".xlings-index-cache.json")) fs::copy_file(e.path(), to / name, ec);
+    }
+}
 // THE USER'S PAYLOADS ARE UPSTREAMS OF THE CASE'S HOME, NEVER LINKS INTO IT (mcpp#293, design
 // 2026-11-20 §5.10). A link to each payload made the user's store part of the case's: a hook the
 // case's home ran again (gcc's specs, an ELF patch) wrote through the link into the user's
@@ -470,11 +484,14 @@ void name_upstreams(const fs::path& h) {
 void inherit(const fs::path& h, bool whole) {
     const auto user = home_dir();
     std::error_code ec;
-    for (auto name : {"xim-pkgindex", "xim-index-repos"})
-        if (fs::is_directory(user / "registry/data" / name, ec)) {
-            fs::create_directories(h / "registry/data");
-            link_or_copy(user / "registry/data" / name, h / "registry/data" / name);
-        }
+    const auto data = user / "registry/data";
+    if (fs::is_directory(data / "xim-pkgindex", ec)) link_index(data / "xim-pkgindex", h / "registry/data/xim-pkgindex");
+    for (const auto& e : fs::directory_iterator(data / "xim-index-repos", ec)) {
+        const auto to = h / "registry/data/xim-index-repos" / e.path().filename();
+        fs::create_directories(to.parent_path());
+        if (e.is_directory()) link_index(e.path(), to);
+        else fs::copy_file(e.path(), to, fs::copy_options::skip_existing);
+    }
     // NO SUBOS IS COPIED: an install by link registers its programs in the case's own subos, and
     // a copy of the user's, whose links already name them, made that registration fail (measured:
     // `[glibc] failed: declared programs were not registered`).

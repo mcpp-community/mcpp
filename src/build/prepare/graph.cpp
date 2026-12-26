@@ -96,6 +96,16 @@ static void removeLinkFlags(PrepareState& state, const std::vector<std::string>&
         }
 }
 
+void add_link_flags(PrepareState& state, std::size_t p, const std::vector<std::string>& ldflags) {
+        const auto added = normalized_dependency_ldflags(state.packages[p].root, ldflags);
+        for (auto& [key, rec] : state.resolved) {
+            if (rec.depIndex + 1 != p) continue;
+            for (auto const& f : added) state.m->buildConfig.ldflags.push_back(f);
+            rec.linkFlagsAdded.insert(rec.linkFlagsAdded.end(), added.begin(), added.end());
+            return;
+        }
+}
+
 void withdraw_link_flags(PrepareState& state, std::size_t p) {
         for (auto const& [key, rec] : state.resolved)
             if (rec.depIndex + 1 == p) removeLinkFlags(state, rec.linkFlagsAdded);
@@ -142,6 +152,17 @@ static std::string dependencySourceKey(const mcpp::manifest::DependencySpec& s) 
         return spelled;
 }
 
+// A feature that the consumer's feature `by` asks of a dependency
+// (`DependencySpec::askedBy`); one that the entry asks itself stays its own.
+static void ask_by_feature(mcpp::manifest::DependencySpec& spec, const std::string& wanted,
+                           const std::string& by) {
+    const bool had = std::ranges::contains(spec.features, wanted);
+    if (had && !spec.askedBy.contains(wanted)) return;
+    if (!had) spec.features.push_back(wanted);
+    auto& askers = spec.askedBy[wanted];
+    if (!std::ranges::contains(askers, by)) askers.push_back(by);
+}
+
     // Merge a manifest's active feature-deps into its `dependencies` map so the
     // worklist below pulls them like any normal dep. A top-level dep of the same
     // key is never overwritten; deps declared only under a feature appear only
@@ -177,7 +198,11 @@ std::expected<void, std::string> merge_feature_deps_into(
             if (it == pm.featureDeps.end()) continue;
             for (auto const& [k, spec] : it->second) {
                 auto [pos, fresh] = dependencies.try_emplace(k, spec);
-                if (fresh) continue;
+                if (fresh) {
+                    pos->second.broughtBy = {f};
+                    for (auto const& f2 : spec.features) pos->second.askedBy[f2] = {f};
+                    continue;
+                }
                 if (!pos->second.inheritWorkspace && !spec.inheritWorkspace) {
                     const auto inEffect = dependencySourceOf(pos->second);
                     const auto restated = dependencySourceOf(spec);
@@ -210,10 +235,9 @@ std::expected<void, std::string> merge_feature_deps_into(
                     if (std::find(dst.tools.begin(), dst.tools.end(), t)
                         == dst.tools.end())
                         dst.tools.push_back(t);
-                for (auto const& f2 : spec.features)
-                    if (std::find(dst.features.begin(), dst.features.end(), f2)
-                        == dst.features.end())
-                        dst.features.push_back(f2);
+                if (!dst.broughtBy.empty() && !std::ranges::contains(dst.broughtBy, f))
+                    dst.broughtBy.push_back(f);
+                for (auto const& f2 : spec.features) ask_by_feature(dst, f2, f);
                 dst.hostModule = dst.hostModule || spec.hostModule;
                 dst.hostModuleDeclared = dst.hostModuleDeclared || spec.hostModuleDeclared;
                 dst.reexport   = dst.reexport   || spec.reexport;
@@ -252,12 +276,8 @@ static void injectForwards(
             if (skipMutexMembers && is_mutex_group_member(parent, f)) continue;
             auto it = parent.featureForwards.find(f);
             if (it == parent.featureForwards.end()) continue;
-            for (auto const& [depKey, depFeat] : it->second) {
-                if (depKey != childKey) continue;
-                if (std::find(childSpec.features.begin(), childSpec.features.end(),
-                              depFeat) == childSpec.features.end())
-                    childSpec.features.push_back(depFeat);
-            }
+            for (auto const& [depKey, depFeat] : it->second)
+                if (depKey == childKey) ask_by_feature(childSpec, depFeat, f);
         }
 }
 
@@ -1988,6 +2008,7 @@ step4b_finalize_dependency(PrepareState& state, WorklistItemCtx& ctx) {
         if (selectedMember)
             if (auto t = state.memberTargets.find(*selectedMember); t != state.memberTargets.end())
                 for (auto const& target : t->second) ctx.dep_manifest->targets.push_back(target);
+        if (selectedMember) take_library_package_form(*ctx.dep_manifest, state.overrides);
         if (selectedMember) {
             auto& mbc = ctx.dep_manifest->buildConfig;
             mbc.cflags.insert(mbc.cflags.end(), state.profileCflags.begin(),
@@ -2388,11 +2409,18 @@ std::expected<void, std::string> phase4b_graph_worklist(PrepareState& state) {
         auto pushed = step4b_apply_platform(state);
         if (!pushed) return std::unexpected(pushed.error());
         if (auto r = step4b_check_platform_versions(state); !r) return r;
+        // A DEPENDENCY THE PROJECT ASKS PREBUILT, with the package the index names
+        // for it fetched and checked (SPEC-014 §4.11).
+        if (auto r = step4b_prebuilt(state); !r) return r;
+        // A LIBRARY PACKAGE WHOSE IMAGES SERVE THIS TARGET stands in the graph by
+        // what it generated, over a library that opens them (SPEC-014 §6.1).
+        auto imaged = step4b_image_interfaces(state);
+        if (!imaged) return std::unexpected(imaged.error());
         // AND A PACKAGE'S OWN DEFAULTS AFTER THE PLATFORM'S LAYERS (mcpp#911
         // G7): graph > platform > default.
         auto defaulted = step4b_capability_defaults(state);
         if (!defaulted) return std::unexpected(defaulted.error());
-        if (!*pushed && !*defaulted) break;
+        if (!*pushed && !*imaged && !*defaulted) break;
         if (auto r = drain(); !r) return r;
         if (auto r = resolve_mutex_fixed_point(/*buildProgramInstance=*/false, /*finalPass=*/false); !r)
             return r;

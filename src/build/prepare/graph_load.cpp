@@ -723,6 +723,8 @@ struct LoadVersionDepCtx {
     // read), and the one a payload about to be replaced recorded.
     std::optional<int> recipeRevision;
     std::optional<int> reinstallFrom;
+    // The packaging revision of the payload, read before a patched tree made from it stands in its place.
+    std::optional<int> payloadRevision;
 };
 
 // The body of the `readLuaContent` closure the single-function version of
@@ -756,10 +758,11 @@ step4a_find_raw_installed(PrepareState& state, LoadVersionDepCtx& ctx) {
     if (!cfg) return std::nullopt; // already validated once at closure entry
     mcpp::fetcher::Fetcher fetcher(**cfg);
     if (ctx.useProjectEnv) {
-        if (auto p = mcpp::fetcher::Fetcher::install_path_from_project_data(
-                state.projectIndexRoot(), ctx.ns, ctx.shortName, ctx.version)) {
-            return p;
-        }
+        for (auto const& held : state.projectIndexReadRoots())
+            if (auto p = mcpp::fetcher::Fetcher::install_path_from_project_data(
+                    held, ctx.ns, ctx.shortName, ctx.version)) {
+                return p;
+            }
     }
     return fetcher.install_path(ctx.ns, ctx.shortName, ctx.version);
 }
@@ -816,8 +819,7 @@ struct InstallHookScope {
         mcpp::build::BuildProgramEnv hookEnv;
         fill_target_build_env(hookEnv, *state.m, state.tc ? &*state.tc : nullptr,
                               state.cfg_opt ? &*state.cfg_opt : nullptr);
-        hookEnv.targetTriple = state.overrides.target_triple;
-        hookEnv.targetProvider = state.targetChoice.provider;
+        tell_target(hookEnv, state);
         for (auto const& [name, value] : mcpp::build::install_hook_env(hookEnv))
             vars.push_back(std::make_unique<mcpp::invocation::ScopedEnv>(name, value));
     }
@@ -868,7 +870,12 @@ step4a_load_version_dep_locate(PrepareState& state, LoadVersionDepCtx& ctx) {
             if (!ctx.luaContent) return 0;
             for (auto const& e : mcpp::manifest::list_xpkg_version_entries(
                      *ctx.luaContent, *state.targetPlatform))
-                if (e.version == ctx.version) return e.revision;
+                if (e.version == ctx.version) {
+                    state.entryDigests.insert_or_assign({ctx.ns, ctx.shortName, ctx.version}, e.sha256);
+                    if (!e.prebuilt.empty())
+                        state.entryPrebuilts.insert_or_assign({ctx.ns, ctx.shortName, ctx.version}, e.prebuilt);
+                    return e.revision;
+                }
             return 0;
         }();
         ctx.recipeRevision = recipeRevision;
@@ -1317,6 +1324,8 @@ step4a_load_version_dep_read_manifest(PrepareState& state, LoadVersionDepCtx& ct
             loaded.error().format(std::format("dependency '{}'", depName)));
         if (loaded->inlineForm) warn_unknown_xpkg_keys(loaded->manifest, depName);
         std::optional<mcpp::manifest::Manifest> manifest = std::move(loaded->manifest);
+        manifest->package.payloadRevision = std::max(0, ctx.payloadRevision
+            ? *ctx.payloadRevision : mcpp::provider::revision_of(verRoot).value_or(0));
         std::filesystem::path effRoot = loaded->root;
         // The archive this payload unpacks (D12): a path edge inside it names
         // the archive's member, whichever entry's copy it was read from.
@@ -1501,8 +1510,10 @@ std::expected<void, std::string> phase4a_graph_load(PrepareState& state) {
         std::string exact = version;
         while (!exact.empty() && (exact.front() == '=' || exact.front() == ' ')) exact.erase(0, 1);
         const auto qualified = ns.empty() ? shortName : ns + "." + shortName;
+        // One tree per payload it is made from: a newer packaging revision is another.
+        ctx.payloadRevision = mcpp::provider::revision_of(*ctx.installed).value_or(0);
         const auto variant = (*cfg)->metaCacheDir / "src" / qualified
-                           / mcpp::pm::patch::variant_dir_name(exact, digest);
+                           / mcpp::pm::patch::variant_dir_name(exact + revision_suffix(*ctx.payloadRevision), digest);
         // THE PATCH ROOT IS THE PACKAGE'S (mcpp#911 G8): the directory of the
         // manifest its descriptor names, inside the archive, and the edge's
         // `patch_root` below it.

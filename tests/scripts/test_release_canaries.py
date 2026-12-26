@@ -90,6 +90,14 @@ class Unpin(unittest.TestCase):
             self.assertEqual(data["workspace"]["cmake"], "4.0")
             self.assertEqual(data["mirror"], "GLOBAL")
 
+    def test_the_declaration_of_a_project_loses_its_mcpp_alone(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "xlings.toml"
+            path.write_text('# tools\n[dependencies]\nmcpp = "2026.9.28.1"  # the bootstrap\n"xim:cmake" = "4.0"\n',
+                            encoding="utf-8")
+            self.assertEqual(rc.cmd_unpin(d), 0)
+            self.assertEqual(path.read_text(encoding="utf-8"), '# tools\n[dependencies]\n"xim:cmake" = "4.0"\n')
+
 
 class Matrix(unittest.TestCase):
     def test_the_repository_list_is_well_formed(self) -> None:

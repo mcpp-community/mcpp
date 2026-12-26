@@ -39,7 +39,8 @@ bool stands(const std::filesystem::path& home);
 // the operation starts and its recipes' hooks receive, as the out-of-process transport's program
 // would (libxlings' Call::variables); mcpp's own environment is not changed. `shouldStop`, asked as
 // each event is heard, stops the operation between its steps (`libxlings.cancelled`). A capability
-// the library does not offer is an error naming it.
+// the library does not offer is an error naming it. With `at.system`, `install_packages` places the
+// files of the packages for that system where `xlings --system` does, and nothing else is offered.
 int call_lines(const Location& at, std::string_view capability, std::string_view argsJson,
                const std::vector<Variable>& variables,
                const std::function<void(std::string_view line)>& onLine,
@@ -299,6 +300,15 @@ const std::map<std::string, Operation, std::less<>>& operations_() {
     return table;
 }
 
+// The files of packages for another system (`at.system`), in the store of the home of that system beneath
+// this one, where `xlings --system` puts them; nothing of them is registered.
+CallResult files_for_(const Location& at, const libxlings::Scope& s, const json& a, Bridge& b) {
+    const auto dash = at.system.find('-');
+    const libxlings::store::System system{at.system.substr(0, dash),
+                                          dash == std::string::npos ? std::string{} : at.system.substr(dash + 1)};
+    return b.finish(libxlings::store::fetch(s, system, refs_(a), at.home / "systems" / at.system / "data/xpkgs", b.call()));
+}
+
 }  // namespace
 
 bool holds_home(const std::filesystem::path& home) {
@@ -378,8 +388,9 @@ int call_lines(const Location& at, std::string_view capability, std::string_view
     Lines lines{onLine};
     const auto& table = operations_();
     const auto op = table.find(capability);
-    if (op == table.end()) {
-        lines.on_error({"E_UNSUPPORTED", std::format("the in-process provider has no operation '{}'", capability), {}, false});
+    if (op == table.end() || (!at.system.empty() && capability != "install_packages")) {
+        lines.on_error({"E_UNSUPPORTED", std::format("the in-process provider has no operation '{}'{}", capability,
+                                                     at.system.empty() ? "" : " for another system"), {}, false});
         lines.on_result({2, {}});
         return 2;
     }
@@ -392,7 +403,7 @@ int call_lines(const Location& at, std::string_view capability, std::string_view
     auto args = json::parse(argsJson.empty() ? std::string_view("{}") : argsJson, nullptr, false);
     if (!args.is_object()) args = json::object();
     Bridge bridge{.handler = &lines, .shouldStop = shouldStop, .variables = variables};
-    return op->second(*scope, args, bridge).exitCode;
+    return (at.system.empty() ? op->second(*scope, args, bridge) : files_for_(at, *scope, args, bridge)).exitCode;
 }
 
 ProviderInfo info() {

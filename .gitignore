@@ -8,6 +8,8 @@ __pycache__/
 
 # mcpp's per-workspace xlings sandbox + lockfile + diagnostic logs
 /.xlings/
+# xlings.toml states exact releases; a lock made on one platform would carry only that platform
+/xlings.lock
 .sisyphus
 .claude
 mcpp.lock

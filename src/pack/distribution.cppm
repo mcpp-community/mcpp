@@ -13,8 +13,10 @@ export module mcpp.pack.distribution;
 
 import std;
 import mcpp.pack.compress;
+import mcpp.pack.image_interface;    // what an interface lacks
 import mcpp.toolchain.target_rows;  // the system table: `uname -s` words (N20)
 import mcpp.toolchain.platform;     // a system's key in a descriptor (`macosx`)
+import mcpp.manifest.types;         // what a package says of itself
 import mcpplibs.os;
 
 export namespace mcpp::pack::distribution {
@@ -118,11 +120,15 @@ struct File {
     std::string role;    // program | image | library | loader | launcher | resource | metadata
     std::string leg;     // the leg's triple; empty: shared by every leg
     std::string sha256;
+    // The interfaces an image offers to a program that opens it, as the tool
+    // of its platform states them (`acme::Filter`; SPEC-013 §10).
+    std::vector<std::string> provides;
 };
 
 struct Package {
     int                                schema = 1;
     std::string                        name, version;
+    mcpp::manifest::PackageAbout       about;      // `[package] description`, `license`, `repo`
     std::string                        platform;   // "<ns>.<name>@<version>"; empty: none
     std::string                        linkage, mode;
     std::vector<std::string>           legs;       // canonical triples
@@ -149,6 +155,22 @@ struct Package {
     std::string                                     kind;
     std::string                                     builtWithTree;
     std::map<std::string, std::vector<std::string>> legDeps;
+    // The dependencies `deps` cannot name (`<name>@<version>`), and the
+    // targets the package has several legs for (one per C++ library).
+    std::vector<std::string>                        withoutPrebuilt;
+    std::vector<std::string>                        splitLegs;
+    // The interface by which programs of a system use its images (SPEC-014
+    // §6.1): the systems it is complete on and what it lacks elsewhere.
+    struct Interface {
+        std::string                   leg;
+        std::vector<std::string>      completeOn;
+        std::vector<InterfaceAbsence> missing;
+        std::vector<std::pair<std::string, std::string>> leftOut;   // a header, and why it is not in the interface
+        bool operator==(const Interface&) const = default;
+    };
+    std::optional<Interface>                        interface;
+    // The package of the built run-time the package carries (`libokrt-dev@1.0.0`).
+    std::string                                     runtime;
 };
 
 // `runs_on` for `p`, from its legs, the runners it carries (`systems`), its
@@ -159,6 +181,10 @@ struct Package {
 // WebAssembly, Android, iOS or bare-metal package is no program of a system and
 // runs nowhere an index entry could name.
 void compute_runs_on(Package& p, const std::vector<std::string>& runnerHosts, bool runnerAnyArch);
+// The same for one leg of a library: a library of a system serves that one, and an image each system the runner of
+// its platform exists on (`runner`, empty where the platform names none).
+void add_runs_on(Package& p, std::string_view triple, const std::string& runner,
+                 const std::vector<std::string>& runnerHosts);
 
 // The `<os>-<arch>` a triple's program runs on (`linux-x86_64`), or nothing
 // for a target that is no program of Linux, macOS or Windows.
@@ -169,6 +195,7 @@ std::optional<std::string> host_pair_of(std::string_view triple);
 struct Stated {
     std::map<std::string, std::string> role;   // path -> role
     std::map<std::string, std::string> leg;    // path -> leg
+    std::map<std::string, std::vector<std::string>> provides;   // path -> interfaces
 };
 
 // Every file of the tree described, digested, and the document written at
@@ -183,8 +210,14 @@ std::expected<Package, std::string> read(const std::filesystem::path& root);
 // The version of a line `<name> >=<version>` in what a runner's `floor` command answered (SPEC-013 §10); empty when the
 // line has another word there, or there is no such line.
 std::string floor_stated(std::string_view answer, std::string_view name);
+// The interfaces of the lines `provides <interface>` in the same answer: what a program that opens the image finds.
+std::vector<std::string> interfaces_stated(std::string_view answer);
 // The later of two needs of one package; an empty one is met by any runner.
 std::string stricter(std::string a, std::string b);
+
+// What a machine installs for a range of a leg's `requires` (`glibc >=2.38`): the package of the library's name in
+// the index of tools, by the lower bound alone (`xim:glibc@>=2.38`).
+std::string package_for_range(std::string_view range);
 
 // The `<os>-<arch>` directories of `root/libexec/<loader>/`: the systems whose
 // loaders a self-contained tree carries, sorted.
@@ -230,6 +263,9 @@ struct Asset {
     std::string           top;      // the archive's one top-level directory
 };
 
+// A package's description in one line; OTHERWISE where it states none.
+std::string description_line(std::string_view description, std::string otherwise);
+
 // The xim-pkgindex entry (spec 2) of `assets`, fetched from `<urlPrefix>/<file
 // name>`: a tree of images is one asset every system it runs on installs, and its
 // runner is a dependency unless the package carries its loaders; packages of
@@ -237,8 +273,11 @@ struct Asset {
 // in the file name a `${arch}` of one URL. The install moves the archive's
 // one top-level directory into place; the program is registered from its
 // launcher (`bin/<name>`, `bin/<name>.exe` on Windows) or the program itself.
+// `name` is the entry's `package.name` where the index knows the package by
+// another one than its own; empty: its own.
 std::expected<std::string, std::string> xpkg_descriptor(const std::vector<Asset>& assets,
-                                                        std::string_view urlPrefix);
+                                                        std::string_view urlPrefix,
+                                                        std::string_view name = {});
 
 // ─── --merge (SPEC-014 §4.6) ──────────────────────────────────────────────
 
@@ -272,6 +311,7 @@ import mcpp.diag;                 // emit: a note about a package of two legs fo
 import mcpp.libs.path_identity;
 import mcpp.libs.copy;
 import mcpp.xpkg_version;          // the later of two needs of a runner
+import mcpp.pack.manifest_emit;     // a library's manifests, united
 
 namespace mcpp::pack::distribution {
 
@@ -1363,12 +1403,10 @@ std::optional<std::string> host_pair_of(std::string_view triple) {
     return std::format("{}-{}", t->os, t->arch);
 }
 
-// The pairs a package written before `runs_on` existed is taken to run on:
-// every system, every architecture of its images.
-std::vector<std::string> every_pair(const Package& p) {
+// Every system an index entry names, with this architecture.
+std::vector<std::string> every_system(std::string_view arch) {
     std::vector<std::string> every;
-    for (auto system : { "linux", "macos", "windows" })
-        for (auto const& [arch, _] : p.entry) every.push_back(std::format("{}-{}", system, arch));
+    for (auto system : { "linux", "macos", "windows" }) every.push_back(std::format("{}-{}", system, arch));
     return every;
 }
 
@@ -1376,6 +1414,26 @@ std::vector<std::string> every_pair(const Package& p) {
 void add_pairs(std::vector<std::string>& to, std::vector<std::string> const& from) {
     for (auto const& p : from)
         if (std::ranges::find(to, p) == to.end()) to.push_back(p);
+}
+
+// The pairs a package written before `runs_on` existed is taken to run on:
+// every system, every architecture of its images.
+std::vector<std::string> every_pair(const Package& p) {
+    std::vector<std::string> every;
+    for (auto const& arch : p.entry | std::views::keys) add_pairs(every, every_system(arch));
+    return every;
+}
+
+void add_runs_on(Package& p, std::string_view triple, const std::string& runner,
+                 const std::vector<std::string>& runnerHosts) {
+    p.runsOnSet = true;
+    if (auto const own = host_pair_of(triple)) return add_pairs(p.runsOnSelf, { *own });
+    auto const t = mcpp::toolchain::triple::parse(triple);
+    if (!t || runner.empty()) return;
+    auto pairs = every_system(t->arch);
+    if (!runnerHosts.empty())
+        std::erase_if(pairs, [&](std::string const& pair) { return !std::ranges::contains(runnerHosts, pair); });
+    if (!pairs.empty()) add_pairs(p.runsOnWith[runner], pairs);
 }
 
 void compute_runs_on(Package& p, const std::vector<std::string>& runnerHosts, bool runnerAnyArch) {
@@ -1424,6 +1482,23 @@ std::string floor_stated(std::string_view answer, std::string_view name) {
     return {};
 }
 
+std::vector<std::string> interfaces_stated(std::string_view answer) {
+    std::vector<std::string> out;
+    for (auto const line : std::views::split(answer, '\n')) {
+        if (!std::string_view(line).starts_with("provides ")) continue;
+        std::istringstream words{std::string(std::string_view(line))};
+        std::string first, interface;
+        if (words >> first >> interface; !interface.empty() && !std::ranges::contains(out, interface)) out.push_back(interface);
+    }
+    return out;
+}
+
+std::string package_for_range(std::string_view range) {
+    const auto name = range.substr(0, range.find(' '));
+    const auto rest = range.substr(std::min(range.size(), name.size() + 1));
+    return std::format("xim:{}@{}", name, rest.substr(0, rest.find(' ')));
+}
+
 std::string stricter(std::string a, std::string b) {
     const auto version = [](std::string_view need) { return need.substr(std::min(need.size(), need.find(">=") + 2)); };
     if (a.empty() || b.empty()) return a.empty() ? b : a;
@@ -1432,10 +1507,12 @@ std::string stricter(std::string a, std::string b) {
 
 std::string to_json(const Package& p) {
     nlohmann::json files = nlohmann::json::array();
-    for (auto const& f : p.files)
+    for (auto const& f : p.files) {
         files.push_back({{"path", f.path}, {"role", f.role},
                          {"leg", f.leg.empty() ? nlohmann::json(nullptr) : nlohmann::json(f.leg)},
                          {"sha256", f.sha256}});
+        if (!f.provides.empty()) files.back()["provides"] = f.provides;
+    }
     nlohmann::json launch = nlohmann::json::object();
     if (!p.runner.empty()) {
         launch["runner"] = p.runner;
@@ -1451,6 +1528,9 @@ std::string to_json(const Package& p) {
     j["schema"] = p.schema;
     j["name"] = p.name;
     j["version"] = p.version;
+    if (!p.about.description.empty()) j["description"] = p.about.description;
+    if (!p.about.license.empty()) j["license"] = p.about.license;
+    if (!p.about.repo.empty()) j["repo"] = p.about.repo;
     j["platform"] = p.platform.empty() ? nlohmann::json(nullptr) : nlohmann::json(p.platform);
     j["linkage"] = p.linkage;
     j["mode"] = p.mode;
@@ -1465,6 +1545,19 @@ std::string to_json(const Package& p) {
     if (!p.kind.empty()) j["kind"] = p.kind;
     if (!p.builtWithTree.empty()) j["built_with_tree"] = p.builtWithTree;
     if (!p.legDeps.empty()) j["deps"] = p.legDeps;
+    if (!p.withoutPrebuilt.empty()) j["without_prebuilt"] = p.withoutPrebuilt;
+    if (!p.splitLegs.empty()) j["split_legs"] = p.splitLegs;
+    if (p.interface) {
+        auto missing = nlohmann::ordered_json::array();
+        for (auto const& m : p.interface->missing) {
+            missing.push_back({{"name", m.name}, {"at", m.at}, {"why", m.why}});
+            if (!m.systems.empty()) missing.back()["systems"] = m.systems;
+        }
+        j["interface"] = {{"leg", p.interface->leg}, {"complete_on", p.interface->completeOn}, {"missing", missing}};
+        for (auto const& [header, why] : p.interface->leftOut)
+            j["interface"]["left_out"].push_back({{"header", header}, {"why", why}});
+    }
+    if (!p.runtime.empty()) j["runtime"] = p.runtime;
     j["files"] = std::move(files);
     return j.dump(2) + "\n";
 }
@@ -1482,6 +1575,7 @@ std::expected<Package, std::string> describe(const fs::path& root, Package pkg, 
         else f.role = role_of(n.path, n.kind == 'x');
         if (auto l = stated.leg.find(n.path); l != stated.leg.end()) f.leg = l->second;
         else if (pkg.legs.size() == 1 && f.role != "metadata" && f.role != "resource") f.leg = pkg.legs.front();
+        if (auto i = stated.provides.find(n.path); i != stated.provides.end()) f.provides = i->second;
         f.sha256 = sha256_file(root / fs::path(n.path));
         pkg.files.push_back(std::move(f));
     }
@@ -1499,6 +1593,7 @@ std::expected<Package, std::string> read(const fs::path& root) {
         p.schema  = j.value("schema", 0);
         p.name    = j.value("name", std::string{});
         p.version = j.value("version", std::string{});
+        p.about   = { j.value("description", std::string{}), j.value("license", std::string{}), j.value("repo", std::string{}) };
         if (j.contains("platform") && j["platform"].is_string()) p.platform = j["platform"].get<std::string>();
         p.linkage = j.value("linkage", std::string{});
         p.mode    = j.value("mode", std::string{});
@@ -1524,6 +1619,17 @@ std::expected<Package, std::string> read(const fs::path& root) {
         }
         p.kind = j.value("kind", std::string{});
         p.builtWithTree = j.value("built_with_tree", std::string{});
+        p.withoutPrebuilt = j.value("without_prebuilt", std::vector<std::string>{});
+        p.splitLegs = j.value("split_legs", std::vector<std::string>{});
+        if (auto in = j.find("interface"); in != j.end() && in->is_object()) {
+            p.interface.emplace(in->value("leg", std::string{}), in->value("complete_on", std::vector<std::string>{}));
+            for (auto const& m : in->value("missing", nlohmann::json::array()))
+                p.interface->missing.push_back({m.value("name", ""), m.value("at", ""), m.value("why", ""),
+                                                m.value("systems", std::vector<std::string>{})});
+            for (auto const& l : in->value("left_out", nlohmann::json::array()))
+                p.interface->leftOut.emplace_back(l.value("header", ""), l.value("why", ""));
+        }
+        p.runtime = j.value("runtime", std::string{});
         if (j.contains("deps") && j["deps"].is_object())
             for (auto it = j["deps"].begin(); it != j["deps"].end(); ++it)
                 p.legDeps[it.key()] = it.value().get<std::vector<std::string>>();
@@ -1533,6 +1639,7 @@ std::expected<Package, std::string> read(const fs::path& root) {
             x.role = f.value("role", std::string{});
             if (f.contains("leg") && f["leg"].is_string()) x.leg = f["leg"].get<std::string>();
             x.sha256 = f.value("sha256", std::string{});
+            x.provides = f.value("provides", std::vector<std::string>{});
             p.files.push_back(std::move(x));
         }
     } catch (const std::exception& e) {
@@ -1821,6 +1928,14 @@ std::string lua_text(std::string_view s) {
     return out;
 }
 
+// What an entry's `package' says of the package, one key a line; OTHERWISE is said of one without a description.
+std::string about_lua(const mcpp::manifest::PackageAbout& about, std::string otherwise) {
+    auto out = std::format("    description = \"{}\",\n", lua_text(description_line(about.description, std::move(otherwise))));
+    if (!about.license.empty()) out += std::format("    licenses = {{\"{}\"}},\n", lua_text(about.license));
+    if (!about.repo.empty()) out += std::format("    repo = \"{}\",\n", lua_text(about.repo));
+    return out;
+}
+
 std::string lua_list(const std::vector<std::string>& v) {
     std::string out = "{";
     for (std::size_t i = 0; i < v.size(); ++i) out += std::format("{}\"{}\"", i ? ", " : "", lua_text(v[i]));
@@ -1828,6 +1943,17 @@ std::string lua_list(const std::vector<std::string>& v) {
 }
 
 }  // namespace
+
+std::string description_line(std::string_view description, std::string otherwise) {
+    std::string out;
+    for (const char c : description) {
+        const bool gap = c == ' ' || c == '\t' || c == '\r' || c == '\n';
+        if (!gap) out += c;
+        else if (!out.empty() && out.back() != ' ') out += ' ';
+    }
+    if (out.ends_with(' ')) out.pop_back();
+    return out.empty() ? otherwise : out;
+}
 
 std::string archive_directory(const fs::path& archive) {
     const auto name = archive.filename().string();
@@ -1861,9 +1987,10 @@ std::expected<std::string, std::string> archive_suffixes(const std::vector<Asset
 }
 
 // `install()`: the archive's one top-level directory is the package; xim
-// unpacks it beside the downloaded file, which names it. `after` runs in the
-// installed tree before the function answers.
-std::string install_lua(std::string_view exts, std::string_view after = {}) {
+// unpacks it beside the downloaded file, which names it. `runtime`: the images
+// take their run-time from the machine, and the index's library module puts it
+// beside them.
+std::string install_lua(std::string_view exts, bool runtime) {
     return std::format(
         "function install()\n"
         "    -- The archive's one top-level directory is the package; it is named\n"
@@ -1875,139 +2002,183 @@ std::string install_lua(std::string_view exts, std::string_view after = {}) {
         "    if not os.isdir(top) then return false end\n"
         "    os.tryrm(pkginfo.install_dir())\n"
         "    os.mv(top, pkginfo.install_dir())\n"
-        "{}"
-        "    return os.isdir(pkginfo.install_dir())\n"
-        "end\n", exts, after);
+        "    return {}\n"
+        "end\n", exts, runtime ? "library.run_time(\"lib/${arch}\")" : "os.isdir(pkginfo.install_dir())");
 }
 
-// THE ENTRY OF A LIBRARY PACKAGE (design 2026-11-27 §3.3.2, §3.3.3): its
-// address and digest from the archive, the systems and architectures its legs
-// cover, `mcpp = "mcpp.toml"` (the pointer form of a source package's entry;
-// `install()` makes the archive's one directory the install directory, so the
-// manifest is at its root, and a consumer's build reads the rest from it), each leg's run-time
-// lower bounds as `deps`, and the face it shows an environment: the leg's
-// `.pc`, made absolute and declared into the environment's pkg-config view by
-// the index's own two functions, as the index's library recipes do. An index
-// without them is told where the `.pc` is, and the install does not fail.
-// One leg of one asset.
+// THE ENTRY OF A LIBRARY PACKAGE (SPEC-014 §8.1): its address and digest from
+// the archive, the systems and architectures its legs cover,
+// `mcpp = "mcpp.toml"` (the pointer form of a source package's entry: the
+// installed tree's manifest is what a consumer's build reads), its `deps`, and
+// two calls of the index's `xim.pkgindex.library` with the leg each system's
+// environment is shown. What those calls do is the contract of SPEC-014 §8.1.
+// One leg of one asset, at a system and an architecture it serves.
 struct LegOf {
     const Asset* asset = nullptr;
     std::string  triple;
+    bool         image = false;   // what a runner loads: no other build system links it
 };
+using LegsBySystem = std::map<std::string, std::map<std::string, std::vector<LegOf>>>;
 
-std::expected<std::string, std::string> library_descriptor(const std::vector<Asset>& assets,
-                                                           const std::string& prefix) {
-    auto const& first = assets.front().pkg;
-    // system -> arch -> the legs there
-    std::map<std::string, std::map<std::string, std::vector<LegOf>>> legs;
-    std::vector<std::string> archs;
+// The systems a leg of images serves with its architecture: those the runner
+// of its platform exists on, as the package states them (`runs_on.with`).
+std::vector<std::string> served_by_images(const Package& p, std::string_view arch) {
+    auto pairs = every_system(arch);
+    if (p.runsOnSet)
+        std::erase_if(pairs, [&](std::string const& pair) {
+            return std::ranges::none_of(p.runsOnWith | std::views::values, [&](auto const& of) { return std::ranges::contains(of, pair); });
+        });
+    return pairs;
+}
+
+// The legs of the packages by the systems and architectures they serve. An image
+// is the same file in every archive that holds it: a machine that has an archive
+// with a library of its own takes the images from that one, and any other an
+// archive of its system that has them, else the first that has them.
+std::expected<LegsBySystem, std::string> legs_by_system(const std::vector<Asset>& assets) {
+    LegsBySystem out;
+    std::vector<LegOf> images;
+    std::map<std::string, const Asset*, std::less<>> archiveOf;   // system and architecture -> the archive that holds its library
+    std::map<std::string, std::vector<const Asset*>, std::less<>> archivesOf;   // system -> those that hold a library of it
+    const auto split = [](std::string_view pair) { return std::pair{ std::string(pair.substr(0, pair.find('-'))), std::string(pair.substr(pair.find('-') + 1)) }; };
     for (auto const& a : assets) {
         if (a.pkg.kind != "library")
             return std::unexpected(std::format("{} is a program's package and {} a library's: one entry "
                                                "describes one package", a.file.filename().string(),
                                                assets.front().file.filename().string()));
         for (auto const& triple : a.pkg.legs) {
-            const auto pair = host_pair_of(triple);
-            if (!pair)
-                return std::unexpected(std::format("{} holds a leg for {}, which is no system an index entry "
-                                                   "installs on", a.file.filename().string(), triple));
-            const auto dash = pair->find('-');
-            const auto system = pair->substr(0, dash), arch = pair->substr(dash + 1);
-            legs[system][arch].push_back(LegOf{&a, triple});
-            if (std::ranges::find(archs, arch) == archs.end()) archs.push_back(arch);
+            auto const parsed = mcpp::toolchain::triple::parse(triple);
+            if (auto const pair = host_pair_of(triple)) {
+                const auto [system, arch] = split(*pair);
+                out[system][arch].push_back({&a, triple});
+                archiveOf.try_emplace(*pair, &a);
+                archivesOf[system].push_back(&a);
+            }
+            else if (parsed && parsed->loader_supplies_os()) images.push_back({&a, triple, true});
+            else return std::unexpected(std::format("{} holds a leg for {}, which is no system an index entry "
+                                                    "installs on", a.file.filename().string(), triple));
         }
     }
+    const auto holds = [](const Asset* a, const std::string& triple) { return std::ranges::contains(a->pkg.legs, triple); };
+    const auto archive_of = [&](const std::string& pair, const LegOf& leg) {
+        if (const auto own = archiveOf.find(pair); own != archiveOf.end()) return own->second;
+        for (const auto* a : archivesOf[split(pair).first])
+            if (holds(a, leg.triple)) return a;
+        return std::ranges::find(images, leg.triple, &LegOf::triple)->asset;
+    };
+    for (auto const& leg : images)
+        for (auto const& pair : served_by_images(leg.asset->pkg, mcpp::toolchain::triple::parse(leg.triple)->arch)) {
+            const auto [system, arch] = split(pair);
+            const auto* from = archive_of(pair, leg);
+            if (from == leg.asset) out[system][arch].push_back(leg);
+            else if (!holds(from, leg.triple))
+                return std::unexpected(std::format(
+                    "{} holds the package of {}, and {} its images for {}: an entry names one archive for a system "
+                    "and an architecture, so pack the legs of both into one (mcpp pack --target ... --target {})",
+                    from->file.filename().string(), pair, leg.asset->file.filename().string(), leg.triple, leg.triple));
+        }
+    return out;
+}
+
+// What an entry needs of other packages, each once: of two lower bounds, which the legs of two architectures state,
+// the stricter.
+struct Needs {
+    std::map<std::string, std::string> by;   // the package, or the whole need where it states no lower bound -> the need
+
+    void add(const std::string& need) {
+        const auto [at, added] = by.try_emplace(need.substr(0, need.find("@>=")), need);
+        if (!added) at->second = stricter(at->second, need);
+    }
+    std::string lua() const {
+        std::string out;
+        for (auto const& need : by | std::views::values) out += std::format("{}\"{}\"", out.empty() ? "" : ", ", lua_text(need));
+        return out;
+    }
+};
+
+std::expected<std::string, std::string> library_descriptor(const std::vector<Asset>& assets,
+                                                           const std::string& prefix) {
+    auto const& first = assets.front().pkg;
+    const auto found = legs_by_system(assets);
+    if (!found) return std::unexpected(found.error());
+    auto const& legs = *found;
+    if (legs.empty())
+        return std::unexpected(std::format("{} serves no system an index entry names (mcpp-package.json runs_on "
+                                           "is empty)", assets.front().file.filename().string()));
+    std::vector<std::string> archs;
+    for (auto const& arch : legs | std::views::values | std::views::join | std::views::keys)
+        if (!std::ranges::contains(archs, arch)) archs.push_back(arch);
     std::ranges::sort(archs);
-    auto exts = archive_suffixes(assets);
-    if (!exts) return std::unexpected(exts.error());
-    // Two legs for one system and architecture (two C libraries, two ABIs):
-    // the entry describes the package for mcpp and shows the environment no
-    // `.pc` and no `.cps`, as it cannot tell which leg a machine takes.
-    bool twoLegs = false;
-    std::string blocks, pcDirs, cpsDirs;
-    std::set<std::string> pcSeen;
+    // The index's library module finds the directory by the archive's name.
+    if (auto exts = archive_suffixes(assets); !exts) return std::unexpected(exts.error());
+    // Two legs for one system and architecture (two C libraries, two C++
+    // libraries): the entry cannot tell which one a machine takes, and names
+    // none for its environment.
+    std::string blocks, shown;
+    std::set<std::string> without;
     for (auto const& [system, byArch] : legs) {
-        std::string tmpl, shas;
-        std::set<std::string> deps;
+        // The archive of each architecture, and its name with the architecture left open.
+        std::vector<std::tuple<std::string, std::string, const Asset*>> archives;
+        Needs deps;
         for (auto const& [arch, here] : byArch) {
             std::vector<const Asset*> files;
             for (auto const& leg : here) {
                 if (std::ranges::find(files, leg.asset) == files.end()) files.push_back(leg.asset);
+                without.insert(leg.asset->pkg.withoutPrebuilt.begin(), leg.asset->pkg.withoutPrebuilt.end());
                 if (auto it = leg.asset->pkg.legDeps.find(leg.triple); it != leg.asset->pkg.legDeps.end())
-                    deps.insert(it->second.begin(), it->second.end());
-                if (pcSeen.insert(leg.triple).second) {
-                    pcDirs += std::format("{}\"lib/{}/pkgconfig\"", pcDirs.empty() ? "" : ", ", lua_text(leg.triple));
-                    cpsDirs += std::format("{}\"lib/{}/cps\"", cpsDirs.empty() ? "" : ", ", lua_text(leg.triple));
-                }
+                    std::ranges::for_each(it->second, [&](auto const& need) { deps.add(need); });
             }
-            if (here.size() > 1) {
-                twoLegs = true;
+            // What an environment is shown is the library of its own system, where the package has one.
+            std::vector<LegOf> own;
+            std::ranges::copy_if(here, std::back_inserter(own), [](const LegOf& leg) { return !leg.image; });
+            if (own.size() > 1 || (own.size() == 1 && std::ranges::contains(own.front().asset->pkg.splitLegs, own.front().triple))) {
                 std::string named;
-                for (auto const& leg : here) named += (named.empty() ? "" : " and ") + leg.triple;
+                for (auto const& leg : own) named += (named.empty() ? "" : " and ") + leg.triple;
                 mcpp::diag::note("emit/two-legs-for-one-system", std::format(
                     "{} has two legs for {}-{} ({}): the entry shows the environment no .pc or .cps, as it cannot "
                     "tell which leg a machine takes; publish one package for each ABI",
                     first.name, system, arch, named));
+            } else if (!own.empty()) {
+                shown += std::format("{}[\"{}-{}\"] = \"lib/{}\"", shown.empty() ? "" : ", ",
+                    mcpp::toolchain::platform::xpkg_platform_key_for(system).value_or(system), lua_text(arch),
+                    lua_text(own.front().triple));
             }
             if (files.size() > 1)
                 return std::unexpected(std::format("two packages hold a leg for {}-{}: an entry names one "
                                                    "archive for a system and an architecture", system, arch));
-            const auto* a = files.front();
-            auto name = a->file.filename().string();
+            auto name = files.front()->file.filename().string();
             if (auto at = name.find(arch); at != std::string::npos) name.replace(at, arch.size(), "${arch}");
-            if (!tmpl.empty() && tmpl != name && byArch.size() > 1 && name.find("${arch}") == std::string::npos)
-                return std::unexpected(std::format("the {} packages' names differ beyond the architecture "
-                                                   "({} and {})", system, tmpl, name));
-            tmpl = name;
-            shas += std::format("                    [\"{}\"] = \"{}\",\n", lua_text(arch), lua_text(a->sha256));
+            archives.emplace_back(arch, name, files.front());
         }
-        std::string depText;
-        for (auto const& d : deps) depText += std::format("{}\"{}\"", depText.empty() ? "" : ", ", lua_text(d));
+        // One address where the names differ by the architecture alone; else one for each architecture, as where a
+        // system takes the images of an architecture from another system's archive.
+        const auto& tmpl = std::get<1>(archives.front());
+        const bool one = std::ranges::all_of(archives, [&](auto const& of) { return std::get<1>(of) == tmpl; });
+        std::string where;
+        for (auto const& [arch, name, a] : archives)
+            where += one ? std::format("                    [\"{}\"] = \"{}\",\n", lua_text(arch), lua_text(a->sha256))
+                         : std::format("                [\"{}\"] = {{\n                    url = \"{}/{}\",\n"
+                                       "                    sha256 = \"{}\",\n                }},\n",
+                                       lua_text(arch), lua_text(prefix), lua_text(a->file.filename().string()), lua_text(a->sha256));
+        if (one) where = std::format("                url = \"{}/{}\",\n                sha256 = {{\n{}                }},\n",
+                                     lua_text(prefix), lua_text(tmpl), where);
+        const auto depText = deps.lua();
         blocks += std::format(
             "        {} = {{\n"
             "            [\"latest\"] = {{ ref = \"{}\" }},\n"
-            "            [\"{}\"] = {{\n                url = \"{}/{}\",\n                sha256 = {{\n{}"
-            "                }},\n{}            }},\n"
+            "            [\"{}\"] = {{\n{}{}            }},\n"
             "        }},\n",
             mcpp::toolchain::platform::xpkg_platform_key_for(system).value_or(system), lua_text(first.version),
-            lua_text(first.version),
-            lua_text(prefix), lua_text(tmpl), shas,
+            lua_text(first.version), where,
             depText.empty() ? std::string{} : std::format("                deps = {{ {} }},\n", depText));
     }
-    // The leg's descriptions for other build systems, found by the directory
-    // the leg has: the `.pc` made absolute and declared into the environment's
-    // pkg-config view, the `.cps` given its absolute `prefix` and declared into
-    // the environment's `usr/lib/cps/` (design 2026-11-27 §3.12.2 five), each by
-    // the index's own functions when it has them.
-    auto find = [](std::string_view var, const std::string& dirs) {
-        return std::format(
-            "    local {0} = nil\n"
-            "    for _, rel in ipairs({{ {1} }}) do\n"
-            "        if os.isdir(path.join(pkginfo.install_dir(), rel)) then {0} = rel break end\n"
-            "    end\n", var, dirs);
-    };
-    const bool describes = !twoLegs && !pcDirs.empty();
-    const std::string sysrootImport = "    local ok, sysroot = pcall(import, \"xim.pkgindex.sysroot\")\n";
-    const std::string relocate = !describes ? std::string{} : find("pcdir", pcDirs) + find("cpsdir", cpsDirs)
-        + sysrootImport +
-        "    if pcdir and ok and sysroot and sysroot.relocate_pkgconfig then\n"
-        "        sysroot.relocate_pkgconfig(pkginfo.install_dir(), pcdir)\n"
-        "    end\n"
-        "    if cpsdir and ok and sysroot and sysroot.relocate_cps then\n"
-        "        sysroot.relocate_cps(pkginfo.install_dir(), cpsdir)\n"
-        "    end\n";
-    const std::string declare = !describes ? std::string{} : find("pcdir", pcDirs) + find("cpsdir", cpsDirs)
-        + sysrootImport +
-        "    if pcdir and ok and sysroot and sysroot.declare_pkgconfig then\n"
-        "        sysroot.declare_pkgconfig(pkginfo.install_dir(), pcdir, package.name .. \"@\" .. pkginfo.version())\n"
-        "    elseif pcdir then\n"
-        "        print(package.name .. \": its pkg-config description is in \" .. path.join(pkginfo.install_dir(), pcdir))\n"
-        "    end\n"
-        "    if cpsdir and ok and sysroot and sysroot.declare_cps then\n"
-        "        sysroot.declare_cps(pkginfo.install_dir(), cpsdir, package.name .. \"@\" .. pkginfo.version())\n"
-        "    elseif cpsdir then\n"
-        "        print(package.name .. \": its CPS description is in \" .. path.join(pkginfo.install_dir(), cpsdir))\n"
-        "    end\n";
+    if (!without.empty()) {
+        std::string named;
+        for (auto const& name : without) named += (named.empty() ? "" : ", ") + name;
+        mcpp::diag::note("emit/no-prebuilt-dependency", std::format(
+            "{} depends on {}, whose index entry names no prebuilt package: `deps` does not list it, and a "
+            "build without mcpp has to provide it", first.name, named));
+    }
     return std::format(
         "-- Generated by `mcpp emit xpkg --package` from the packages' mcpp-package.json\n"
         "-- (SPEC-014 §8): a library package. mcpp consumers read `mcpp`; the ABI tag\n"
@@ -2015,30 +2186,43 @@ std::expected<std::string, std::string> library_descriptor(const std::vector<Ass
         "package = {{\n"
         "    spec = \"2\",\n"
         "    name = \"{0}\",\n"
-        "    description = \"{0} {1}, a library package written by mcpp pack\",\n"
+        "{1}"
         "    type = \"package\",\n"
         "    archs = {2},\n"
         "    mcpp = \"mcpp.toml\",\n"
         "    xpm = {{\n{3}    }},\n"
         "}}\n\n"
-        "import(\"xim.libxpkg.pkginfo\")\n\n"
+        "import(\"xim.pkgindex.library\")\n\n"
         "{4}\n"
+        "function install()\n"
+        "    return library.install(legs)\n"
+        "end\n\n"
         "function config()\n"
-        "{5}"
-        "    return true\n"
+        "    return library.config(legs)\n"
         "end\n\n"
         "function uninstall()\n"
         "    return true\n"
         "end\n",
-        lua_text(first.name), lua_text(first.version), lua_list(archs), blocks,
-        install_lua(*exts, relocate), declare);
+        lua_text(first.name),
+        about_lua(first.about, std::format("{} {}, a library package written by mcpp pack", first.name, first.version)),
+        lua_list(archs), blocks,
+        shown.empty() ? std::string("-- no environment is shown a .pc or .cps: other build systems link no leg of this package\n"
+                                    "local legs = {}\n")
+                      : std::format("-- the leg whose .pc and .cps an environment of each system is shown\n"
+                                    "local legs = {{ {} }}\n", shown));
 }
 
 } // namespace
 
 std::expected<std::string, std::string> xpkg_descriptor(const std::vector<Asset>& assets,
-                                                        std::string_view urlPrefix) {
+                                                        std::string_view urlPrefix,
+                                                        std::string_view name) {
     if (assets.empty()) return std::unexpected(std::string("no package to describe"));
+    if (!name.empty()) {
+        auto named = assets;
+        for (auto& a : named) a.pkg.name = name;
+        return xpkg_descriptor(named, urlPrefix);
+    }
     auto const& first = assets.front().pkg;
     std::string prefix(urlPrefix);
     while (!prefix.empty() && prefix.back() == '/') prefix.pop_back();
@@ -2078,9 +2262,13 @@ std::expected<std::string, std::string> xpkg_descriptor(const std::vector<Asset>
         // design 2026-12-11 §7.7). Where the package says which release of its
         // runner the images need, the entry requires that one (`runner = ...`,
         // then in deps too): a host whose own is older starts them through the
-        // one it installs.
-        const std::string deps = first.needs.empty() ? std::string()
-            : std::format("            deps = {{ \"{}\" }},\n", lua_text(first.needs));
+        // one it installs. A run-time the package leaves to the machine is
+        // required the same way.
+        Needs required;
+        if (!first.needs.empty()) required.add(first.needs);
+        for (auto const& dep : first.legDeps | std::views::values | std::views::join) required.add(dep);
+        const auto named = required.lua();
+        const std::string deps = named.empty() ? std::string() : std::format("            deps = {{ {} }},\n", named);
         for (auto [system, key] : { std::pair{"linux", "linux"}, std::pair{"macos", "macosx"},
                                     std::pair{"windows", "windows"} }) {
             std::vector<std::string> systemArchs;
@@ -2197,41 +2385,89 @@ std::expected<std::string, std::string> xpkg_descriptor(const std::vector<Asset>
     // every system, architecture and later version of the entry.
     auto exts = archive_suffixes(assets);
     if (!exts) return std::unexpected(exts.error());
+    const bool runtime = tree && !first.legDeps.empty();
     return std::format(
         "-- Generated by `mcpp emit xpkg --package` from the packages' mcpp-package.json\n"
         "-- (SPEC-014 §8).\n"
         "package = {{\n"
         "    spec = \"2\",\n"
         "    name = \"{0}\",\n"
-        "    description = \"{8} {1}{2}\",\n"
+        "{1}"
         "    type = \"package\",\n"
-        "    archs = {3},\n"
+        "    archs = {2},\n"
         "    programs = {{\"{0}\"}},\n"
         "    xvm_enable = true,\n"
-        "    xpm = {{\n{4}    }},\n"
+        "    xpm = {{\n{3}    }},\n"
         "}}\n\n"
         "import(\"xim.libxpkg.pkginfo\")\n"
-        "import(\"xim.libxpkg.xvm\")\n\n"
-        "{5}\n"
+        "import(\"xim.libxpkg.xvm\")\n"
+        "{7}\n"
+        "{4}\n"
         "function config()\n"
-        "{9}"
-        "{10}"
+        "{5}"
+        "{6}"
         "    return true\n"
         "end\n\n"
         "function uninstall()\n"
         "    xvm.remove(\"{0}\")\n"
         "    return true\n"
         "end\n",
-        lua_text(command), lua_text(first.version),
-        tree ? std::format(", one package for every system ({})", lua_text(first.platform)) : std::string(),
-        lua_list(archs), xpm, install_lua(*exts), bindir, alias, lua_text(first.name), bindirs,
+        lua_text(command),
+        about_lua(first.about, std::format("{} {}{}", first.name, first.version,
+            tree ? std::format(", one package for every system ({})", first.platform) : std::string())),
+        lua_list(archs), xpm, install_lua(*exts, runtime), bindirs,
         tree ? std::format("    xvm.add(\"{}\", {{ file = \"{}\", format = \"ok\"{} }})\n", lua_text(command), lua_text(image),
                            first.needs.empty() ? std::string() : std::format(", runner = \"{}\"", lua_text(first.needs)))
              : std::format("    local opts = {{ bindir = path.join(pkginfo.install_dir(), {}) }}\n    {}xvm.add(\"{}\", opts)\n",
-                           bindir, alias, lua_text(command)));
+                           bindir, alias, lua_text(command)),
+        runtime ? "import(\"xim.pkgindex.library\")\n" : "");
 }
 
 // ─── --merge ──────────────────────────────────────────────────────────────
+
+namespace {
+
+// What two library packages state of the same thing, where one value is to hold both: an absent one is none.
+template <class T>
+bool unite_one(T& into, const T& from) {
+    if (from == T{}) return true;
+    if (into == T{}) into = from;
+    return into == from;
+}
+
+// The facts a library's mcpp-package.json states beside its files (SPEC-014 §4.5), united into MERGED, which
+// starts as the first input's.
+std::expected<void, std::string> unite_library(Package& merged, const Package& pkg,
+                                               const std::filesystem::path& first,
+                                               const std::filesystem::path& input) {
+    auto differ = [&](std::string_view what) {
+        return std::unexpected(std::format("--merge: {} and {} state different {}", first.string(),
+                                           input.string(), what));
+    };
+    for (auto const& [leg, deps] : pkg.legDeps)
+        if (auto [at, added] = merged.legDeps.try_emplace(leg, deps); !added && at->second != deps)
+            return differ(std::format("run-time dependencies (deps) of the leg {}", leg));
+    for (auto const& d : pkg.withoutPrebuilt)
+        if (!std::ranges::contains(merged.withoutPrebuilt, d)) merged.withoutPrebuilt.push_back(d);
+    for (auto const& t : pkg.splitLegs)
+        if (!std::ranges::contains(merged.splitLegs, t)) merged.splitLegs.push_back(t);
+    if (!unite_one(merged.interface, pkg.interface)) return differ("interfaces for a program of a system");
+    if (!unite_one(merged.runtime, pkg.runtime)) return differ("run-time packages they carry");
+    if (!unite_one(merged.builtWithTree, pkg.builtWithTree)) return differ("toolchain trees they were built with");
+    if (!unite_one(merged.runner, pkg.runner)) return differ("runners");
+    if (!unite_one(merged.argv0, pkg.argv0)) return differ("runner argv0 words");
+    return {};
+}
+
+// A file two library packages hold with different bytes, named for what it is.
+std::string library_conflict(std::string_view path, std::string_view a, std::string_view b) {
+    const auto what = path.starts_with("lib/") ? "one leg with different bytes"
+                    : path.starts_with("include") || path.starts_with("interface") ? "two different interfaces"
+                    : path.starts_with("share/licenses/") ? "different license texts" : "different files";
+    return std::format("--merge: {} and {} hold {}: '{}'", a, b, what, path);
+}
+
+}  // namespace
 
 namespace {
 
@@ -2292,7 +2528,7 @@ std::expected<fs::path, std::string> merge(const MergeRequest& req) {
                                "has '{}'", req.inputs.front().string(), field, a, req.inputs[i].string(), b);
         };
         for (auto r : { differ("name", first.name, p.name), differ("version", first.version, p.version),
-                        differ("platform", first.platform, p.platform),
+                        differ("kind", first.kind, p.kind), differ("platform", first.platform, p.platform),
                         differ("linkage", first.linkage, p.linkage), differ("mode", first.mode, p.mode) })
             if (r) return std::unexpected(*r);
     }
@@ -2378,6 +2614,10 @@ std::expected<fs::path, std::string> merge(const MergeRequest& req) {
     merged.runsOnWith.clear();
     merged.runsOnSet = false;
     merged.entry.clear();
+    // A library package's manifest states each of its legs, so the inputs' manifests differ and are united
+    // rather than compared (SPEC-014 §4.6).
+    const bool library = first.kind == "library";
+    std::vector<std::pair<std::string, std::string>> manifests;   // input, text
     Stated stated;
     std::map<std::string, std::pair<std::string, std::string>> seen;   // path -> (digest, input)
     std::string launcherName;
@@ -2397,6 +2637,9 @@ std::expected<fs::path, std::string> merge(const MergeRequest& req) {
         merged.runsOnSet = merged.runsOnSet || pkg.runsOnSet;
         for (auto const& [arch, e] : pkg.entry) merged.entry[arch] = e;
         merged.needs = stricter(std::move(merged.needs), pkg.needs);
+        if (library)
+            if (auto u = unite_library(merged, pkg, req.inputs.front(), req.inputs[i]); !u)
+                return std::unexpected(u.error());
         // Each file as it is, not as its package says: a file changed after the
         // package was written is refused, and two inputs agree on a file when
         // its bytes do.
@@ -2416,7 +2659,17 @@ std::expected<fs::path, std::string> merge(const MergeRequest& req) {
                     "--merge: '{}' in {} has sha256 {}, and its {} states {}", f.path,
                     req.inputs[i].string(), digest.empty() ? std::string("(no such file)") : digest, kFileName,
                     f.sha256));
+            if (library && f.path == "mcpp.toml") {
+                auto text = slurp(root / f.path);
+                if (!text) return std::unexpected(std::format("cannot read '{}' of {}", f.path,
+                                                              req.inputs[i].string()));
+                manifests.emplace_back(req.inputs[i].string(), std::move(*text));
+                stated.role[f.path] = f.role;
+                continue;
+            }
             if (auto it = seen.find(f.path); it != seen.end()) {
+                if (it->second.first != digest && library)
+                    return std::unexpected(library_conflict(f.path, it->second.second, req.inputs[i].string()));
                 if (it->second.first != digest)
                     return std::unexpected(std::format(
                         "--merge: '{}' is in {} with sha256 {} and in {} with sha256 {}; one package "
@@ -2427,17 +2680,33 @@ std::expected<fs::path, std::string> merge(const MergeRequest& req) {
             seen[f.path] = {digest, req.inputs[i].string()};
             stated.role[f.path] = f.role;
             if (!f.leg.empty()) stated.leg[f.path] = f.leg;
+            if (!f.provides.empty()) stated.provides[f.path] = f.provides;
             fs::create_directories((out / f.path).parent_path(), ec);
             ec = mcpp::libs::copy::file(root / f.path, out / f.path);
             if (ec) return std::unexpected(std::format("cannot copy '{}': {}", f.path, ec.message()));
         }
     }
+    if (library) {
+        auto text = mcpp::pack::merge_package_manifests(manifests);
+        if (!text) return std::unexpected(text.error());
+        if (!spit(out / "mcpp.toml", *text))
+            return std::unexpected(std::format("cannot write '{}'", (out / "mcpp.toml").string()));
+        std::ranges::sort(merged.withoutPrebuilt);
+        std::ranges::sort(merged.splitLegs);
+    }
+    // Of a library only the files under `lib/` belong to a leg; a one-leg input names its leg for the files
+    // every leg shares as well.
+    if (library) std::erase_if(stated.leg, [](auto const& kv) { return !kv.first.starts_with("lib/"); });
     std::ranges::sort(merged.legs);
     std::ranges::sort(merged.systems);
     std::ranges::sort(merged.runsOnSelf);
+    // A program runs a pair either by itself or with a runner; a library's system leg and its images both serve
+    // one (SPEC-014 §4.7).
     for (auto& [r, pairs] : merged.runsOnWith) {
         std::ranges::sort(pairs);
-        std::erase_if(pairs, [&](std::string const& h) { return std::ranges::find(merged.runsOnSelf, h) != merged.runsOnSelf.end(); });
+        std::erase_if(pairs, [&](std::string const& h) {
+            return !library && std::ranges::find(merged.runsOnSelf, h) != merged.runsOnSelf.end();
+        });
     }
     std::erase_if(merged.runsOnWith, [](auto const& kv) { return kv.second.empty(); });
     merged.runsOnSet = true;

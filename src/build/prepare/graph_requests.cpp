@@ -121,7 +121,8 @@ static std::expected<cfgpred::Ctx, std::string> host_row(PrepareState& state) {
             return cfgpred::context_for(state.hostPlatformTarget,
                                         state.hostPlatformSel.ref.spec.shortName);
     }
-    return cfgpred::context_for(mcpp::toolchain::triple::host_triple().str());
+    // A build that requests no target compiles its programs with its own toolchain, and for that one's target.
+    return cfgpred::context_for(toolchain_target(state).value_or(mcpp::toolchain::triple::host_triple()).str());
 }
 
 // One of a package's dependency tables as the host row reads it. The stored

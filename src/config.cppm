@@ -407,6 +407,7 @@ import mcpp.manifest.platform_toml;
 import mcpp.provider.roots;
 import mcpplibs.os.windows;
 import mcpplibs.os.env;
+import mcpplibs.os.fs;
 import mcpp.invocation;
 import mcpp.effects;
 import mcpp.home.files;
@@ -787,6 +788,17 @@ std::string describe_index_repo(const IndexRepo& r) {
     return std::format("{} -> {} ([index.repos.{}] in config.toml)", r.name, r.url, r.name);
 }
 
+// What the line of a changed table adds where the home holds data of that index: they are of the source stated
+// before, and a refresh replaces them. A home without data fetches them from where the table says.
+std::string_view read_after_refresh(const GlobalConfig& cfg, const mcpp::provider::Provider& provider,
+                                    std::string_view name) {
+    std::error_code ec;
+    const bool held = mcpp::provider::layout().is_provider_index(name)
+        ? provider.official_index_status(0).present
+        : std::filesystem::exists(cfg.mcppHome / "indices" / name / "pkgs", ec);
+    return held ? ", read from the next `mcpp index update` on" : "";
+}
+
 // The tables stated, by name; a record an earlier mcpp wrote kept `{previous, written}`.
 nlohmann::json stated_tables(const std::filesystem::path& registry) {
     auto record = read_json_file(index_override_record(registry)).value_or(nlohmann::json::object());
@@ -871,13 +883,14 @@ void state_registry(const GlobalConfig& cfg, std::string_view initialMirror, boo
         if (r.name == "mcpplibs" && r.url == kMcpplibsIndexUrl) continue;  // the default
         now[r.name] = index_repo_entry(r);
         if (!quiet && (!before.contains(r.name) || before[r.name] != now[r.name]))
-            print_status("Index", describe_index_repo(r));
+            print_status("Index", std::format("{}{}", describe_index_repo(r), read_after_refresh(cfg, *provider, r.name)));
     }
     if (!quiet)
         for (auto it = before.begin(); it != before.end(); ++it)
             if (!now.contains(it.key()))
                 print_status("Index", std::format("{} is no longer redirected (its [index.repos.{}] table is no "
-                                                  "longer in config.toml)", it.key(), it.key()));
+                                                  "longer in config.toml){}", it.key(), it.key(),
+                                                  read_after_refresh(cfg, *provider, it.key())));
 
     adopt_legacy_index_data(registry, repos);
     provider->seed(repos, mirror);
@@ -1856,27 +1869,24 @@ bool ensure_project_index_dir(
         std::error_code ec2;
         auto target = dataRoot / name;
         std::filesystem::create_directories(dataRoot, ec2);
-        if (std::filesystem::exists(target / "pkgs", ec2)) {
+        const bool sourceHeld = std::filesystem::exists(source / "pkgs", ec2);
+        // The link of the path the manifest states now. What the directory held before -- the link of an
+        // earlier `path`, or a copy of another kind of entry -- has a `pkgs/` too, and the provider
+        // answered from it. A link is removed as the entry it is, never followed.
+        if (sourceHeld && mcpp::libs::path_identity::same(target, source)) return;
+        if (!std::filesystem::remove(target, ec2)) std::filesystem::remove_all(target, ec2);
+        if (!sourceHeld) return;
+        if (mcpplibs::os::fs::create_link(source, target, /*directory=*/true)
+            && std::filesystem::exists(target / "pkgs", ec2))
             return;
-        }
-        ec2.clear();
-        if (std::filesystem::exists(target, ec2) || std::filesystem::is_symlink(target, ec2)) {
-            std::filesystem::remove_all(target, ec2);
-        }
-        ec2.clear();
-        std::filesystem::create_directory_symlink(source, target, ec2);
-        if (!ec2 && std::filesystem::exists(target / "pkgs", ec2)) {
-            return;
-        }
-        ec2.clear();
-        // The target was removed above; links are followed, as the standard library's copy did.
+        std::filesystem::remove(target, ec2);
+        // Neither a link nor a junction: a copy, links followed, made anew by every build.
         ec2 = mcpp::libs::copy::tree(source, target, /*followLinks=*/true);
     };
 
     for (auto& [name, spec] : indices) {
         if (spec.is_builtin() || !spec.is_local()) continue;
         auto source = resolve_project_index_path(projectDir, spec);
-        if (!std::filesystem::exists(source / "pkgs", ec)) continue;
         exposeLocalIndex(name, source, dotMcpp / ".xlings" / "data");
         exposeLocalIndex(name, source, dotMcpp / "data");
     }

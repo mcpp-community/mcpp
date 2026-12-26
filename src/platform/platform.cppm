@@ -106,6 +106,9 @@ mcpp::manifest::platform::Statement provider_view(const mcpp::manifest::platform
 // the provider view otherwise (a row of the platform's own conventions included).
 mcpp::manifest::platform::Statement view_of(const mcpp::manifest::platform::Statement& platform,
                                             std::string_view identity, bool hosted);
+// The program `interface` names is no tool of the statement, unless the link, the seal
+// or a runner names it as well.
+void drop_interface_program(mcpp::manifest::platform::Statement& statement);
 // The `[[platform.provider]]` of a platform that serves `identity`; null when none.
 const mcpp::manifest::platform::ProviderSpec* provider_of(const mcpp::manifest::platform::Statement& platform,
                                                           std::string_view identity);
@@ -394,6 +397,7 @@ void merge(mp::Statement& b, const mp::Statement& o) {
     if (!o.carriers.empty()) b.carriers = o.carriers;
     words(b.descriptorKeys, o.descriptorKeys);
     text(b.plugin, o.plugin);
+    words(b.interfaceProgram, o.interfaceProgram);
     if (o.universal.set) b.universal = o.universal;
     for (auto const& [k, v] : o.layers) b.layers[k] = v;
     for (auto const& [k, v] : o.tools) b.tools[k] = v;
@@ -507,6 +511,12 @@ void select_tools(mp::Statement& s, const mp::Statement& p, const mp::ProviderSp
         if (!named.contains(n)) s.tools.erase(n);
 }
 } // namespace
+
+void drop_interface_program(mp::Statement& s) {
+    if (!s.interfaceProgram.set) return;
+    auto const& program = s.interfaceProgram.value.front();
+    if (!named_programs(s.link, s.runner, s.runners).contains(program)) s.tools.erase(program);
+}
 
 mp::Statement provider_view(const mp::Statement& p, std::string_view identity) {
     const auto* pr = provider_of(p, identity);

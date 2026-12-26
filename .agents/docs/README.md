@@ -18,7 +18,7 @@ superseded_by: 2026-09-07-....md  # when status is superseded
 ---
 ```
 
-384 records.
+385 records.
 
 ## By subject
 
@@ -89,6 +89,10 @@ Records that declare one. Everything else is listed by date below.
 - [openkal 生态：能力的时刻模型，以及 C 环境方案空间的划分](2026-09-20-openkal-c-environment-ecosystem-design.md) — active
 - [#674:`presents = "posix"` 在 Windows 上兑现契约的下半段](2026-09-19-issue-674-cenv-posix-preinclude-design.md) — superseded
 - [The build database of #636, and two defects on the way to the latest xlings](2026-09-14-636-build-database-and-the-latest-xlings.md) — active
+
+### distribution
+
+- [库与插件的分发：预构建包、通用镜像与运行时的生态级方案](2026-12-25-ecosystem-library-distribution-design.md) — active
 
 ### docs
 
@@ -226,6 +230,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### 2026-12
 
+- [库与插件的分发：预构建包、通用镜像与运行时的生态级方案](2026-12-25-ecosystem-library-distribution-design.md) — active
 - [okrun 与 ok 镜像的跨版本兼容](2026-12-23-okrun-image-compatibility-design.md) — landed
 - [本轮收尾与 CI 架构升级：2026.12.22.2 与两个仓库的完整集合](2026-12-22-round-closing-and-ci-architecture-design.md) — landed
 - [发布形态的宿主语义：2026.12.22.1 的跨仓库修正](2026-12-21-release-form-host-semantics-design.md) — landed

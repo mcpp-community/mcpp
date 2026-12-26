@@ -147,23 +147,33 @@ root and stays inside it; front matter (`name`, `description` between `---` line
 (`agent-skill-doc-unpublished`), and warns of one over 300 lines. A descriptor writes the same key
 in its `mcpp` segment, relative to the payload's root.
 
-`[package.metadata.<tool>]` (mcpp 2026.9.16.1+) is a table the engine keeps and
-does not interpret. It is the package's statement about itself for a tool that
-reads it, such as a framework collecting what each library contributes, and it
-reaches the root package's build program through `mcpp::graph_file()`
+`[package.metadata.<name>]` (mcpp 2026.9.16.1+) is a table the engine keeps and
+does not interpret. It is the package's statement about itself for a reader, such
+as a framework collecting what each library contributes, and it reaches the root
+package's build program through `mcpp::graph_file()`
 ([30 — build.mcpp](30-build-mcpp.md)). A path in it is resolved by that reader
 against the package's manifest directory. Any other key in `[package]` that
 mcpp does not read is reported, as in `[build]`: a warning, and an error under
 `--strict` (2026.9.16.1+).
 
+What a reader may ask on any target is written there. What one target alone uses is
+written for that target (2026.12.26.1+), under the selector every other conditional
+section has; it stands in place of the general table of its name:
+
 ```toml
-[package.metadata.demo]
+[package.metadata.demo]                                       # every target
 resources = "res"
+
+[target.'cfg(os = "openkal")'.package.metadata.interface]     # ok images alone
+headers = ["sqlite3.h"]
 ```
+
+An index descriptor writes the two as `metadata` in its `mcpp` table and in the block
+of a platform ([11 — Publishing a library](11-publishing-a-library.md)).
 
 `mcpp = ">=<release>"` (mcpp 2026.9.28.3+) states the oldest mcpp release the
 package supports. It is a floor, not a pin: the release a project installs is
-the one `.xlings.json` names. Only the `>=` form is accepted, because a bare
+the one its `xlings.toml` names. Only the `>=` form is accepted, because a bare
 release means "exactly" elsewhere in mcpp; a bare release and a value that is
 not a release are refused with the spelling that is meant. An engine below the
 floor stops before any other work, naming the package, the floor, its own
@@ -641,7 +651,7 @@ required_features = ["gui"]                   # only built when feature `gui` is
 | `test-protocol` *(2026.11.8.1+)* | Of an entry target: the version of the test protocol a test program that begins here implements, `1`; `mcpp test` then lists, selects and reports the program's cases ([08](08-testing.md#cases-the-test-protocol)). Refused on any other target. |
 | `windows_code_page` *(2026.9.26.1+)* | The ANSI code page of an executable on Windows: `"utf-8"`, embedded as an application manifest that Windows 10 version 1903 and later honour, or `"legacy"`, the system's code page. A program target that writes neither runs in the system's code page, except a program built as a host tool (§2.14), which defaults to `"utf-8"`. Refused on a library target; renders nothing on a target that is not PE. See *Paths and text encoding* in §2.3. |
 | `windows_long_paths` *(2026.10.16.1+)* | `true` embeds `longPathAware` in the executable's application manifest: the process may use paths longer than 260 characters where Windows enables them (`LongPathsEnabled`). `false` embeds nothing. A program target that writes neither embeds nothing, except a program built as a host tool (§2.14), which defaults to `true`. Refused on a library target; renders nothing on a target that is not PE. |
-| `linkage` *(2026.9.15.2+)* | A library target's **default** link form, `"static"` or `"shared"`: the form a consumer that writes no `linkage` receives. Unlike `kind = "shared"` it is not a constraint, so a consumer's explicit statement is honoured. Refused beside `kind = "shared"` and on a program target. See [`dependency_linkage`](#dependency_linkage--static-or-shared-is-the-consumers-decision). |
+| `linkage` *(2026.9.15.2+)* | A library target's **default** link form, `"static"` or `"shared"`: the form a consumer that writes no `linkage` receives. Unlike `kind = "shared"` it is not a constraint, so a consumer's explicit statement is honoured. Refused beside `kind = "shared"`. See [`dependency_linkage`](#dependency_linkage--static-or-shared-is-the-consumers-decision). Of a program target *(2026.12.26.1+)* it has the one value `"static"`: this program's own link holds the C library, so it starts without the system's loader and without any shared library, whatever the rest of the build links. Refused where the C library is the system's (macOS, Windows), so a package states it on a row, `[target.'cfg(os = "linux")'.targets.<name>]`. |
 
 > **Scope (important):** `defines` / `cxxflags` / `cflags` on a target apply **only to that
 > target's entry source** (its `main`) — never to shared module/impl objects, which are compiled
@@ -921,9 +931,14 @@ never reaches a dependency: a dependency that declares `gnu11` compiles at
 compiles at `c11` there. C++ units receive no C standard. The value is part of
 the package's build key, so the dependency's cached objects serve every consumer.
 
-`cl.exe` compiles C in its default mode and receives no C standard from mcpp.
-When a package in the build declares one, the build reports in one line each
-package whose declared standard was not applied.
+`cl.exe` has levels for C11 and C17 *(mcpp 2026.12.26.1+)*: a package that
+declares `c11` or `gnu11` compiles its C units with `/std:c11`, one that declares
+`c17` or `gnu17` with `/std:c17`, and the POSIX names the Windows C library
+declares in the default mode (`strdup`, `fileno`) stay declared. A package that
+declares no level compiles in cl.exe's default mode, and one that declares another
+(`c99`) is named by the build in one line, because cl.exe has no such level. C11
+atomics are cl.exe's own switch (`/experimental:c11atomics`), which the package
+states.
 
 Before mcpp 2026.9.26.1 the root package's value reached every C unit in the
 graph, and a dependency's own declaration was read, hashed into its cache key
@@ -968,7 +983,9 @@ key: a target named as its package keeps the name its library had
 (`libdepShared.so`), and a target named otherwise follows the package's name
 (`libdep_depshared.so`).
 The root package and a selected member keep their target's name, and a target
-that states `soname` is loaded by what it states. Two packages whose libraries
+that states `soname` is loaded by what it states. The shared library that `mcpp
+pack` writes of a `kind = "lib"` target, and of a package taken from an index,
+has the dependents' name ([12](12-binary-distribution.md)). Two packages whose libraries
 would be loaded by one name are refused at planning with `[soname-collision]`,
 naming both. Before, a dependency's shared library took its target's name
 alone, and `compat.sdl3` and `mcpplibs.mwrap.sdl3` both made `libsdl3.so`
@@ -1574,6 +1591,8 @@ path = "src/capi/lua.cppm"    # Override the default lib-root location
 ```
 
 Default convention: `src/<last segment of package name>.cppm` (e.g. package name `mcpplibs.cmdline` → `src/cmdline.cppm`).
+A package without that file whose build program generates one of that name (`mcpp::generated`) has it as its lib
+root (mcpp 2026.12.26.1+).
 `path` is the only key of the table; any other key is reported, as in `[build]`
 (mcpp 2026.9.28.3+). The lib root is the interface root of SPEC-008, and it states
 what the library offers to every consumer alike (mcpp 2026.10.11.1+): its module
@@ -2119,13 +2138,18 @@ anything compiles.
   the fingerprint a developer switches between -- the compiler family, the
   target, the standard library's family, the standard, the configuration's
   flags and the base as stated -- is the directory's lineage; the compiler's
-  version, mcpp's version, the std module and the runtime contract (what the
-  base contains) evolve. A new fingerprint of a lineage
+  version, mcpp's version, the std module and the contents of the base evolve.
+  A new fingerprint of a lineage
   takes over the directory that lineage used last, and ninja rebuilds the edges
   whose commands changed: after an mcpp upgrade that leaves the flags as they
   were, no unit is compiled again. A predecessor of another compiler build, or
   built against other contents of the base, is removed instead (its objects are
-  not reusable). After a build or a test run,
+  not reusable). A package that is installed and only gives running programs
+  something -- a graphics driver, a variable of the environment -- leaves the
+  base as it is (2026.12.26.1+). A payload packaged again under its version
+  (`revision` of the index entry) has other files at the same path: the
+  directory is emptied, and the line `Replaced` names the payload
+  (2026.12.26.1+). After a build or a test run,
   at most once a day, the directories no configuration used for `[build]
   keep_days` days (config.toml; default 3, `0` keeps all) are removed.
 - **`[build] target_budget` bounds `target/` (2026.11.8.1+).** A size such as
@@ -2257,8 +2281,12 @@ An unsupported key in this table is **reported and ignored**, and the message
 lists the keys it checked against. A `[runtime.<capability>]` sub-table is a
 provider override rather than a key, so it is not swept. The same rule applies
 to `[target.<predicate>.runtime]`, whose vocabulary is `libraries`,
-`link_library_dirs` and `frameworks` (mcpp 2026.9.12.3+)
-([22 — The Target Side](22-target-side.md)). `frameworks` on that table is
+`link_library_dirs`, `frameworks` (mcpp 2026.9.12.3+) and `runtime_search_dirs`
+(mcpp 2026.12.26.1+)
+([22 — The Target Side](22-target-side.md)). `runtime_search_dirs` on that table
+is searched before the top-level list: the directories of one target's own run
+time, as a library package of two C++ libraries states them
+([12](12-binary-distribution.md)). `frameworks` on that table is
 appended after the top-level list and renders `-framework <name>` on Mach-O
 rows only, nothing on the others — the key a manifest reaches for when a
 framework exists on iOS and not on macOS, or the reverse:

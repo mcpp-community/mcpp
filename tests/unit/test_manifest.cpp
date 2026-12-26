@@ -2169,6 +2169,30 @@ UTest a_descriptor_states_the_standard_of_its_own_units{"SynthesizeFromXpkgLua/A
     expect(!of("standard = \"c++98\",").has_value());
 }};
 
+UTest a_descriptor_says_what_its_package_says{"SynthesizeFromXpkgLua/ADescriptorSaysWhatItsPackageSays", [] {
+    // What a library package made of an index's entry, and its own entry, say of it (SPEC-014 §4.5).
+    auto of = [](std::string_view licenses) {
+        return mcpp::manifest::synthesize_from_xpkg_lua(std::format(R"(
+package = {{
+    spec        = "1",
+    name        = "kit",
+    description = "A kit of parts.",
+    licenses    = {{{}}},
+    repo        = "https://example.org/kit",
+    xpm  = {{ linux = {{ ["1.0"] = {{ url = "u", sha256 = "s" }} }} }},
+    mcpp = {{ sources = {{ "a.c" }}, targets = {{ ["kit"] = {{ kind = "lib" }} }} }},
+}}
+)", licenses), "kit", "1.0", mcpp::toolchain::platform::HostPlatform::current());
+    };
+    auto m = of("\"Zlib\"");
+    if (auto&& failed = expect(fatal(bool(m))); !failed) failed << m.error().format();
+    expect(m->package.about() == mcpp::manifest::PackageAbout{"A kit of parts.", "Zlib", "https://example.org/kit"});
+    // Several licences state no expression that joins them.
+    m = of("\"MIT\", \"Zlib\"");
+    if (auto&& failed = expect(fatal(bool(m))); !failed) failed << m.error().format();
+    expect(m->package.license.empty());
+}};
+
 UTest synthesize_from_xpkg_lua_shared_target_soname{"SynthesizeFromXpkgLua/SharedTargetSoname", [] {
     constexpr auto src = R"(
 package = {
@@ -4413,7 +4437,7 @@ name = "depspeckeys"
 version = "0.1.0"
 
 [dependencies.compat]
-everything = { version = "1.0.0", features = ["x"], default-features = false, visibility = "private", backend = "openblas", tools = ["t"], artifacts = ["a"], host-module = true, reexport = true, linkage = "shared", patches = ["p/one.patch"], embed = true, exclude = ["src/prim.c"], override = true, defines = { BUF = 64 } }
+everything = { version = "1.0.0", features = ["x"], default-features = false, visibility = "private", backend = "openblas", tools = ["t"], artifacts = ["a"], host-module = true, reexport = true, linkage = "shared", patches = ["p/one.patch"], embed = true, exclude = ["src/prim.c"], override = true, defines = { BUF = 64 }, try-prebuilt = true }
 bygit      = { git = "https://example.invalid/x.git", tag = "v1", visibility = "interface" }
 bypath     = { path = "../sibling" }
 )";
@@ -4427,6 +4451,7 @@ bypath     = { path = "../sibling" }
     expect(fatal(ne(all, nullptr)));
     expect(eq(all->version, "1.0.0"));
     expect(eq(all->visibility, "private"));
+    expect(all->tryPrebuilt == std::optional<bool>{true});
     expect(!all->defaultFeatures);
     expect(bool(all->hostModule));
     expect(bool(all->reexport));
@@ -6442,7 +6467,8 @@ version = "0.1.0"
 //
 // `kind = "shared"` is a constraint; `linkage` is the answer a consumer gets
 // when it asks for nothing. The parse accepts the default on a library, refuses
-// it beside the constraint and on a program, and a row states one of the two.
+// it beside the constraint, and a row states one of the two. Of a program the
+// key says that its own link holds the C library, and has one value.
 UTest target_linkage_is_parsed_as_the_librarys_default_form{"Manifest/TargetLinkageIsParsedAsTheLibrarysDefaultForm", [] {
     auto m = mcpp::manifest::parse_string(R"(
 [package]
@@ -6462,7 +6488,7 @@ linkage = "shared"
         expect(eq(w.find("'linkage'"), std::string::npos)) << w;
 }};
 
-UTest target_linkage_is_refused_beside_kind_shared_and_on_a_program{"Manifest/TargetLinkageIsRefusedBesideKindSharedAndOnAProgram", [] {
+UTest target_linkage_is_refused_where_it_says_nothing{"Manifest/TargetLinkageIsRefusedWhereItSaysNothing", [] {
     auto both = mcpp::manifest::parse_string(R"(
 [package]
 name    = "fw"
@@ -6485,7 +6511,7 @@ main    = "src/main.cpp"
 linkage = "shared"
 )");
     expect(fatal(!program.has_value()));
-    if (auto&& failed = expect(ne(program.error().message.find("a program target has no link form"), std::string::npos)); !failed) failed << program.error().message;
+    if (auto&& failed = expect(ne(program.error().message.find("a program states `static`"), std::string::npos)); !failed) failed << program.error().message;
 
     auto value = mcpp::manifest::parse_string(R"(
 [package]
@@ -6544,6 +6570,47 @@ mcpp::manifest::Manifest merged_for_linux(std::string_view src) {
 }
 
 } // namespace
+
+UTest a_program_states_that_its_link_holds_the_c_library{"Manifest/AProgramStatesThatItsLinkHoldsTheCLibrary", [] {
+    auto stated = merged_for_linux(R"(
+[package]
+name    = "tool"
+version = "0.1.0"
+[targets.tool]
+kind    = "bin"
+main    = "src/main.cpp"
+linkage = "static"
+)");
+    expect(fatal(eq(stated.targets.size(), 1u)));
+    expect(eq(stated.targets[0].kind, mcpp::manifest::Target::Binary));
+    expect(eq(stated.targets[0].linkageDeclaredBy, "[targets.tool] linkage = \"static\""));
+
+    // For the rows it is meant for, beside the row's own beginning.
+    constexpr std::string_view source = R"(
+[package]
+name    = "tool"
+version = "0.1.0"
+[targets.tool]
+kind    = "bin"
+main    = "src/main.cpp"
+[target.'cfg(os = "{}")'.targets.tool]
+linkage = "static"
+main    = "src/alone.cpp"
+)";
+    auto at = [&](std::string_view os) {
+        std::string text(source);
+        text.replace(text.find("{}"), 2, os);
+        return merged_for_linux(text);
+    };
+    auto held = at("linux");
+    expect(eq(held.targets.at(0).linkageDefault, "static"));
+    expect(eq(held.targets.at(0).linkageDeclaredBy, "[target.'cfg(os = \"linux\")'.targets.tool] linkage = \"static\""));
+    expect(eq(held.targets.at(0).kind, mcpp::manifest::Target::Binary));
+    expect(eq(held.targets.at(0).main, "src/alone.cpp"));
+    auto other = at("windows");
+    expect(other.targets.at(0).linkageDefault.empty());
+    expect(eq(other.targets.at(0).main, "src/main.cpp"));
+}};
 
 UTest a_row_default_replaces_an_unconditional_kind_shared{"Manifest/ARowDefaultReplacesAnUnconditionalKindShared", [] {
     auto m = merged_for_linux(R"(
@@ -6707,14 +6774,39 @@ note = "a \"quoted\" value"
 )";
     auto m = mcpp::manifest::parse_string(src);
     if (auto&& failed = expect(fatal(m.has_value())); !failed) failed << m.error().format();
-    expect(eq(m->packageMetadataJson, R"({"demo":{"count":3,"enabled":true,"langs":["en","zh"],"note":"a \"quoted\" value","resources":"res"}})"));
+    expect(eq(m->packageMetadata, (mcpp::manifest::PackageMetadata{
+        {"demo", R"({"count":3,"enabled":true,"langs":["en","zh"],"note":"a \"quoted\" value","resources":"res"})"}})));
     if (auto&& failed = expect(m->schemaWarnings.empty()); !failed) failed << (m->schemaWarnings.empty() ? "" : m->schemaWarnings[0]);
 }};
 
 UTest package_without_metadata_has_none{"Manifest/PackageWithoutMetadataHasNone", [] {
     auto m = mcpp::manifest::parse_string("[package]\nname = \"x\"\nversion = \"0.1.0\"\n");
     if (auto&& failed = expect(fatal(m.has_value())); !failed) failed << m.error().format();
-    expect(m->packageMetadataJson.empty());
+    expect(m->packageMetadata.empty());
+}};
+
+// What one target alone uses is written for it (SPEC-004 §22); nothing else of `[package]` has a target.
+UTest package_metadata_of_a_target_is_kept_with_its_condition{"Manifest/PackageMetadataOfATargetIsKeptWithItsCondition", [] {
+    auto m = mcpp::manifest::parse_string(R"(
+[package]
+name = "x"
+version = "0.1.0"
+[target.'cfg(os = "openkal")'.package.metadata.interface]
+headers = ["x.h"]
+[target.linux.package]
+version = "0.2.0"
+)");
+    if (auto&& failed = expect(fatal(m.has_value())); !failed) failed << m.error().format();
+    expect(m->packageMetadata.empty());
+    expect(fatal(eq(m->conditionalConfigs.size(), 1u)));
+    expect(eq(m->conditionalConfigs[0].packageMetadata,
+              (mcpp::manifest::PackageMetadata{{"interface", R"({"headers":["x.h"]})"}})));
+    expect(fatal(eq(m->schemaWarnings.size(), 1u)));
+    expect(m->schemaWarnings[0].contains("[target.linux.package] states the table `metadata` alone; 'version'"))
+        << m->schemaWarnings[0];
+    const auto shared = mcpp::manifest::parse_string("[workspace]\nmembers = [\"a\"]\n\n[workspace.target.linux.package.metadata.demo]\na = 1\n");
+    expect(fatal(!shared));
+    expect(shared.error().format().contains("cannot hold `package`")) << shared.error().format();
 }};
 
 UTest unknown_package_key_is_reported{"Manifest/UnknownPackageKeyIsReported", [] {

@@ -15,6 +15,9 @@ mcpp pack
 mcpp pack --target x86_64-linux-musl --mode static
 mcpp pack --pkg-format tar,okb
 mcpp pack --target openkal
+mcpp pack mathkit --linkage static,shared
+mcpp pack mathkit --toolchain gcc@15.1.0 --toolchain llvm@22.1.8
+mcpp pack --from compat.zlib@1.3.2
 mcpp pack --list-formats
 mcpp pack --message-format json
 ```
@@ -25,6 +28,11 @@ mcpp pack --message-format json
 takes one format at a time; `single-file`, `polyglot` and a provided format for
 a multi-leg library are refused (use `--target <triple> --pkg-format <name>`).
 `mcpp pack --help` lists the options in two groups.
+
+A library gets a leg for each `--target` and `--toolchain`, in each form of
+`--linkage`; `[pack]` states them for every pack, and an option stands over it.
+Packed with `--target openkal`, one package serves every system. `--from
+<package>@<version>` packs a library of an index. docs/12 states the rest.
 
 ## Reads, writes, network
 

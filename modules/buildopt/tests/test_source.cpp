@@ -287,6 +287,19 @@ UTest any_text_has_a_verdict{"Source/AnyTextHasAVerdict", [] {
     }
 }};
 
+UTest embedded_resource{"Source/AnEmbeddedResourceKeepsNothingAsWritten", [] {
+    // `#embed` stands for tokens and leaves what follows as it is; the units say that they read one,
+    // since the compilers look for it in directories of its own.
+    const auto r = source::private_fragment(
+        "export module c;\ninline constexpr unsigned char k[] = {\n#embed \"k.bin\"\n};\nmodule :private;\nint f() { return 1; }\n", kFile);
+    expect(fatal(r.has_value() && r->has_value())) << "the embedded resource kept the source as written";
+    expect((**r).embeds) << "the units do not say that they read a resource";
+    const auto asked = source::private_fragment("export module c;\nmodule :private;\n#if __has_embed(\"k.bin\")\nint f();\n#endif\n", kFile);
+    expect(asked && *asked && (**asked).embeds) << "a question for a resource is not read";
+    const auto none = source::private_fragment("export module c;\nmodule :private;\n// #embed \"k.bin\"\nint embed = 1;\n", kFile);
+    expect(none && *none && !(**none).embeds) << "a comment or a name was read as a resource";
+}};
+
 UTest policy_is_the_entrys_switch{"Source/TheFragmentPolicyIsTheEntrysSwitch", [] {
     mcpp::manifest::Manifest m;
     std::string invalid;

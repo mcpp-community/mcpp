@@ -83,7 +83,7 @@ process that started mcpp.
 
 | Variable | Value while a dependency installs |
 |---|---|
-| `MCPP_TARGET` | the target triple the build was asked for, or the host triple for a native build |
+| `MCPP_TARGET` | the target triple the build was asked for; of a build that asks for none, the target its toolchain builds for, or the host triple |
 | `MCPP_TARGET_OS`, `MCPP_TARGET_ARCH`, `MCPP_TARGET_ENV` | the segments of that triple |
 | `MCPP_COMPILER`, `MCPP_CXX_STDLIB` | empty |
 
@@ -167,6 +167,10 @@ after the first build:
 ```
        Index xim -> /work/xim-pkgindex ([index.repos.xim] in config.toml)
 ```
+
+A home that has read the index from elsewhere holds that data until a refresh
+replaces it, and the line ends with ``, read from the next `mcpp index update`
+on`` *(2026.12.26.1+; before, nothing said so)*.
 
 Installations from that index repeat the line beside `Provisioning`. Removing
 the table restores the registry's previous entry on the next command, unless

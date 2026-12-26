@@ -10,6 +10,7 @@ import :state;
 import std;
 import mcpp.diag;
 import mcpp.home;
+import mcpp.libs.entry_payloads;
 import mcpp.libs.entry_users;
 import mcpp.log;
 import mcpp.build.source_digest;
@@ -97,6 +98,9 @@ struct PackageKeys {
     // provide a module: the interfaces its units may import.
     std::vector<std::size_t>              order;
     std::vector<std::vector<std::size_t>> interfaceUpstreams;
+    // What each is compiled against of the payloads packaged again (mcpp#1140): the toolchain's, its own
+    // and those of the packages it is built on.
+    std::vector<mcpp::libs::entry_payloads::Payloads> payloads;
 };
 
 // How a package's units reach this build: from an entry, compiled here and
@@ -151,6 +155,21 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
     std::vector<std::size_t> unitPackage;
     std::map<std::string, std::size_t> moduleProvider;
     mcpp::libs::path_identity::Relatives places;
+    // AN EMBEDDED UNIT IS ITS EMBEDDER'S. Its source lies below the embedded
+    // package, and its command is the embedder's: the flags the embedder's
+    // `flags` globs and features give it are in the embedder's key alone. Filed
+    // under the embedded package by its path, an entry filled by one build was
+    // served to another that compiles the same sources otherwise: a C library
+    // whose names are exported was linked over an allocator compiled with hidden
+    // ones, and lost a name both define (2026.12.24.1).
+    std::set<std::pair<std::size_t, std::size_t>> embeds;   // (embedder, embedded)
+    std::map<std::string, std::size_t> packageNamed;
+    for (auto const& e : state.dependencyEdges)
+        if (e.embed && !e.buildTable && e.matches_mutex_instance(MutexGroupInstance::Target))
+            embeds.emplace(e.consumerPackageIndex, e.dependencyPackageIndex);
+    if (!embeds.empty())
+        for (std::size_t p = 0; p < state.packages.size(); ++p)
+            packageNamed.emplace(mcpp::build::qualified_package_name(state.packages[p].manifest), p);
     for (auto& cu : ctx.plan.compileUnits) {
         // Longest matching root wins. Package roots can nest — a workspace
         // member lives under the workspace root, and a path dependency's tree
@@ -172,6 +191,11 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
             if (best == state.packages.size() || len > bestLen) {
                 best = p; bestLen = len; bestRel = rel->generic_string();
             }
+        }
+        if (auto owner = packageNamed.find(cu.packageName);
+            owner != packageNamed.end() && embeds.contains({owner->second, best})) {
+            bestRel = std::format("<{}>/{}", mcpp::build::qualified_package_name(state.packages[best].manifest), bestRel);
+            best = owner->second;
         }
         unitPackage.push_back(best);
         if (best != state.packages.size()) {
@@ -204,7 +228,8 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
                     std::vector<nlohmann::json>(state.packages.size(), nlohmann::json::object()),
                     std::vector<char>(state.packages.size(), 0),
                     std::move(unitPackage), {},
-                    std::vector<std::vector<std::size_t>>(state.packages.size())};
+                    std::vector<std::vector<std::size_t>>(state.packages.size()),
+                    std::vector<mcpp::libs::entry_payloads::Payloads>(state.packages.size())};
     auto& pkgKeys = out.keys;
     auto& pkgInputs = out.inputs;
     // Does this package's own transitive upstream contain anything that is
@@ -234,6 +259,12 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
             "dependency cycle through package '{}' while computing "
             "its build-cache key",
             state.packages[keyOrder.error().cycle.front()].manifest.package.name));
+
+    // An entry that states no payloads is judged by its age (mcpp.libs.entry_payloads), and by the std
+    // module's too: one made again is another interface to whatever was compiled with the former.
+    std::error_code noStd;
+    const auto stdMade = state.stdBmiPath.empty() ? std::filesystem::file_time_type::min()
+                                                  : std::filesystem::last_write_time(state.stdBmiPath, noStd);
 
     for (auto idx : *keyOrder) {
         ck::PackageAxes pa;
@@ -275,6 +306,14 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
             if (inst != ctx.plan.instanceDirs.end())
                 pa.bmiPathConvention += ";instance=" + inst->second;
         }
+        // A Clang BMI of an entry holds the headers its module read; one written before
+        // 2026.12.26.1 names them, in a project that may be gone (mcpp#1131).
+        if (pkgProvidesModule[idx] && !mcpp::toolchain::bmi_traits(*state.tc).headerTextFlag.empty())
+            pa.bmiPathConvention = "headers=held";
+        // cl.exe has a level for a declared C11 and none for a package that declares nothing,
+        // which `fill_package_config` keys alike.
+        if (mcpp::toolchain::dialect_for(*state.tc).id == "msvc")
+            pa.cflags.append_range(mcpp::toolchain::msvc_c_level_words(state.packages[idx].manifest.buildConfig.cStandard));
         // What `scope_lto` appended to this package's units is part of
         // their command, so it is part of the entry's identity.
         if (state.ltoWithheld.contains(qname)) {
@@ -282,8 +321,13 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
             pa.cxxflags.push_back(state.ltoOffWord);
         }
         if (!sources_named(state, idx)) localTaint[idx] = 1;
+        auto& against = out.payloads[idx];
+        against = state.tc->payloads;
+        against.join(payload_of(state, idx));
+        against.since = std::max(against.since, stdMade);
         for (auto& e : state.dependencyEdges) {
             if (e.consumerPackageIndex != idx || serves_root_tests(e)) continue;
+            against.join(out.payloads[e.dependencyPackageIndex]);
             // `idx`'s dependencies precede it in `keyOrder`, so their
             // keys and taint are already folded in below.
             auto const& up = pkgKeys[e.dependencyPackageIndex];
@@ -292,6 +336,7 @@ static std::expected<PackageKeys, std::string> package_keys(PrepareState& state,
             for (auto& f : e.requestedFeatures) pa.features.push_back(f);
         }
         for (auto q : importedFrom[idx]) {
+            against.join(out.payloads[q]);
             if (!pkgKeys[q].empty()) pa.upstreamKeys.push_back(pkgKeys[q]);
             if (localTaint[q]) localTaint[idx] = 1;
         }
@@ -416,7 +461,7 @@ static void serve_or_fill(PrepareState& state, BuildContext& ctx, std::size_t i,
     const auto& depName = depIdent->packageName;
     const auto depVer  = (depIdent->version.empty()
         ? pkgRoot.manifest.package.version
-        : depIdent->version) + (fromStore ? std::string{} : source_identity_suffix(state, i));
+        : depIdent->version) + source_identity_suffix(state, i);
 
     auto bmiT = mcpp::toolchain::bmi_traits(*state.tc);
     mcpp::bmi_cache::CacheKey key {
@@ -426,6 +471,7 @@ static void serve_or_fill(PrepareState& state, BuildContext& ctx, std::size_t i,
         .version     = depVer,
         .keyHex      = keys.keys[i],
         .inputs      = keys.inputs[i],
+        .payloads    = keys.payloads[i],
         .bmiDirName  = std::string(bmiT.bmiDir),
         .manifestTag = std::string(bmiT.manifestPrefix),
     };
@@ -537,16 +583,17 @@ static void serve_or_fill(PrepareState& state, BuildContext& ctx, std::size_t i,
                                   unitIdx.size()});
         return;       // no populate task; it is already cached
     }
-    // A valid entry that does not hold what we asked for means the
-    // entry and this build disagree about the layout under one key.
-    // After #344 that is unreachable; say so out loud if it ever
-    // happens again, because the alternative presentation is "the
+    // A valid entry that does not hold what we asked for: a machine
+    // that stopped while it was written left a file of it empty
+    // (mcpp#1132), or the entry and this build disagree about the
+    // layout under one key. After #344 the second is unreachable; say
+    // so out loud, because the alternative presentation is "the
     // cache silently never hits", and a cache that lies about its own
     // effectiveness went unnoticed for three months once already.
     if (!probe.layoutMismatch.empty()) {
         mcpp::diag::warning("build", std::format(
             "build cache entry for {}@{} [{}] does not contain the "
-            "artifacts this build needs ({} of {} missing, e.g. `{}`); "
+            "artifacts this build needs ({} of {} missing or cut short, e.g. `{}`); "
             "treating it as a miss. Run `mcpp cache verify` for details.",
             depName, depVer, key.keyHex,
             probe.layoutMismatch.size(),
@@ -556,6 +603,9 @@ static void serve_or_fill(PrepareState& state, BuildContext& ctx, std::size_t i,
     if (upstreamFilled)
         not_served(ctx, pkgRoot, "upstream-filled",
                    "a module interface it imports is compiled in this build; its entry is filled after the build, against that interface");
+    else if (probe.payloadReplaced)
+        not_served(ctx, pkgRoot, "payload-replaced",
+                   std::format("the entry under key {} was compiled against a payload that was packaged again; it is filled again after the build", key.keyHex));
     else if (probe.ok)
         not_served(ctx, pkgRoot, "upstream-changed",
                    std::format("the entry under key {} was compiled against other builds of the interfaces it imports; it is filled again after the build", key.keyHex));

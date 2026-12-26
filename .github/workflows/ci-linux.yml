@@ -357,6 +357,9 @@ jobs:
           install_toyc() {   # $1 = the tree to build, $2 = the store path to overwrite
             ( cd "$1" && "$MCPP" build >/dev/null )
             cp "$(find "$1/target" -name toyc -type f -perm -u+x | head -1)" "$2"
+            # The store builds a program again that is not of the size it was published with
+            # (#1132): its statement of the sizes goes with the file.
+            rm -f "$(dirname "$2")/../sizes"
           }
 
           # `mcpp cache dir` prints a legacy-directory note on a second line.

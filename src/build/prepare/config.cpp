@@ -267,23 +267,59 @@ void replace_dependencies(
     }
 }
 
+// A DISTRIBUTION package may carry a leg's link line twice: as `ldflags` (GNU
+// spelling, which is all an older mcpp reads) and as the neutral
+// `[target.<pred>.runtime]` pair, which mcpp renders per dialect. Applying both
+// would put `-L` on a native `cl.exe` command line, which is exactly what the
+// neutral form exists to avoid — so where the neutral form is present it
+// REPLACES the library references in the ldflags rather than adding to them.
+//
+// Scoped to distribution packages on purpose: a hand-written manifest that
+// states both may well mean both, and silently dropping half of it would be its
+// own silent failure.
+static mcpp::manifest::BuildInputs
+conditional_inputs(const mcpp::manifest::ConditionalConfig& cc, bool generatedPackage) {
+    auto inputs = cc.inputs;
+    if (!generatedPackage
+        || (cc.linkLibraryDirs.empty() && cc.libraries.empty() && cc.frameworks.empty()))
+        return inputs;
+    // Drop the LIBRARY REFERENCES, not the whole ldflags list.
+    //
+    // Clearing it outright was a measured regression: a PE/MinGW shared leg's
+    // ldflags also carry `-Wl,-Bdynamic`, without which `-static` leaves ld in
+    // static-only mode and it refuses the import library with `have you
+    // installed the static version of the mathkit library?`. e2e 257 caught it.
+    //
+    // The neutral form replaces exactly what it can express — a library and
+    // where to find it. Anything else in that block says something it cannot
+    // say, and must survive.
+    std::erase_if(inputs.ldflags, [](std::string_view f) {
+        return f.starts_with("-L") || f.starts_with("-l") || f.starts_with("/LIBPATH:");
+    });
+    return inputs;
+}
+
+// A target's own search directories come before those of every target. A library
+// package of two C++ libraries keeps both directories in the list of every target,
+// which is all an mcpp before 2026.12.26.1 reads, and each leg states its own beside
+// it, where the other library's file of the same name is not found first.
+static void search_first(mcpp::manifest::Manifest& m, const std::vector<std::filesystem::path>& own) {
+    auto& all = m.runtimeConfig.linkIntent.runtimeSearchDirs;
+    all.insert(all.begin(), own.begin(), own.end());
+}
+
+// `[target.<sel>.package.metadata]`: what the target states of a reader stands in place of what every target has.
+static void merge_conditional_metadata(mcpp::manifest::Manifest& m, const mcpp::manifest::ConditionalConfig& cc) {
+    for (auto const& [name, text] : cc.packageMetadata) m.packageMetadata.insert_or_assign(name, text);
+}
+
 void merge_conditional_config(mcpp::manifest::Manifest& m,
                                     const cfgpred::Ctx& ctx) {
     // Recorded before the first merge; see Manifest::beforeConditionalMerge.
     if (!m.beforeConditionalMerge)
         m.beforeConditionalMerge = std::make_shared<const mcpp::manifest::Manifest>(m);
-    // A DISTRIBUTION package may carry a leg's link line twice: as `ldflags`
-    // (GNU spelling, which is all an older mcpp reads) and as the neutral
-    // `[target.<pred>.runtime]` pair, which mcpp renders per dialect. Applying
-    // both would put `-L` on a native `cl.exe` command line, which is exactly
-    // what the neutral form exists to avoid — so where the neutral form is
-    // present it REPLACES the ldflags rather than adding to them.
-    //
-    // Scoped to distribution packages on purpose: a hand-written manifest that
-    // states both may well mean both (`ldflags` also carries things like
-    // `-Wl,--as-needed`), and silently dropping half of it would be its own
-    // silent failure.
     const bool generatedPackage = mcpp::pack::is_distribution_package(m);
+    std::vector<std::filesystem::path> searched;
 
     for (auto const& cc : m.conditionalConfigs) {
         // THE TWO PASSES MUST BE DISJOINT, AND `matches()` ALONE DOES NOT
@@ -296,34 +332,11 @@ void merge_conditional_config(mcpp::manifest::Manifest& m,
         if (!cfgpred::matches(cc.predicate, ctx)) continue;
         apply_define_bound_patches(m, cc);
         apply_mutex_group_patches(m, cc);
-        const bool neutralWins = generatedPackage
-                              && (!cc.linkLibraryDirs.empty() || !cc.libraries.empty()
-                                  || !cc.frameworks.empty());
         // One append() for every field the axis may carry (#258). Matching
         // sections land AFTER the base entries, so a conditional rule beats
         // a broader unconditional one under GNU last-wins — which is what
         // makes an off-OS REMOVAL expressible (`-U` after the base `-D`).
-        if (neutralWins) {
-            // Drop the LIBRARY REFERENCES, not the whole ldflags list.
-            //
-            // Clearing it outright was a measured regression: a PE/MinGW shared
-            // leg's ldflags also carry `-Wl,-Bdynamic`, without which `-static`
-            // leaves ld in static-only mode and it refuses the import library
-            // with `have you installed the static version of the mathkit
-            // library?`. e2e 257 caught it.
-            //
-            // The neutral form replaces exactly what it can express — a library
-            // and where to find it. Anything else in that block says something
-            // it cannot say, and must survive.
-            auto inputs = cc.inputs;
-            std::erase_if(inputs.ldflags, [](std::string_view f) {
-                return f.starts_with("-L") || f.starts_with("-l")
-                    || f.starts_with("/LIBPATH:");
-            });
-            mcpp::manifest::append(m.buildConfig, inputs);
-        } else {
-            mcpp::manifest::append(m.buildConfig, cc.inputs);
-        }
+        mcpp::manifest::append(m.buildConfig, conditional_inputs(cc, generatedPackage));
         // The neutral half goes where `render_link_intent_flags` will find it.
         for (auto const& d : cc.linkLibraryDirs)
             m.runtimeConfig.linkIntent.linkLibraryDirs.push_back(d);
@@ -331,6 +344,8 @@ void merge_conditional_config(mcpp::manifest::Manifest& m,
             m.runtimeConfig.linkIntent.libraries.push_back(l);
         for (auto const& f : cc.frameworks)
             m.runtimeConfig.linkIntent.frameworks.push_back(f);
+        searched.append_range(cc.runtimeSearchDirs);
+        merge_conditional_metadata(m, cc);
         merge_conditional_xlings(m, cc);
         // `[target.<sel>.abi]`: recorded for every package; rendered only for
         // the root, where prepare_build reads it. Last matching section wins,
@@ -429,7 +444,7 @@ void merge_conditional_config(mcpp::manifest::Manifest& m,
                 // A program's or an entry's beginning on this row (design
                 // 2026-10-26 §24.3): a file replaces `{ from }` and the reverse,
                 // and `start` replaces the statement it follows.
-                if (!row.statesForm) {
+                if (!row.statesForm || t.is_program()) {
                     // `main = false` (mcpp#981) replaces the beginning as a file
                     // or `{ from }` does; the file it replaces stays a
                     // beginning of the other rows, never a source of this image.
@@ -445,6 +460,10 @@ void merge_conditional_config(mcpp::manifest::Manifest& m,
                         t.start = *row.start;
                         t.startDeclaredBy = std::format("{} start = \"{}\"",
                                                         row.beginningStatement, *row.start);
+                    }
+                    if (!row.linkage.empty()) {   // of a program: what its own link does with the C library
+                        t.linkageDefault = row.linkage;
+                        t.linkageDeclaredBy = row.statement;
                     }
                     continue;
                 }
@@ -462,6 +481,7 @@ void merge_conditional_config(mcpp::manifest::Manifest& m,
             }
         }
     }
+    search_first(m, searched);
 }
 
 // ── An element whose words changed in 2026.9.17.1 (#655) ─────────────────────
@@ -698,13 +718,15 @@ std::vector<std::string> layer_conditional_requires(const mcpp::manifest::Manife
 bool merge_layer_conditional_config(mcpp::manifest::Manifest& m,
                                     const cfgpred::Ctx& ctx) {
     bool any = false;
+    std::vector<std::filesystem::path> searched;
     for (auto const& cc : m.conditionalConfigs) {
         if (!cfgpred::uses_layer(cc.predicate)) continue;
         if (!cfgpred::matches(cc.predicate, ctx)) continue;
         apply_define_bound_patches(m, cc);
         apply_mutex_group_patches(m, cc);
         any = true;
-        mcpp::manifest::append(m.buildConfig, cc.inputs);
+        mcpp::manifest::append(m.buildConfig,
+                               conditional_inputs(cc, mcpp::pack::is_distribution_package(m)));
         // Same mirror the first pass does: `modules.sources` is the scanner's
         // own view and is not a BuildInputs member.
         for (auto const& s : cc.inputs.sources)
@@ -715,6 +737,8 @@ bool merge_layer_conditional_config(mcpp::manifest::Manifest& m,
             m.runtimeConfig.linkIntent.libraries.push_back(l);
         for (auto const& f : cc.frameworks)
             m.runtimeConfig.linkIntent.frameworks.push_back(f);
+        searched.append_range(cc.runtimeSearchDirs);
+        merge_conditional_metadata(m, cc);
         // NO `merge_conditional_xlings` HERE, DELIBERATELY. A cc that reaches
         // this pass has a layer in its predicate, and one carrying tools was
         // refused long before — see `layer_predicated_xlings_refusal`. Folding
@@ -722,6 +746,7 @@ bool merge_layer_conditional_config(mcpp::manifest::Manifest& m,
         // every build.mcpp ran, which is the silent-absence failure the
         // refusal exists to prevent.
     }
+    search_first(m, searched);
     // Re-fold only when something was added. The call is safe either way — the
     // function clears `defines` after folding and says so — but skipping it
     // keeps this pass a no-op for the overwhelming majority of manifests, which

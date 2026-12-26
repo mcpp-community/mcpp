@@ -325,7 +325,8 @@ std::uint64_t read_memory_threshold_sidecar(const std::filesystem::path& outputD
 // compiler executor reads: nothing when the build uses no global cache. Kept
 // beside build.ninja for the fast path, which has no plan.
 void write_unit_cache_sidecar(const std::filesystem::path& outputDir, const std::filesystem::path& cacheDir,
-                              const std::vector<std::filesystem::path>& roots);
+                              const std::vector<std::filesystem::path>& roots,
+                              const std::vector<std::pair<std::filesystem::path, std::string>>& revisions);
 std::vector<std::pair<std::string, std::string>> read_unit_cache_sidecar(const std::filesystem::path& outputDir);
 
 // SPEC-019 §9: what the entries of the register acted on, beside build.ninja
@@ -374,6 +375,8 @@ import mcpp.build.flags;
 import mcpp.build.hermetic;
 import mcpp.build.runtime_validation;
 import mcpp.runtime.elf;
+import mcpp.build.seal;
+import mcpp.build.elf_exports;
 import mcpp.build.compile_commands;
 import mcpp.build.cmdlimits;
 import mcpp.build.advice;
@@ -973,20 +976,6 @@ std::string action_phony_name(std::string_view pkg) {
 // declaring package's. File-scope for the same reason
 // `action_precedes_compilation`/`action_phony_name` are: the emitter and
 // `check_action_ordering` ask the identical question.
-// What a unit's LINK edge writes. Under a platform with seal steps (SPEC-013
-// §4.6) the link writes beneath `obj/platform/` and a `platform_seal` edge
-// publishes the artifact's own name; that edge reads no `$ldflags` and is not a
-// link. File-scope because the emitter and `check_action_ordering` must name the
-// same edge: the guard once took the seal edge for the link and refused every ok
-// image whose graph declares a `prepare` action.
-std::filesystem::path link_edge_output(const BuildPlan& plan, const LinkUnit& lu) {
-    if (plan.platform.fields.link.seal.empty() || lu.kind == LinkUnit::StaticLibrary)
-        return lu.output;
-    auto unsealed = std::filesystem::path("obj/platform") / lu.output.relative_path();
-    unsealed += ".unsealed";
-    return unsealed;
-}
-
 std::set<std::string> packages_with_prepare_actions(const BuildPlan& plan) {
     std::set<std::string> pkgs;
     for (auto const& a : plan.actions)
@@ -1461,12 +1450,15 @@ std::uint64_t read_memory_threshold_sidecar(const std::filesystem::path& outputD
 
 constexpr std::string_view kUnitCacheSidecar = ".mcpp-unit-cache";
 
+// The cache's directory, a root a line, and a line for each payload packaged again: `=`, its directory, a tab, its word.
 void write_unit_cache_sidecar(const std::filesystem::path& outputDir, const std::filesystem::path& cacheDir,
-                              const std::vector<std::filesystem::path>& roots) {
+                              const std::vector<std::filesystem::path>& roots,
+                              const std::vector<std::pair<std::filesystem::path, std::string>>& revisions) {
     std::string text;
     if (!cacheDir.empty()) {
         text = mcpplibs::os::fs::utf8(cacheDir) + "\n";
         for (const auto& r : roots) text += mcpplibs::os::fs::utf8(r) + "\n";
+        for (const auto& [payload, word] : revisions) text += "=" + mcpplibs::os::fs::utf8(payload) + "\t" + word + "\n";
     }
     std::ofstream(outputDir / kUnitCacheSidecar, std::ios::binary | std::ios::trunc) << text;
 }
@@ -1532,11 +1524,14 @@ void report_buildopt_failure(const std::filesystem::path& outputDir, const std::
 
 std::vector<std::pair<std::string, std::string>> read_unit_cache_sidecar(const std::filesystem::path& outputDir) {
     std::ifstream f(outputDir / kUnitCacheSidecar, std::ios::binary);
-    std::string dir, roots;
+    std::string dir, roots, revisions;
     if (!std::getline(f, dir) || dir.empty()) return {};
-    for (std::string line; std::getline(f, line);) roots += line + "\n";
+    for (std::string line; std::getline(f, line);)
+        if (line.starts_with('=')) revisions += line.substr(1) + "\n";
+        else roots += line + "\n";
     return {{std::string(mcpp::build::unit_cache::kDirEnv), dir},
-            {std::string(mcpp::build::unit_cache::kRootsEnv), roots}};
+            {std::string(mcpp::build::unit_cache::kRootsEnv), roots},
+            {std::string(mcpp::build::unit_cache::kRevisionsEnv), revisions}};
 }
 
 std::vector<std::filesystem::path>
@@ -1667,13 +1662,7 @@ std::string graph_link_library_advice(std::string_view output,
         if (!listed.empty()) listed += ", ";
         listed += "-l" + n;
     }
-    // The names musl's own `make install` answers with empty archives, because
-    // libc holds everything they would hold.
-    static constexpr std::array<std::string_view, 8> kMuslSubsumed = {
-        "m", "rt", "pthread", "crypt", "util", "xnet", "resolv", "dl"};
-    const bool allMusl = std::ranges::all_of(names, [](const std::string& n) {
-        return std::ranges::find(kMuslSubsumed, n) != kMuslSubsumed.end();
-    });
+    const bool allMusl = std::ranges::all_of(names, musl_answers);
     const bool muslOrUnknown = cAbiName.empty() || cAbiName == "musl";
 
     std::string out = std::format(
@@ -1698,27 +1687,7 @@ std::string graph_link_library_advice(std::string_view output,
 
 std::string ninja_exit_note(int exitCode, std::string_view ninjaProgram) {
     if (exitCode == 0) return {};
-    std::string how;
-    const auto status = static_cast<unsigned>(exitCode);
-    // The status says which by its value: a process ended by an exception
-    // exits with an NTSTATUS (0xC0000000 and above), and one ended by a signal
-    // is reported as 128 plus the signal, as a shell reports it (mcpp.run).
-    if (status >= 0xC0000000u) {
-        const char* name = status == 0xC0000005u ? "access violation"
-                         : status == 0xC0000374u ? "heap corruption"
-                         : status == 0xC0000409u ? "stack buffer overrun"
-                         : status == 0xC00000FDu ? "stack overflow" : "an exception";
-        how = std::format("ninja ended with status 0x{:08X} ({})", status, name);
-    } else if (exitCode > 128 && exitCode <= 128 + 64) {
-        const int sig = exitCode - 128;
-        const char* name = sig == 11 ? "SIGSEGV" : sig == 6 ? "SIGABRT" : sig == 7 ? "SIGBUS"
-                         : sig == 9 ? "SIGKILL" : sig == 15 ? "SIGTERM" : sig == 4 ? "SIGILL"
-                         : sig == 8 ? "SIGFPE" : "";
-        how = std::format("ninja was ended by signal {}{}", sig,
-                          *name ? std::format(" ({})", name) : std::string{});
-    } else {
-        how = std::format("ninja exited with status {}", exitCode);
-    }
+    std::string how = "ninja " + mcpp::run::ended_how(exitCode);
     // A ninja that is not the pinned one lacks the correction of
     // ninja-build/ninja#2662, whose symptom is this failure (mcpp#945).
     const auto pin = std::format("/{}/", mcpp::provider::kNinjaVersion);
@@ -2078,6 +2047,17 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             swap_link_group(view, g);
         }
     }
+    // A program that holds its C library (`linkage = "static"` of its target)
+    // reads a line made for it: its group's, or the plan's, computed with that
+    // linkage, by the group's index (-1: the plan's own).
+    std::map<int, CompileFlags> heldFlags;
+    for (auto const& lu : plan.linkUnits) {
+        if (lu.holdsCLibrary.empty() || heldFlags.contains(lu.linkGroup)) continue;
+        BuildPlan view = plan;
+        if (lu.linkGroup >= 0) swap_link_group(view, view.linkGroups[static_cast<std::size_t>(lu.linkGroup)]);
+        view.manifest.buildConfig.linkage = "static";
+        heldFlags.emplace(lu.linkGroup, compute_flags(view));
+    }
     // Every file placed beside an artifact: the plan's own deploy set (a
     // workspace plan's virtual root has no program, so none), each group's,
     // and the graph-built shared libraries each group's units load.
@@ -2153,20 +2133,16 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             }
         }
     }
-    // The shared artifacts of this plan, which a seal step's `{needed}` names.
-    std::set<std::filesystem::path> sharedOutputs;
-    for (auto const& lu : plan.linkUnits)
-        if (lu.kind == LinkUnit::SharedLibrary) sharedOutputs.insert(lu.output);
     if (platformSeal) {
         // The steps, one per line, words separated by a tab, beside the
         // configuration; their digest is part of the command, so a changed
         // step reseals.
         std::string steps;
-        for (auto const& step : pf.fields.link.seal) {
+        for (auto const& step : seal_steps(plan)) {
             std::string line;
             for (std::size_t i = 0; i < step.size(); ++i) {
                 if (i) line += '\t';
-                line += i == 0 ? platform_program(step[0]) : step[i];
+                line += step[i];
             }
             steps += line + "\n";
         }
@@ -2626,6 +2602,10 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // and it takes `$module_output` per edge instead.
     const std::string module_output_flag = traits.needsExplicitModuleOutput
         ? std::string(traits.moduleOutputPrefix) + "$bmi_out" : "";
+    // A BMI kept for other builds holds the headers its module read (BmiTraits::headerTextFlag).
+    const auto header_text_of = [&](const mcpp::build::CompileUnit& cu) {
+        return cu.fillsCache ? traits.headerTextFlag : std::string_view();
+    };
     append("rule cxx_module\n");
     if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
         const std::string payload = " $local_includes";
@@ -2724,7 +2704,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
             const std::string payload = " $local_includes";
             append(std::format(
-                "  command = {}{}$cxx{} $cxxflags $unit_cxxflags{}{} {}$in {}$out\n",
+                "  command = {}{}$cxx{} $cxxflags $unit_cxxflags{} $header_text{} {}$in {}$out\n",
                 win_depfile_filter, bmi_keeping_prefix("$out"), rsp_ref(payload), traits.bmiOnlyFlags,
                 module_src_flags, mmd_flag, dial.outputObjPrefix));
             append_rspfile(payload);
@@ -2732,7 +2712,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         } else {
             append(std::format(
                 "  command = "
-                "{}$cxx $local_includes $cxxflags $unit_cxxflags{}{} {}$in {}$out\n",
+                "{}$cxx $local_includes $cxxflags $unit_cxxflags{} $header_text{} {}$in {}$out\n",
                 bmi_keeping_prefix("$out"), traits.bmiOnlyFlags, module_src_flags, mmd_flag,
                 dial.outputObjPrefix));
             append_cxx_deps();
@@ -3442,8 +3422,8 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                 ? traits.moduleImplPartitionLangFlag
                 : traits.moduleInterfaceLangFlag);
         if (traits.needsExplicitModuleOutput)
-            v += std::format("  module_output ={}{}\n", traits.moduleOutputPrefix,
-                             unit_bmi(cu));
+            v += std::format("  module_output ={}{}{}\n", traits.moduleOutputPrefix, unit_bmi(cu),
+                             header_text_of(cu));
         return v;
     };
 
@@ -3536,22 +3516,25 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             attribute(cu.packageName);
             if (!is_staged(cu)) continue;
             auto obj = escape_ninja_path(cu.object);
-            append(std::format("build {} : stage_file {}\n", obj,
-                               escape_ninja_path(cu.cachedObject)));
-            append("  verify = --verify size\n");
-            staged.push_back(obj);
+            std::string waitsFor, interface;
             if (!cu.providesModule.empty() && !cu.cachedBmi.empty()) {
-                auto bmi = unit_bmi(cu);
-                std::string waitsFor;
+                interface = unit_bmi(cu);
                 for (auto& imp : cu.imports)
                     if (auto const* p = provider_of(cu, imp); p && after_a_compile(*p))
                         waitsFor += " " + import_bmi(cu, imp);
-                append(std::format("build {}{} : stage_file {}{}\n", bmi, with_absolute(bmi),
+                append(std::format("build {}{} : stage_file {}{}\n", interface, with_absolute(interface),
                                    escape_ninja_path(cu.cachedBmi),
                                    waitsFor.empty() ? "" : " ||" + waitsFor));
                 append("  verify = --verify size\n");
-                if (waitsFor.empty()) staged.push_back(bmi);
+                if (waitsFor.empty()) staged.push_back(interface);
             }
+            // THE OBJECT AFTER ITS BMI, so that a build cut between the two leaves no copied object beside a
+            // BMI ninja still knows as compiled. A later build that compiles the unit ran its object's edge
+            // alone then, which has no compiler to wait for, and failed until the directory was cleaned.
+            append(std::format("build {} : stage_file {}{}\n", obj, escape_ninja_path(cu.cachedObject),
+                               interface.empty() ? "" : " | " + interface));
+            append("  verify = --verify size\n");
+            if (waitsFor.empty()) staged.push_back(obj);
         }
         if (!staged.empty()) {
             // mcpp#405. A restored BMI carries its own imports, and `std` is
@@ -3886,7 +3869,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                     // record for each. They are otherwise INDEPENDENT — the
                     // object edge does not wait for the BMI edge, which is what
                     // lets codegen drift behind the front of the graph.
-                    auto edge = [&](std::string_view rule, const std::string& out) {
+                    auto edge = [&](std::string_view rule, const std::string& out, const std::string& own) {
                         std::string e = std::format("build {} : {} {} | {}",
                                                     out, rule,
                                                     escape_ninja_path(cu.source),
@@ -3898,10 +3881,10 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                         if (cu.trackSystemHeaders) e += "  mmd = -MD\n";
                         if (auto fl = unit_cxx_flags(cu); !fl.empty())
                             e += "  unit_cxxflags =" + fl + "\n";
-                        append(std::move(e));
+                        append(e + own);
                     };
-                    edge("cxx_precompile",    bmi + with_absolute(bmi));
-                    edge("cxx_module_object", obj);
+                    edge("cxx_precompile",    bmi + with_absolute(bmi), std::format("  header_text ={}\n", header_text_of(cu)));
+                    edge("cxx_module_object", obj, {});
                     continue;
                 }
             }
@@ -4029,6 +4012,20 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     }
     if (!plan.resourceUnits.empty()) append("\n");
 
+    // What a program carries in its own bytes (SPEC-014 §6.1): an object, in the units' `objects`.
+    if (!plan.carriedUnits.empty()) {
+        append("rule carried_files\n");
+        append(std::format("  command = $mcpp carried-files --target {} --output $out $in\n",
+                           plan.toolchain.targetTriple.empty() ? mcpp::toolchain::triple::host_triple().str()
+                                                               : plan.toolchain.targetTriple));
+        append("  description = CARRY $out\n  restat = 1\n\n");
+    }
+    for (auto const& cu : plan.carriedUnits) {
+        std::string files;
+        for (auto const& f : cu.files) files += " " + escape_ninja_path(f);
+        append(std::format("build {} : carried_files{}\n\n", escape_ninja_path(cu.output), files));
+    }
+
     // #622 A5: on `wasm32-emscripten` the link command is a single emcc
     // invocation that writes the named output (`<name>.js`, this plan's
     // artifact naming — see triple.cppm) AND, unless `-sSINGLE_FILE=1`,
@@ -4040,10 +4037,10 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // Link units
     for (auto& lu : plan.linkUnits) {
         attribute(lu.package);
-        // A member's unit reads its link group's flags (§15); every other
-        // unit reads the plan's.
-        const auto& uflags = lu.linkGroup >= 0
-            ? groupFlags[static_cast<std::size_t>(lu.linkGroup)] : flags;
+        // A member's unit reads its link group's flags (§15), a program that
+        // holds its C library the line made for it, every other unit the plan's.
+        const auto& uflags = !lu.holdsCLibrary.empty() ? heldFlags.at(lu.linkGroup)
+            : lu.linkGroup >= 0 ? groupFlags[static_cast<std::size_t>(lu.linkGroup)] : flags;
         std::string ins;
         // The explicit inputs as the edge spells them, in link order: what
         // `${mcpp.objects:<name>}` lists (design 2026-11-19 §8.2).
@@ -4067,8 +4064,18 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         if (need_ios_init_shim && lu.kind != LinkUnit::StaticLibrary
             && unit_needs_cxx_runtime(lu))
             add_in(ios_init_obj);
+        // The objects an export list is made from are read as the copies the
+        // list's edge writes, in which what it names is visible.
+        std::map<std::filesystem::path, std::filesystem::path> exported;
+        for (std::size_t i = 0; i < lu.exportObjects.size(); ++i) {
+            auto dir = lu.exportScript;
+            dir.replace_extension(".objects");
+            exported.emplace(lu.exportObjects[i],
+                             mcpp::build::elf_exports::rewritten_path(dir, i, lu.exportObjects[i]));
+        }
         for (auto& o : lu.objects) {
-            add_in(o);
+            const auto copy = exported.find(o);
+            add_in(copy == exported.end() ? o : copy->second);
         }
         // The platform's link inputs, in every executable and shared library
         // this plan links; with seal steps, the artifact is written beneath
@@ -4226,6 +4233,35 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
 
         if (!lu.defFile.empty()) implicit += " " + escape_ninja_path(lu.defFile);
 
+        // The export list of an ELF shared library of a platform that hides by
+        // default, made as the `.def` is made: from the unit's own objects.
+        if (!lu.exportScript.empty()) {
+            auto dir = lu.exportScript;
+            dir.replace_extension(".objects");
+            std::string objects, copies;
+            for (auto const& o : lu.exportObjects) {
+                objects += " " + escape_ninja_path(o);
+                copies += " " + escape_ninja_path(exported.at(o));
+            }
+            std::string args = " --elf-rewrite " + ninja_command_word(dir.generic_string());
+            std::string patterns;
+            if (!lu.exportPatterns.empty()) {
+                const auto rel = std::filesystem::path("obj") / (lu.targetName + ".exports.gen");
+                std::error_code mkec;
+                std::filesystem::create_directories((plan.outputDir / rel).parent_path(), mkec);
+                std::string listed;
+                for (auto const& p : lu.exportPatterns) listed += p + "\n";
+                write_file(plan.outputDir / rel, listed);
+                args += " --exports-file " + ninja_command_word(rel.generic_string());
+                patterns = " | " + escape_ninja_path(rel);
+            }
+            append(std::format("build {} |{} : coff_def{}{}\n",
+                               escape_ninja_path(lu.exportScript), copies, objects, patterns));
+            append(std::format("  def_name = {}\n", lu.output.filename().string()));
+            append("  coff_args =" + args + "\n\n");
+            implicit += " " + escape_ninja_path(lu.exportScript);
+        }
+
         // `ar` (StaticLibrary) never reads `$ldflags`, so it never reads a
         // `runtime_search_dir` either — see `linkOrderOnly`, above. The
         // deployed DLLs (`orderOnly`) and the `prepare` phonies share the one
@@ -4247,7 +4283,14 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         // one would have to be added to every link rule that mentions the
         // first -- the "same decision in N places" shape this repository keeps
         // paying for.
-        if (lu.kind == LinkUnit::SharedLibrary && !lu.exportPatterns.empty()) {
+        if (!lu.exportScript.empty()) {
+            const auto flag = std::string(platformLld ? "" : "-Wl,")
+                            + "--version-script=" + ninja_command_word(lu.exportScript.generic_string());
+            if (out_line.find("  soname_flag = ") == std::string::npos)
+                out_line += "  soname_flag = " + flag + "\n";
+            else
+                out_line.insert(out_line.rfind('\n'), " " + flag);
+        } else if (lu.kind == LinkUnit::SharedLibrary && !lu.exportPatterns.empty()) {
             const auto tr = mcpp::toolchain::triple::parse(plan.toolchain.targetTriple);
             const std::string os = tr ? tr->os
                 : ((mcpplibs::os::host() == mcpplibs::os::platform::macos)   ? "macos"
@@ -4257,7 +4300,9 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             std::error_code mkec;
             std::filesystem::create_directories(file.parent_path(), mkec);
             write_file(file, exports_file_contents(lu, os));
-            if (auto ef = exports_flag(lu, os, file); !ef.empty()) {
+            auto ef = exports_flag(lu, os, file);
+            if (platformLld && ef.starts_with("-Wl,")) ef.erase(0, 4);
+            if (!ef.empty()) {
                 if (out_line.find("  soname_flag = ") == std::string::npos)
                     out_line += "  soname_flag = " + ef + "\n";
                 else
@@ -4351,8 +4396,8 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             if (auto unit = tail.render(); !unit.empty())
                 out_line += "  unit_ldflags =" + unit + "\n";
         }
-        // The group's link line, in place of the plan's (§15).
-        if (lu.linkGroup >= 0 && lu.kind != LinkUnit::StaticLibrary) {
+        // The line of its group, or its own, in place of the plan's (§15).
+        if (&uflags != &flags && lu.kind != LinkUnit::StaticLibrary) {
             out_line += "  ldflags =" + uflags.ld + "\n";
             out_line += "  c_ldflags =" + uflags.ldC + "\n";
         }
@@ -4362,13 +4407,10 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         // the shared artifacts it needs named to each, then published (§4.6).
         if (sealUnit) {
             std::string with, withInputs;
-            auto add_needed = [&](const std::filesystem::path& p) {
-                if (!sharedOutputs.contains(p)) return;
-                with += " " + ninja_command_word(p.generic_string());
-                withInputs += " " + escape_ninja_path(p);
-            };
-            for (auto const& o : lu.objects) add_needed(o);
-            for (auto const& o : lu.implicitInputs) add_needed(o);
+            for (auto const& image : seal_of(plan, lu).needed) {
+                with += " " + ninja_command_word(image.generic_string());
+                withInputs += " " + escape_ninja_path(image);
+            }
             append(std::format("build {} : platform_seal {}{}\n",
                                escape_ninja_path(lu.output), escape_ninja_path(unsealed),
                                withInputs.empty() ? std::string{} : " |" + withInputs));
@@ -5232,7 +5274,7 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     write_consumer_include_sidecar(plan.state_dir(), root_include_dirs_of(plan));
     write_compiler_cap_sidecar(plan.state_dir(), plan.scheduleCompilerCap);
     write_memory_threshold_sidecar(plan.state_dir(), plan.memoryThreshold);
-    write_unit_cache_sidecar(plan.state_dir(), plan.unitCacheDir, plan.immutableRoots);
+    write_unit_cache_sidecar(plan.state_dir(), plan.unitCacheDir, plan.immutableRoots, plan.payloadRevisions);
     write_buildopt_sidecar(plan);
     write_graph_c_library_sidecar(plan.state_dir(), plan.targetSide.cAbi);
     std::string placements;
@@ -5389,9 +5431,8 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     for (auto const& w : flags.runtimeWarnings)
         mcpp::diag::warning("build/runtime-placement", w);
 
-    // A declared C standard the compiler does not apply is said once, never
-    // dropped without a word (#695, W3b): cl.exe compiles C in its default
-    // mode, and mapping `c_standard` onto `/std:` waits for a measurement.
+    // A declared C standard the compiler has no level for is said once, never
+    // dropped without a word (#695): cl.exe has C11's and C17's.
     if (!plan.cStandardsNotApplied.empty()) {
         std::string list;
         const std::size_t shown = std::min<std::size_t>(plan.cStandardsNotApplied.size(), 4);
@@ -5402,8 +5443,8 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
         if (plan.cStandardsNotApplied.size() > shown)
             list += std::format(" and {} more", plan.cStandardsNotApplied.size() - shown);
         mcpp::diag::warning("build", std::format(
-            "c_standard: cl.exe compiles C in its default mode and does not apply "
-            "the C standard {} package{} declare{}: {}",
+            "c_standard: cl.exe has levels for C11 and C17 and compiles C in its default mode "
+            "otherwise, which does not apply the C standard {} package{} declare{}: {}",
             plan.cStandardsNotApplied.size(),
             plan.cStandardsNotApplied.size() == 1 ? "" : "s",
             plan.cStandardsNotApplied.size() == 1 ? "s" : "",

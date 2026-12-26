@@ -13,10 +13,11 @@
 // whose files all hold those contents names the outputs.
 //
 // WHAT IS NOT LOOKED AT, AND WHY THAT IS SAFE. A file under an immutable root (a store of
-// versioned payloads: the toolchain, the packages of the index) does not change in place; its
-// path is its identity, and a different version is another path in the command. The compiler must
+// versioned payloads: the toolchain, the packages of the index) changes in place only when its
+// payload is packaged again; its path, with the packaging revision the build states of the payload,
+// is its identity, and a different version is another path in the command. The compiler must
 // be under one: its system headers do not appear in a `-MMD` depfile, and only a toolchain whose
-// files never change makes their absence harmless. A `-isystem` directory outside them is the same
+// files are named so makes their absence harmless. A `-isystem` directory outside them is the same
 // absence, and refuses the unit.
 export module mcpp.build.unit_cache;
 
@@ -28,6 +29,13 @@ export namespace mcpp::build::unit_cache {
 // path list separator: what the build states to the compiler executor.
 inline constexpr std::string_view kDirEnv   = "MCPP_UNIT_CACHE";
 inline constexpr std::string_view kRootsEnv = "MCPP_IMMUTABLE_ROOTS";
+// The payloads packaged again, one a line, each its directory, a tab and the word that names its
+// revision (mcpp#1140); no directory: the toolchain's, which every compile reads.
+inline constexpr std::string_view kRevisionsEnv = "MCPP_PAYLOAD_REVISIONS";
+struct Revision {
+    std::filesystem::path payload;
+    std::string           word;   // `compat-x-zlib/1.3.1+r1`
+};
 // A build directory's memory of file digests, by path, size and modification time: a header is
 // read once per build, not once per unit that includes it.
 inline constexpr std::string_view kDigestsFile = ".mcpp-digests";
@@ -112,7 +120,7 @@ bool same_by_stat(const std::filesystem::path& file, const Stamp& was);
 class Cache {
 public:
     Cache(std::filesystem::path dir, std::vector<std::filesystem::path> immutableRoots,
-          std::filesystem::path buildDir);
+          std::filesystem::path buildDir, std::vector<Revision> revisions = {});
     // Why `u` is not cached, or empty when it is.
     std::string refusal(const Unit& u) const;
     // Places the outputs of an earlier compile that read what this one would: true when it did.
@@ -138,8 +146,11 @@ private:
     // What a manifest records of a file it read: its producer's key, else its digest.
     std::string identity(const std::filesystem::path& file);
     bool immutable(const std::filesystem::path& file) const;
+    // The word of the payload `file` lies in, where it was packaged again; empty for any other.
+    std::string revision_of(const std::filesystem::path& file) const;
     std::filesystem::path                                    dir_;
     std::vector<std::filesystem::path>                       roots_;
+    std::vector<Revision>                                    revisions_;
     std::filesystem::path                                    buildDir_;
     std::map<std::string, std::string, std::less<>>          memo_;   // "path\tsize\tmtime" -> digest
     bool                                                     memoLoaded_ = false;
@@ -151,6 +162,7 @@ module :private;
 
 import mcpp.toolchain.fingerprint;
 import mcpp.libs.copy;
+import mcpp.libs.entry_sizes;
 
 namespace mcpp::build::unit_cache {
 
@@ -176,8 +188,26 @@ bool place(const fs::path& from, const fs::path& to) {
     return !ec;
 }
 
+// Whether a kept compile holds the outputs it was kept with; one that does not was written while
+// the machine stopped (mcpp#1132), and is removed so that this compile takes its place.
+bool whole(const fs::path& kept) {
+    std::error_code ec;
+    std::vector<std::string> files{"object"};
+    for (const auto* name : {"bmi", "depfile", "dwo"})
+        if (fs::exists(kept / name, ec)) files.emplace_back(name);
+    if (mcpp::libs::entry_sizes::damaged(kept, files).empty()) return true;
+    fs::remove_all(kept, ec);
+    return false;
+}
+
 std::string normal(const fs::path& base, const fs::path& p) {
     return (p.is_absolute() ? p : base / p).lexically_normal().generic_string();
+}
+
+// Whether `file` is `dir` or lies beneath it, both normal and in the generic spelling.
+bool beneath(std::string_view file, std::string_view dir) {
+    return !dir.empty() && file.starts_with(dir)
+        && (file.size() == dir.size() || file[dir.size()] == '/' || dir.ends_with('/'));
 }
 
 }  // namespace
@@ -393,20 +423,24 @@ std::vector<fs::path> imported_bmis(std::string_view p1689, std::string_view map
     return out;
 }
 
-Cache::Cache(fs::path dir, std::vector<fs::path> immutableRoots, fs::path buildDir)
-    : dir_(std::move(dir)), roots_(std::move(immutableRoots)), buildDir_(std::move(buildDir)) {
+Cache::Cache(fs::path dir, std::vector<fs::path> immutableRoots, fs::path buildDir, std::vector<Revision> revisions)
+    : dir_(std::move(dir)), roots_(std::move(immutableRoots)), revisions_(std::move(revisions)),
+      buildDir_(std::move(buildDir)) {
     for (auto& r : roots_) r = r.lexically_normal();
+    for (auto& r : revisions_) r.payload = r.payload.lexically_normal();
 }
 
 bool Cache::immutable(const fs::path& file) const {
     const auto f = file.lexically_normal().generic_string();
-    for (const auto& r : roots_) {
-        const auto root = r.generic_string();
-        if (!root.empty() && f.starts_with(root) && (f.size() == root.size() || f[root.size()] == '/'
-                                                     || root.ends_with('/')))
-            return true;
-    }
-    return false;
+    return std::ranges::any_of(roots_, [&](const auto& r) { return beneath(f, r.generic_string()); });
+}
+
+std::string Cache::revision_of(const fs::path& file) const {
+    if (revisions_.empty()) return {};
+    const auto f = file.lexically_normal().generic_string();
+    for (const auto& r : revisions_)
+        if (beneath(f, r.payload.generic_string())) return r.word;
+    return {};
 }
 
 std::string Cache::digest(const fs::path& file) {
@@ -504,6 +538,11 @@ std::string Cache::first_key(const Unit& u, const Shape& s) {
     text += "\nsource=" + digest(s.source.is_absolute() ? s.source : u.cwd / s.source) + "\n";
     for (const auto& r : s.responses) text += "response=" + digest(r.is_absolute() ? r : u.cwd / r) + "\n";
     if (!s.mapper.empty()) text += "mapper=" + digest(s.mapper.is_absolute() ? s.mapper : u.cwd / s.mapper) + "\n";
+    // What a depfile does not name: the toolchain's own files, and the headers of a directory searched as the system's.
+    for (const auto& r : revisions_)
+        if (r.payload.empty()) text += "payload=" + r.word + "\n";
+    for (const auto& d : s.systemDirs)
+        if (const auto word = revision_of(d.is_absolute() ? d : u.cwd / d); !word.empty()) text += "payload=" + word + "\n";
     return mcpp::toolchain::hash_string(text) + mcpp::toolchain::hash_string(text + "\x01");
 }
 
@@ -525,11 +564,12 @@ bool Cache::serve(const Unit& u) {
             any = true;
             const fs::path file = line.substr(0, tab);
             const auto want = line.substr(tab + 1);
-            if (want == "=") continue;   // immutable: its path is its identity
-            holds = identity(file) == want;
+            // Of a store: its path is its identity, with its payload's revision.
+            holds = want.starts_with('=') ? want.substr(1) == revision_of(file) : identity(file) == want;
         }
         if (!holds || !any) continue;
         const auto out = m.path();
+        if (!whole(out)) continue;
         // Asked before a hit places the BMI where the attempt writes it.
         const bool undecided = !u.bmi.empty() && !u.placeBmi.empty()
             && publication_undecided(u.bmi.is_absolute() ? u.bmi : u.cwd / u.bmi,
@@ -576,7 +616,7 @@ std::optional<std::string> Cache::manifest_of(const Unit& u, const std::vector<s
         const auto file = fs::path(normal(u.cwd, p));
         if (file == object || (!bmi.empty() && file == bmi)) continue;
         if (immutable(file)) {
-            lines.insert(file.generic_string() + "\t=\n");
+            lines.insert(file.generic_string() + "\t=" + revision_of(file) + "\n");
             continue;
         }
         const auto d = identity(file);
@@ -646,6 +686,7 @@ void Cache::keep(const Unit& u) {
         dwo.replace_extension(".dwo");
         if (fs::exists(dwo, ec)) ec = mcpp::libs::copy::file(dwo, staging / "dwo"), ok = !ec;
     }
+    if (ok) mcpp::libs::entry_sizes::state(staging, std::vector<std::string>{"object", "bmi", "depfile", "dwo"});
     // Published whole by one rename; a compile of the same key that got there first wins.
     if (ok) fs::rename(staging, entry / name, ec);
     if (!ok || ec) fs::remove_all(staging, ec);

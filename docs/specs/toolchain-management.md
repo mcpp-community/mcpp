@@ -4,8 +4,8 @@
 |---|---|
 | 规范编号 | SPEC-006 |
 | 标题 | 工具链管理:身份、来源、选择与载荷契约 |
-| 状态 | 草案 v0.16 |
-| 最后修改 | 2026-12-22 |
+| 状态 | 草案 v0.17 |
+| 最后修改 | 2026-12-25 |
 | 对应实现 | 逐条标注;标为「已实现」的条款对应 mcpp >= 2026.9.24.1。标为「未实现」的条款计划与下一批 LLVM 工具链一同落地,届时按实测修订本规范 |
 | 相关设计文档 | `.agents/docs/2026-10-23-target-base-and-execution-host-design.md`、`.agents/docs/2026-09-24-toolchain-selection-and-payload-trust-design.md`、`.agents/docs/2026-09-24-685-687-msvc-stl-and-toolchain-payloads.md`、`.agents/docs/2026-09-28-ecosystem-design-and-optimisation-plan.md`、`.agents/docs/2026-10-02-pr-ci-acceleration-and-the-toolchain-specification-design.md`、`.agents/docs/2026-11-21-offline-host-inputs-and-toolchain-defaults-design.md` |
 | 相关 issue | mcpp#685、mcpp#687、mcpp#718、mcpp#755、mcpp#832、mcpp#988、mcpp#1120 |
@@ -143,6 +143,9 @@
 - `mcpp cache gc` 在缓存之后调用提供者的回收(`xlings self clean`);给出 `--older-than` 时先移除在该期限内没有使用过的根,
   期限按链接自身的时间判断。回收只有提供者的一个实现。根无法创建时以 `degraded`(`store/roots`)报告一次,构建继续。
   `--dry-run` 只列出会回收的条目与根。
+- 登记不加锁,任意多个构建可以同时更新一个根。改名不能覆盖目录链接的系统(Windows)上,原有的根先移到本程序自己的临时名下,
+  新的链接放好后再删除;登记结束后根旁**禁止**留下其他名字:一个多余的链接与根一样使载荷不被回收。被中断的构建留下的临时名
+  由 `mcpp cache gc` 在一小时后移除,不经链接删除任何内容(mcpp >= 2026.12.26.1)。
 
 ---
 
@@ -155,9 +158,9 @@
 clang 以 MSVC ABI 为目标时,所选 toolset 与 SDK 以 `-Xmicrosoft-visualc-tools-root`、`-Xmicrosoft-windows-sdk-root`、
 `-Xmicrosoft-windows-sdk-version` 显式交给编译器驱动,`std.ixx` 取自同一个 toolset。
 
-MSVC 方言的资源编译器**必须**优先取自编译器所在目录。该目录没有资源编译器时,
-`rc.exe` **必须**取自所选 SDK 的 `bin/<版本>/<宿主架构>`。查找**不得**使用继承的 `PATH`。
-构建程序嵌入应用清单时遵循同一规则。
+MSVC 方言的资源编译器**必须**优先取自编译器所在目录;该目录没有资源编译器时,`rc.exe` **必须**取自所选 SDK 的
+`bin/<版本>/<宿主架构>`;查找**禁止**使用继承的 `PATH`。构建程序的应用清单、交给构建程序的 `rc.exe` 与 `mt.exe` 的位置
+遵循同一规则(mcpp >= 2026.12.26.1,mcpp#1138)。
 
 ### 3.2 声明优先于探测 部分实现
 
@@ -293,13 +296,14 @@ GCC 以 xlings subos 为 `--sysroot`,没有可用 subos 而退回载荷布局时
 本节定义 `sysroot` 在全部目标行上的统一语义。附录 A 给出各行的取值。
 
 **3.9.1 一次解析。** 目标基座**必须**只解析一次,结果是一个记录(下称解析结果),包含四个正交属性:
-来源(出处类别)、地址(`gnu-sysroot`、`apple-isysroot`、`msvc-roots`、`multilib`、`driver-internal` 之一)、
+来源(出处类别)、地址(`gnu-sysroot`、`apple-isysroot`、`msvc-roots`、`multilib`、`driver-internal`、`graph` 之一)、
 供给的层与事实(例如 `glibc 2.31`、SDK 版本)、运行时语义(`binding`、`floor`、`none` 之一)。§3.1 所列读者
 **必须**只读取这一结果。
 
 **3.9.2 写法与优先级。** 陈述**可以**是生态包(`xim:glibc@2.39`,团队私有索引的包亦同)、本机定位器
 (`glibc@system`、`musl@system`、`macosx|iphoneos|iphonesimulator@system|<版本>`、`msvc@…`)、
-`{ path = "<目录>", provides = [...] }` 或 `""`(不用预制 C 库)。定位器族名**必须**与目标行一致;
+`{ path = "<目录>", provides = [...] }`、`""`(不用预制 C 库),或 `source`(各层取自平台自己的包,由本次构建编译;只有地址为
+`graph` 的行接受,SPEC-002 §2.5.1)。定位器族名**必须**与目标行一致;
 某行接受哪些写法是目标表的数据,拒绝信息**必须**列出该行接受的写法。`{ path = "/" }` **必须**归一为该行的
 `<C 库>@system`。陈述按四档取第一个:
 
@@ -498,6 +502,7 @@ doctor 如实报告这一点。它同时报告 mcpp 的包 home 中指向不存�
 | v0.14 | 2026-11-23 | 随 mcpp 2026.11.23.1(设计 2026-11-22 内核接口与派生状态 §3.3、§3.11):§2.9 内核头文件是目标的 `kernel-abi` 层;基座不带时缺省取工具链载荷的声明,没有声明时拒绝;引擎不向共享视图写入内核头文件。新增 §2.10 存储的根。 |
 | v0.15 | 2026-12-07 | 随 mcpp 2026.12.7.1(设计 2026-12-07 路径的用途 §4.4):新增 §3.12,clang 工具链的链接器是一项事实,以地址交给驱动,参数按链接路线;MSVC ABI 上名为 `link` 或 `lld` 的被陈述链接器被拒绝。 |
 | v0.16 | 2026-12-22 | 随 mcpp 2026.12.22.1(mcpp#1120):§2.2.1 以路径命名的工具链在 `--target` 为本机的架构与系统、且它为该目标构建时编译构建程序;为另一台机器构建时拒绝并点名 `bootstrap`。 |
+| v0.17 | 2026-12-25 | 随 mcpp 2026.12.26.1:§3.9 增加地址 `graph` 与写法 `source`;附录 A 增加 `*-openkal` 行(SPEC-002 §2.5.1);§3.1 MSVC 方言的资源编译器取自编译器旁或所选 SDK 的宿主工具目录(mcpp#1138)。 |
 | v0.9 | 2026-10-17 | 随 mcpp 2026.10.17.1:新增 §4.7,已安装的修订在构建中继续使用,`floor` 决定是否必须替换,`toolchain install` 取当前修订;§6.4 doctor 只读,报告构建实际使用的工具链与包 home 的一致性。 |
 
 ---
@@ -515,6 +520,7 @@ doctor 如实报告这一点。它同时报告 mcpp 的包 home 中指向不存�
 | `*-windows-gnu` | MinGW-w64 工具链内建;或 MinGW-w64 基座包(`xim:mingw-w64-sysroot`,SPEC-002 §2.5) | kernel-abi、c-abi;基座包另供 c++-abi、compiler-runtime | driver-internal;基座包为 clang 的 sysroot | none | 基座包(生态包)、`{ path }`、`""`(v0.11) | 所选提供者的 `sysroot` 列(`mingw-llvm`),否则工具链携带 |
 | `*-freebsd` | FreeBSD 基座包(`xim:<arch>-freebsd-sysroot`,每个身份一个) | kernel-abi、c-abi、c++-abi、compiler-runtime | gnu-sysroot | floor | 生态包、`{ path }`、`""` | 平台的 `sysroot` |
 | `*-android`、`wasm32-emscripten` | SDK 工具链内建 | 视 SDK 而定 | driver-internal | floor 或 none | 生态包与 `""` 沿用既有含义,不接受新写法 | 工具链携带 |
+| `*-openkal` | 平台指名的基座包,作为依赖图的包读取(SPEC-002 §2.5.1) | c-abi、c++-abi、compiler-runtime | graph | none | 基座包、`{ path }`、`source`、`""` | 平台的 `sysroot`,没有时为平台的 `layers` |
 
 Apple 行能否构建由 SDK 中是否有该架构的切片决定(`libSystem.tbd` 的 `targets`),实现**必须**在缺少切片时
 点名拒绝;与厂商的硬件路线无关。

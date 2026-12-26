@@ -76,6 +76,7 @@ import mcpp.run;
 import mcpp.build.schedule.compiler_transaction;
 import mcpp.build.schedule.relocation;
 import mcpp.home.files;
+import mcpp.build.unit_cache;   // a compile placed by the contents it read (design 2026-11-20 §5.3)
 
 export namespace mcpp::build::schedule::detach {
 
@@ -124,10 +125,10 @@ struct CompileRequest {
     std::filesystem::path object;
     // `<slot>.log` and `<slot>.rc` live beside this path.
     std::filesystem::path slot;
-    // The words that start this engine again as the supervisor: its program, and
-    // where it is an ok image the runner and the image (design 2026-12-21 D10). A
-    // spawn rather than a fork is what keeps this portable.
-    std::vector<std::filesystem::path> self;
+    // The words that start this engine again as the supervisor
+    // (`mcpp::invocation::self_command`). A spawn rather than a fork is what
+    // keeps this portable.
+    std::vector<std::string> self;
     // Standalone permit directory. Managed drives use their generation's
     // stable slots; no compiler acquires a second permit (hazard 2).
     std::filesystem::path semaphore;
@@ -187,6 +188,10 @@ int supervise(const std::filesystem::path& slot,
 // must not pass on.
 int await_unit(const std::filesystem::path& slot, const std::filesystem::path& object);
 
+// The unit cache the build states in the environment of the processes that compile: its directory, the roots whose
+// files a path names, and the payloads packaged again. nullopt where it states none.
+std::optional<mcpp::build::unit_cache::Cache> stated_unit_cache(const std::filesystem::path& buildDir);
+
 // Ordinary compiler invocations share the detached compilers' actual bound.
 // Their original argv and streams are retained; no shell is introduced.
 // `relocate` non-empty: the compile writes its outputs below an attempt of
@@ -223,7 +228,6 @@ import mcpplibs.os.env;
 import mcpplibs.os.platform;
 import mcpplibs.os.stdio;
 import mcpplibs.os.machine;
-import mcpp.build.unit_cache;   // a compile placed by the contents it read (design 2026-11-20 §5.3)
 import mcpp.build.record;       // the compile's measurement (design 2026-11-20 §5.6)
 import mcpp.build.depfile;
 import mcpp.build.command_line;
@@ -1023,6 +1027,22 @@ std::expected<void, std::string> RunScope::finish() { return state_->close(); }
 const std::filesystem::path& RunScope::directory() const { return state_->generation; }
 bool RunScope::failed() const {return state_->witnesses&&state_->witnesses->failed();}
 
+std::optional<mcpp::build::unit_cache::Cache> stated_unit_cache(const std::filesystem::path& buildDir) {
+    namespace uc = mcpp::build::unit_cache;
+    const auto dir = mcpp::invocation::get(uc::kDirEnv);
+    if (!dir || dir->empty()) return std::nullopt;
+    std::vector<std::filesystem::path> roots;
+    std::istringstream stores(mcpp::invocation::get(uc::kRootsEnv).value_or(""));
+    for (std::string line; std::getline(stores, line);)
+        if (!line.empty()) roots.push_back(mcpp::home::from_utf8(line));
+    std::vector<uc::Revision> revisions;
+    std::istringstream payloads(mcpp::invocation::get(uc::kRevisionsEnv).value_or(""));
+    for (std::string line; std::getline(payloads, line);)
+        if (const auto tab = line.rfind('\t'); tab != std::string::npos)
+            revisions.push_back({mcpp::home::from_utf8(line.substr(0, tab)), line.substr(tab + 1)});
+    return uc::Cache(mcpp::home::from_utf8(*dir), std::move(roots), buildDir, std::move(revisions));
+}
+
 namespace {
 // THE UNIT, FOR THE SUPERVISOR TO PLACE OR KEEP (design 2026-11-20 §5.3): its
 // key is the command as the rule wrote it (an attempt's own paths are new each
@@ -1066,28 +1086,19 @@ void record_unit(const CompileRequest& req, const CompileRequest& actual, const 
     u.placeBmi = watched;
     std::ofstream(file, std::ios::binary | std::ios::trunc) << uc::to_record(u);
     // Before the BMI is published, its producer's key: an importer starts then.
-    std::vector<std::filesystem::path> roots;
-    std::istringstream lines(mcpp::invocation::get(uc::kRootsEnv).value_or(""));
-    for (std::string line; std::getline(lines, line);)
-        if (!line.empty()) roots.push_back(mcpp::home::from_utf8(line));
-    uc::Cache(mcpp::home::from_utf8(*dir), std::move(roots), u.cwd).announce(u);
+    if (auto cache = stated_unit_cache(u.cwd)) cache->announce(u);
 }
 
 // The cache the build states, for the unit phase 1 recorded beside `slot`.
 std::optional<std::pair<mcpp::build::unit_cache::Cache, mcpp::build::unit_cache::Unit>>
 recorded_unit(const std::filesystem::path& slot) {
-    namespace uc = mcpp::build::unit_cache;
-    const auto dir = mcpp::invocation::get(uc::kDirEnv);
-    if (!dir || dir->empty()) return std::nullopt;
     std::ifstream in(suffixed(slot, ".unit"), std::ios::binary);
     if (!in) return std::nullopt;
-    auto u = uc::from_record(std::string{std::istreambuf_iterator<char>(in), {}});
+    auto u = mcpp::build::unit_cache::from_record(std::string{std::istreambuf_iterator<char>(in), {}});
     if (!u) return std::nullopt;
-    std::vector<std::filesystem::path> roots;
-    std::istringstream lines(mcpp::invocation::get(uc::kRootsEnv).value_or(""));
-    for (std::string line; std::getline(lines, line);)
-        if (!line.empty()) roots.push_back(mcpp::home::from_utf8(line));
-    return std::pair{uc::Cache(mcpp::home::from_utf8(*dir), std::move(roots), u->cwd), std::move(*u)};
+    auto cache = stated_unit_cache(u->cwd);
+    if (!cache) return std::nullopt;
+    return std::pair{std::move(*cache), std::move(*u)};
 }
 
 long long unix_ms() {
@@ -1203,8 +1214,7 @@ int compile_release_at_bmi(const CompileRequest& req) {
     // The supervisor reads the SAME argv file rather than receiving the command
     // on its own command line: one representation, no re-quoting, and no limit
     // on how long a compiler command may be.
-    std::vector<std::string> sup;
-    for (const auto& word : actual.self) sup.push_back(word.string());
+    auto sup = actual.self;
     sup.insert(sup.end(), {"bmi-supervise", "--slot", actual.slot.string(),
                            "--command-file", actual.commandFile.string()});
     if (!actual.semaphore.empty()) { sup.push_back("--sem"); sup.push_back(actual.semaphore.string()); }
@@ -1471,7 +1481,8 @@ int await_unit(const std::filesystem::path& slot, const std::filesystem::path& o
             auto cached=transactions::cached_result(slot,object);
             if(!cached) {std::println(std::cerr,"mcpp: {}",cached.error());return 1;}
             if(*cached)return **cached;
-            std::println(std::cerr,"mcpp: no verified completed compiler state for this cached object");
+            std::println(std::cerr,"mcpp: {}: no verified completed compiler state for this cached object\n"
+                                   "       run `mcpp clean`, then build again",mcpp::home::spelling(object));
             return 1;
         }
         auto loaded=transactions::for_slot(actor.owner.generation,slot);

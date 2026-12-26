@@ -42,14 +42,15 @@ mcpp run --target x86_64-openkal
 
 ```
     Resolved llvm@23.1.3 → x86_64-openkal → …/xim-x-llvm/23.1.3/bin/clang++
-             the platform's (openkal-platform 0.24.0), replacing your gcc@16.1.0 — override with `[target.x86_64-openkal] toolchain`
+             the platform's (openkal-platform 0.34.1), replacing your gcc@16.1.0 — override with `[target.x86_64-openkal] toolchain`
       Target x86_64-openkal → x86_64-unknown-none-elf
-             compiler-runtime  compiler-rt    (openkal-llvm-runtime@0.19.0, platform)
-             c-abi             musl           (openkal-musl@0.28.0, platform)
-             c++-abi           libc++         (openkal-llvm-runtime@0.19.0, platform)
-    Platform openkal-platform 0.24.0 (built-in)
-             tools             okld, okprof, okrun (openkal-tools@0.5.0, platform)
+             compiler-runtime  compiler-rt    (libokrt-dev@1.0.1, platform)
+             c-abi             musl           (libokrt-dev@1.0.1, platform)
+             c++-abi           libc++         (libokrt-dev@1.0.1, platform)
+    Platform openkal-platform 0.34.1 (built-in)
+             tools             okld, okprof, okrun (openkal-tools@0.10.2, platform)
              runner            okrun (platform)
+             runner debuggee   okrun --debugger {} (platform)
              link              lld, start ok_main (platform)
    Compiling app v0.1.0 (.)
      Running `okrun … target/x86_64-openkal/…/bin/app.oke`
@@ -356,6 +357,34 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   the artifact needs; a preceding `--with` is repeated before each.
 - **A seal step that fails publishes nothing.** The artifact published by the
   last successful build stays in place.
+- **A direct link takes the dependencies' statements** (2026.12.26.1+). With
+  `driver = "lld"`, a dependency's `[build] ldflags` (`-Wl,` written as the
+  words it carries), `link_library_dirs` and `libraries` reach the `ld.lld`
+  line. No run-time search path is written. A name in `libraries` that no
+  directory of the build holds is a library of the system, which an artifact
+  linked so has none of. `m`, `pthread` and the other names its C library
+  answers are left out; any other is left out with a notice
+  (`build/library-not-at-hand`).
+- **Images that packages carry** (2026.12.26.1+). A shared image that a
+  dependency's link statement names, with the suffix of `shared`, is part of
+  `{needed}`; with `driver = "lld"` it is also placed beside the programs.
+- **Exports under `-fvisibility=hidden`** (2026.12.26.1+). The export list of
+  an ELF shared library is made from its package's objects: the definitions the
+  library marks with default visibility, or, when it marks none, every
+  definition of its own without the C++ run-time's names. `exports` patterns
+  narrow it. Under LTO these packages are compiled without it. A library whose
+  link names a version script (`--version-script`) states its export list
+  itself, and none is made.
+- **An interface for programs of a system** (2026.12.26.1+).
+  `interface = ["openkal-interface", "{request}"]` names the program that makes,
+  for a library packed for the platform, what programs of Linux, macOS and
+  Windows compile to use its images ([12](12-binary-distribution.md); SPEC-014
+  §6.1). `{request}` is the path of the request. The program is named in
+  `[platform.tools]` like the others and is built only when a library is packed.
+- **A sealed image is not stripped** (2026.12.26.1+). `mcpp pack` strips what
+  the linker wrote and seals that; `--no-strip` packs the built image.
+- **`soname` and `shared`.** A `soname` in the ELF `.so` form is not used where
+  `shared` names another suffix; the build says so (`build/soname`).
 - **What depends on the graph is code.** `plugin = "build.mcpp"` runs in the
   platform phase (`mcpp::phase()` is `"platform"`) and may state flags, link
   fields and runners (`mcpp::link_driver`, `mcpp::link_input_from`,

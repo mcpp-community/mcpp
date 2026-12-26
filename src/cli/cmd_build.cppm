@@ -151,6 +151,10 @@ export int cmd_stage(const mcpplibs::cmdline::ParsedArgs& parsed);
 // instead of as whatever a command line happened to produce.
 export int cmd_coff_def(const mcpplibs::cmdline::ParsedArgs& parsed);
 
+// `mcpp carried-files --target <triple> --output <object> <file>...` (mcpp.build.carried_files): each file is found by its
+// file name.
+export int cmd_carried_files(const mcpplibs::cmdline::ParsedArgs& parsed);
+
 // Phase 1: start the compiler, return when the BMI is published.
 export int cmd_bmi_compile(const mcpplibs::cmdline::ParsedArgs& parsed);
 
@@ -177,9 +181,12 @@ import mcpp.bmi_cache.maintenance;   // parse_duration, for `clean --stale --old
 import mcpp.build.directives;      // the device-slot table
 import mcpp.build.configure;
 import mcpp.build.coff_exports;
+import mcpp.build.carried_files;
+import mcpp.build.elf_exports;
 import mcpp.build.pe_exports;
 import mcpp.modgraph.glob;          // escaped_spelling, for coff-def's warning
 import mcpp.build.stage;
+import mcpp.build.seal;
 import mcpp.build.command_line;   // response_file_words, for --expand
 import mcpp.build.schedule.detach_codegen;
 import mcpp.build.test_targets;
@@ -2290,26 +2297,9 @@ int cmd_platform_step(const mcpplibs::cmdline::ParsedArgs& parsed,
             std::println(libc::stderr(), "error: platform-step seal was given no step");
             return 2;
         }
-        const fs::path linked = rest[0], artifact = rest[1];
         const std::vector<std::string> needed(rest.begin() + 2, rest.end());
-        auto tmp = artifact;
-        tmp += ".tmp";
-        ec = mcpp::libs::copy::file(linked, tmp);
-        if (ec) {
-            std::println(libc::stderr(), "error: cannot copy {} to {}: {}", linked.string(), tmp.string(), ec.message());
-            return 1;
-        }
-        for (auto const& step : steps) {
-            if (!run(mcpp::platform::expand_step(step, tmp.string(), needed), nullptr)) {
-                fs::remove(tmp, ec);
-                std::println(libc::stderr(), "error: {} was not sealed: a step of its platform's "
-                             "[platform.link] seal refused it", artifact.filename().string());
-                return 1;
-            }
-        }
-        fs::rename(tmp, artifact, ec);
-        if (ec) {
-            std::println(libc::stderr(), "error: cannot publish {}: {}", artifact.string(), ec.message());
+        if (auto r = mcpp::build::apply_seal(steps, rest[0], rest[1], needed); !r) {
+            mcpp::ui::error(r.error());
             return 1;
         }
         return 0;
@@ -2635,6 +2625,26 @@ int cmd_stage(const mcpplibs::cmdline::ParsedArgs& parsed) {
     return 0;
 }
 
+int cmd_carried_files(const mcpplibs::cmdline::ParsedArgs& parsed) {
+    const auto target = mcpp::toolchain::triple::parse(parsed.option_or_empty("target").value());
+    const std::filesystem::path output = parsed.option_or_empty("output").value();
+    if (!target || output.empty()) {
+        mcpp::ui::error("carried-files requires --target and --output");
+        return 2;
+    }
+    std::vector<mcpp::build::CarriedFile> files;
+    for (std::size_t i = 0; i < parsed.positional_count(); ++i) {
+        const std::filesystem::path file{parsed.positional(i)};
+        files.push_back({ mcpp::modgraph::try_narrow(file.filename()).value_or(std::string{}),
+                          mcpp::libs::path_identity::opened(file) });
+    }
+    if (auto r = mcpp::build::write_carried_files(files, *target, mcpp::libs::path_identity::opened(output)); !r) {
+        mcpp::ui::error(r.error());
+        return 1;
+    }
+    return 0;
+}
+
 int cmd_coff_def(const mcpplibs::cmdline::ParsedArgs& parsed) {
     std::filesystem::path out;
     if (auto v = parsed.value("output")) out = *v;
@@ -2664,6 +2674,22 @@ int cmd_coff_def(const mcpplibs::cmdline::ParsedArgs& parsed) {
             while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
             if (!line.empty()) patterns.push_back(std::move(line));
         }
+    }
+    // An ELF shared library of a platform that hides by default: the version
+    // script, and the copies of its objects the link reads.
+    if (auto dir = parsed.value("elf-rewrite")) {
+        std::function<bool(std::string_view)> matches;
+        if (!patterns.empty())
+            matches = [&](std::string_view name) {
+                return std::ranges::any_of(patterns, [&](const std::string& p) {
+                    return mcpp::build::pe::symbol_matches(p, name);
+                });
+            };
+        if (auto r = mcpp::build::elf_exports::write_export_list(objects, *dir, out, matches); !r) {
+            mcpp::ui::error(std::format("{}: {}", libName, r.error()));
+            return 1;
+        }
+        return 0;
     }
     auto discovery = mcpp::build::pe::discover_exports(objects, tools);
     if (!discovery) {
@@ -2773,12 +2799,12 @@ int cmd_bmi_compile(const mcpplibs::cmdline::ParsedArgs& parsed) {
     req.objectTarget = opt_value(parsed, "object");
     req.relocate  = opt_value(parsed, "relocate");
     req.slot      = file_path("slot");
-    // The supervisor is this engine started again by the words that started it: the
-    // graph's link, and where the engine is an ok image the runner and the image beside
+    // The supervisor is this engine started again as it was started: the graph's
+    // link, and where the engine is an ok image the runner and the image beside
     // it (design 2026-12-21 D10). One path given on the command line named the runner
     // alone, which took the supervisor's subcommand for its image and ended at once:
     // the BMI's compile reported a supervisor that ended without a status.
-    req.self      = mcpp::invocation::self_command();
+    req.self      = mcpp::invocation::self_command("mcpp");
     req.semaphore = file_path("sem");
     req.maxCompilers = 0;
     if (const auto cap = opt_value(parsed, "cap"); !cap.empty())

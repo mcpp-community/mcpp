@@ -33,14 +33,15 @@ mcpp run --target x86_64-openkal
 
 ```
     Resolved llvm@23.1.3 → x86_64-openkal → …/xim-x-llvm/23.1.3/bin/clang++
-             the platform's (openkal-platform 0.24.0), replacing your gcc@16.1.0 — override with `[target.x86_64-openkal] toolchain`
+             the platform's (openkal-platform 0.34.1), replacing your gcc@16.1.0 — override with `[target.x86_64-openkal] toolchain`
       Target x86_64-openkal → x86_64-unknown-none-elf
-             compiler-runtime  compiler-rt    (openkal-llvm-runtime@0.19.0, platform)
-             c-abi             musl           (openkal-musl@0.28.0, platform)
-             c++-abi           libc++         (openkal-llvm-runtime@0.19.0, platform)
-    Platform openkal-platform 0.24.0 (built-in)
-             tools             okld, okprof, okrun (openkal-tools@0.5.0, platform)
+             compiler-runtime  compiler-rt    (libokrt-dev@1.0.1, platform)
+             c-abi             musl           (libokrt-dev@1.0.1, platform)
+             c++-abi           libc++         (libokrt-dev@1.0.1, platform)
+    Platform openkal-platform 0.34.1 (built-in)
+             tools             okld, okprof, okrun (openkal-tools@0.10.2, platform)
              runner            okrun (platform)
+             runner debuggee   okrun --debugger {} (platform)
              link              lld, start ok_main (platform)
    Compiling app v0.1.0 (.)
      Running `okrun … target/x86_64-openkal/…/bin/app.oke`
@@ -286,6 +287,21 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
 - **程序写名字,不写位置。** `inputs` 与 `seal` 中的 `okld` 依次在图为本机构建的程序、声明的载荷、`PATH` 中查找。
 - **`{}` 是产物。** 封装步骤中的 `{needed}` 展开为产物所需的共享映像;它前面的 `--with` 在每个映像前重复。
 - **封装步骤失败时不发布。** 上一次成功构建发布的产物保留原位。
+- **直接链接接受依赖的陈述**（2026.12.26.1+）。`driver = "lld"` 时，依赖的 `[build] ldflags`（`-Wl,` 写作它携带的
+  词）、`link_library_dirs` 与 `libraries` 进入 `ld.lld` 的命令行。不写运行时搜索路径。`libraries` 中构建的各
+  目录都没有的名称指系统的库，这样链接的产物没有系统库。C 库自己回应的名称（`m`、`pthread` 等）直接略去；其余的不写入，
+  并给出提示（`build/library-not-at-hand`）。
+- **依赖包携带的映像**（2026.12.26.1+）。依赖的链接陈述所指名、后缀为 `shared` 的共享映像属于 `{needed}`；
+  `driver = "lld"` 时它同时放置在程序旁。
+- **`-fvisibility=hidden` 下的导出**（2026.12.26.1+）。ELF 共享库的导出表由其包的目标文件生成：库以缺省可见性标注的
+  定义；没有标注时，它自己的全部定义（不含 C++ 运行时的名字）。`exports` 模式收窄它。LTO 下这些包不以 LTO 编译。链接
+  命令指名版本脚本（`--version-script`）的库自己陈述导出表，引擎不再生成。
+- **供本机程序使用的接口**（2026.12.26.1+）。`interface = ["openkal-interface", "{request}"]` 指明一个程序：
+  为该平台打包库时，由它生成 Linux、macOS 与 Windows 的程序为使用其映像而编译的内容
+  （[12](12-binary-distribution.md)；SPEC-014 §6.1）。`{request}` 为请求文件的路径。该程序与其他程序一样在
+  `[platform.tools]` 中指明，只在打包库时构建。
+- **已封装的映像不剥离**（2026.12.26.1+）。`mcpp pack` 剥离链接器写出的产物再封装；`--no-strip` 打包构建出的映像。
+- **`soname` 与 `shared`。** `shared` 使用其他后缀时，ELF `.so` 形式的 `soname` 不使用，构建写出提示（`build/soname`）。
 - **随依赖图而变的部分写成代码。** `plugin = "build.mcpp"` 在平台阶段运行(`mcpp::phase()` 为 `"platform"`),
   可以陈述标志、链接字段与运行器(`mcpp::link_driver`、`mcpp::link_input_from`、`mcpp::artifact_name`、
   `mcpp::seal`、`mcpp::run_host`);其他指令被拒绝,平台提供的包格式除外(`pack-format` 与 `artifact`

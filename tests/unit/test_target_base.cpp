@@ -81,6 +81,9 @@ UTest every_form{"TargetBaseGrammar/EveryForm", [] {
     expect(fatal(bool(i)));
     expect(eq(i->form, tb::Form::Locator));
     expect(eq(i->version, "18.5"));
+    auto built_here = tb::parse_text("source");
+    expect(fatal(bool(built_here)));
+    expect(eq(built_here->form, tb::Form::Source));
 }};
 
 UTest refuses_what_names_nothing{"TargetBaseGrammar/RefusesWhatNamesNothing", [] {
@@ -90,6 +93,18 @@ UTest refuses_what_names_nothing{"TargetBaseGrammar/RefusesWhatNamesNothing", []
     // An Apple SDK has no package; `@system` takes no namespace.
     expect(!tb::parse_text("xim:iphoneos@18.5"));
     expect(!tb::parse_text("xim:glibc@system"));
+}};
+
+// A row whose loader supplies the system has no driver that knows a sysroot: its base is a package
+// of the graph, and `source` names the platform's own packages in its place (SPEC-002 §2.5). No
+// other row has such packages to fall back on.
+UTest a_loaders_row_takes_its_base_from_the_graph{"TargetBaseRows/ALoadersRowTakesItsBaseFromTheGraph", [] {
+    auto image = *parse("x86_64-openkal");
+    expect(eq(tb::row_base(image).address, tb::Address::Graph));
+    for (std::string_view stated : {"xim:libokrt-dev@1.0.0", "path:/x", "source", ""})
+        expect(!(tb::refusal(image, *tb::parse_text(stated)))) << stated;
+    expect(bool(tb::refusal(image, *tb::parse_text("glibc@system"))));
+    expect(bool(tb::refusal(*parse("x86_64-linux-gnu"), *tb::parse_text("source"))));
 }};
 
 UTest each_row_takes_its_own_forms{"TargetBaseRows/EachRowTakesItsOwnForms", [] {

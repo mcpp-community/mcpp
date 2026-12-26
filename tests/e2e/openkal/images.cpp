@@ -427,11 +427,12 @@ asm(".section .text.entry,\"ax\",@progbits\n"
     "996 an ok image waits for a prepare action"_test[s::llvm] = [] {
         // A an image whose build.mcpp declares a prepare action builds and runs (the ordering
         // guard does not refuse it); B its link edge waits for the action phony; C its debug
-        // information is compressed by the link and its unit's is beside the object (.dwo).
+        // information is compressed by the link where that makes it smaller, as it does the line
+        // table, and its unit's is beside the object (.dwo).
         needs_image_row();
         const std::string t = std::string(host_arch) + "-openkal";
         s::project app({{"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n"},
-                        {"src/main.cpp", "int main() { return 0; }\n"},
+                        {"src/main.cpp", "import std;\nint main() { std::println(\"{}\", std::vector<std::string>{\"image\"}.front()); }\n"},
                         {"build.mcpp", R"(#include <string>
 import mcpp;
 int main() {
@@ -456,8 +457,9 @@ int main() {
         expect(fatal(s::has_line(s::read_file(*manifest), R"(^build obj/platform/bin/app\.oke\.unsealed[ :].*\|\|.*mcpp-actions-app)"))) << "B: the link edge does not wait for the action: " << *manifest;
         const auto image = s::find_file(app.at("target/" + t), "app.oke");
         expect(fatal(image.has_value())) << "C: no image";
-        // `readelf -S -W | grep .debug_info | grep ' C '`: SHF_COMPRESSED (0x800).
-        const auto flags = section_flags(*image, ".debug_info");
+        // `readelf -S -W | grep .debug_line | grep ' C '`: SHF_COMPRESSED (0x800). `.debug_info` is the
+        // skeleton of the program's one unit, which the linker leaves as it is.
+        const auto flags = section_flags(*image, ".debug_line");
         expect(fatal(flags.has_value() && (*flags & 0x800) != 0)) << "C: the image's debug information is not compressed";
         expect(fatal(!s::find_files(app.at("target/" + t), R"(main.*\.dwo)").empty())) << "C: the image's unit has no .dwo";
     };

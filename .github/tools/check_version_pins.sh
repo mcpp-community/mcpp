@@ -43,19 +43,18 @@ strip_comments() { sed 's/#.*//'; }
 v_toml=$(awk -F '"' '/^version[[:space:]]*=/{print $2; exit}' mcpp.toml)
 v_src=$(grep -oE 'MCPP_VERSION[[:space:]]*=[[:space:]]*"[^"]+"' modules/versioning/src/version.cppm \
         | grep -oE '"[^"]+"' | tr -d '"' | head -1)
-v_xl=$(grep -oE '"mcpp"[[:space:]]*:[[:space:]]*"[^"]+"' .xlings.json \
-       | grep -oE '"[^"]+"$' | tr -d '"' | head -1)
+v_xl=$(bash .github/tools/pinned_mcpp.sh)
 note "mcpp version: building=$v_toml (modules/versioning/src/version.cppm=$v_src)  bootstrap pin=$v_xl"
 
 for n in "mcpp.toml:$v_toml" "modules/versioning/src/version.cppm:$v_src" \
-         ".xlings.json:$v_xl"; do
+         "xlings.toml:$v_xl"; do
   [ -n "${n##*:}" ] || bad "${n%:*} — could not read the mcpp version"
 done
 
 # ci-fresh-install.yml used to carry a SECOND hand-edited copy of the bootstrap
 # pin (MCPP_PIN), and this script enforced that the two stayed equal. They are
 # not the same thing and never were: MCPP_PIN is the version UNDER TEST (always
-# the newest published release), while .xlings.json is the version BOOTSTRAPPED
+# the newest published release), while xlings.toml names the version BOOTSTRAPPED
 # FROM (any released mcpp that can build the current tree). Keeping them equal
 # forced a manual edit on every release for a value the workflow could derive —
 # and the workflow's own index guard was already deriving it from the releases
@@ -74,7 +73,7 @@ fi
 [ -z "$v_src" ] || [ "$v_src" = "$v_toml" ] \
   || bad "modules/versioning/src/version.cppm has '$v_src' but mcpp.toml has '$v_toml'"
 
-# (b) The version BOOTSTRAPPED FROM (.xlings.json) names a mcpp that is already
+# (b) The version BOOTSTRAPPED FROM (xlings.toml) names a mcpp that is already
 #     published, and is NOT required to equal the version being built. It
 #     deliberately lags, and is bumped in a separate commit AFTER the release
 #     exists in xim-pkgindex (see docs/92-release.md). Requiring equality here is
@@ -112,6 +111,29 @@ if [ -n "$v_xl" ] && [ -n "$v_toml" ] && [ "$v_xl" != "$v_toml" ]; then
            | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -1)
   [ "$newest" = "$v_toml" ] \
     || bad "bootstrap pin '$v_xl' is NEWER than the version being built ('$v_toml') — CI would try to install an unreleased mcpp"
+fi
+
+# (d) …and does not go back unnoticed. The pin written with a new file came from a stale one in the
+#     working tree once: every job then builds the tree by a release from before the ones it needs, and
+#     what reads the pin elsewhere (the AUR package built from source) finds no files of it. A pin lowered
+#     on purpose says why beside it (`# lowered: <reason>`). A pull request's checkout is one commit deep
+#     and has no other branch, so the base is fetched there; elsewhere it is read where the clone has it.
+v_base=
+base=$(git rev-parse --verify -q "origin/${GITHUB_BASE_REF:-main}")
+if [ -z "$base" ] && [ -n "${GITHUB_BASE_REF:-}" ]; then
+  if git fetch -q --depth=1 origin "$GITHUB_BASE_REF"; then base=$(git rev-parse --verify -q FETCH_HEAD)
+  else bad "the base branch '$GITHUB_BASE_REF' cannot be read: whether the bootstrap pin goes back is not known"; fi
+fi
+if [ -n "$base" ]; then
+  there=$(mktemp -d)
+  for f in xlings.toml .xlings.json; do git show "$base:$f" > "$there/$f" 2>/dev/null || rm -f "$there/$f"; done
+  v_base=$(bash .github/tools/pinned_mcpp.sh "$there")
+  rm -f "$there/xlings.toml" "$there/.xlings.json"; rmdir "$there"
+fi
+if [ -n "$v_base" ] && [ -n "$v_xl" ] && ! grep -q '^# lowered: ' xlings.toml; then
+  newest=$(printf '%s\n%s\n' "$v_xl" "$v_base" | sort -t. -k1,1n -k2,2n -k3,3n -k4,4n | tail -1)
+  [ "$newest" = "$v_xl" ] \
+    || bad "bootstrap pin '$v_xl' is OLDER than the base branch's ('$v_base')"
 fi
 
 # ── 3. The launchers' OS library is mcpp's own ────────────────────────────

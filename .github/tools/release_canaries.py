@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tomllib
@@ -62,12 +63,19 @@ def cmd_matrix() -> int:
 
 
 def cmd_unpin(checkout: str) -> int:
-    """A project pins the mcpp it builds with in `.xlings.json`
-    (`workspace.mcpp`); the canary builds with the candidate instead, so the
-    pin is removed in the checkout and nothing installs the released mcpp."""
+    """A project pins the mcpp it builds with in `xlings.toml` (`[dependencies] mcpp`), one from
+    before xlings 2026.12.15.1 in `.xlings.json` (`workspace.mcpp`); the canary builds with the
+    candidate instead, so the pin is removed in the checkout and nothing installs the released mcpp."""
+    declared = Path(checkout) / "xlings.toml"
+    if declared.is_file():
+        text = declared.read_text(encoding="utf-8")
+        kept = re.sub(r'(?m)^[ \t]*"?(?:xim:)?mcpp"?[ \t]*=.*\n?', "", text)
+        print(f"{declared}: " + ("no mcpp pin" if kept == text else "removing its mcpp pin"))
+        declared.write_text(kept, encoding="utf-8")
+        return 0
     path = Path(checkout) / ".xlings.json"
     if not path.is_file():
-        print(f"{path}: no .xlings.json, nothing to unpin")
+        print(f"{checkout}: no xlings.toml and no .xlings.json, nothing to unpin")
         return 0
     data = json.loads(path.read_text(encoding="utf-8"))
     ws = data.get("workspace", {})

@@ -145,21 +145,29 @@ standard = "c++17"       # 它的 .cpp 文件所面向的档位
 之间的 `name`、`description`）不输出。`mcpp publish` 拒绝包中没有或 HEAD 未跟踪的陈述文件
 （`agent-skill-doc-unpublished`），超过 300 行时给出警告。描述符在 `mcpp` 段写同名的键，路径相对载荷的根。
 
-`[package.metadata.<tool>]`（mcpp 2026.9.16.1+）是一张引擎保留、但不解读
-的表。它是这个包对自身的陈述，供读取它的工具使用——例如某个框架收集
+`[package.metadata.<名字>]`（mcpp 2026.9.16.1+）是一张引擎保留、但不解读
+的表。它是这个包对自身的陈述，供它的读取者使用——例如某个框架收集
 每个库贡献了什么——并通过 `mcpp::graph_file()` 到达根包的构建程序
 （[30 —— build.mcpp](30-build-mcpp.md)）。表中的路径由那个读取者相对包的
 manifest 目录解析。`[package]` 中 mcpp 不读取的任何其它键都会被报告，与
 `[build]` 中的处理一致：一条警告，在 `--strict` 下则是错误
 （2026.9.16.1+）。
 
+任何目标都可能用到的内容写在这里。只有某个目标使用的内容写给那个目标（2026.12.26.1+），选择器与其他
+条件段相同；它取代同名的通用表：
+
 ```toml
-[package.metadata.demo]
+[package.metadata.demo]                                       # every target
 resources = "res"
+
+[target.'cfg(os = "openkal")'.package.metadata.interface]     # ok images alone
+headers = ["sqlite3.h"]
 ```
 
+索引的描述符把二者写作 `metadata`，分别在 `mcpp` 表中与某个平台的块中（[11 —— 发布一个库](11-publishing-a-library.md)）。
+
 `mcpp = ">=<release>"`（mcpp 2026.9.28.3+）写明包支持的最旧 mcpp 版本。它是下限而不是固定：
-项目安装哪个版本仍由 `.xlings.json` 决定。只接受 `>=` 写法，因为裸版本号在 mcpp 其他地方都
+项目安装哪个版本仍由它的 `xlings.toml` 决定。只接受 `>=` 写法，因为裸版本号在 mcpp 其他地方都
 表示"恰好这一版"；裸版本号和不是版本号的值都会被拒绝，并给出应写的形式。低于下限的引擎在
 做任何其他工作之前停止，写出包名、下限、自身版本以及安装新版本的命令。`[workspace.package]
 mcpp` 为所有成员统一声明一次。早于 2026.9.28.3 的引擎以警告忽略这个键。
@@ -579,7 +587,7 @@ required_features = ["gui"]                   # only built when feature `gui` is
 | `test-protocol` *（2026.11.8.1+）* | 入口目标的键：以此为起点的测试程序实现的测试协议版本，`1`；`mcpp test` 随之列出、选择并报告程序的用例（[08](08-testing.md#用例测试协议)）。在其他目标上被拒绝。 |
 | `windows_code_page` *（2026.9.26.1+）* | 可执行文件在 Windows 上的 ANSI 代码页：`"utf-8"`，以 Windows 10 1903 及以后版本会遵从的应用程序清单嵌入；或 `"legacy"`，即系统代码页。两者都不写的程序目标运行在系统代码页里，作为 host 工具构建的程序（§2.14）除外，它默认为 `"utf-8"`。写在库目标上会被拒绝；在非 PE 目标上不产生任何东西。见 §2.3 的*路径与文本编码*。 |
 | `windows_long_paths` *（2026.10.16.1+）* | `true` 在可执行文件的应用程序清单中嵌入 `longPathAware`：在 Windows 启用长路径（`LongPathsEnabled`）时，进程可以使用超过 260 个字符的路径。`false` 不嵌入。两者都不写的程序目标不嵌入，作为 host 工具构建的程序（§2.14）除外，它默认为 `true`。写在库目标上会被拒绝；在非 PE 目标上不产生任何东西。 |
-| `linkage` *（2026.9.15.2+）* | 一个库目标的**默认**链接形态，`"static"` 或 `"shared"`：不写 `linkage` 的消费者得到的形态。与 `kind = "shared"` 不同，它不是约束，因此消费者的显式陈述会被遵从。与 `kind = "shared"` 同写，或写在程序目标上，都会被拒绝。见[`dependency_linkage`](#dependency_linkage--静态还是动态由消费者决定)。 |
+| `linkage` *（2026.9.15.2+）* | 一个库目标的**默认**链接形态，`"static"` 或 `"shared"`：不写 `linkage` 的消费者得到的形态。与 `kind = "shared"` 不同，它不是约束，因此消费者的显式陈述会被遵从。与 `kind = "shared"` 同写会被拒绝。见[`dependency_linkage`](#dependency_linkage--静态还是动态由消费者决定)。 程序目标上*（2026.12.26.1+）*它只有一个取值 `"static"`：这个程序自己的链接把 C 库放在程序之内，启动不需要系统的加载器与任何共享库，构建的其余部分怎样链接都不影响它。C 库归系统所有的目标（macOS、Windows）上被拒绝，所以包把它写在一行上：`[target.'cfg(os = "linux")'.targets.<name>]`。 |
 
 > **范围（重要）：** 目标上的 `defines` / `cxxflags` / `cflags` **只**
 > 应用于该目标的入口源文件（它的 `main`）——绝不应用于共享的
@@ -815,8 +823,11 @@ max     = 256
 编译。C++ 单元不接收 C 标准。这个值是包构建键的一部分，所以依赖的缓存对象
 服务于每一个消费者。
 
-`cl.exe` 以其默认模式编译 C，不从 mcpp 接收 C 标准。当构建中有包声明了 C 标准
-时，构建会用一行汇报每个声明未被施加的包。
+`cl.exe` 有 C11 与 C17 两个级别*（mcpp 2026.12.26.1+）*：声明 `c11` 或 `gnu11` 的包以
+`/std:c11` 编译其 C 单元，声明 `c17` 或 `gnu17` 的包以 `/std:c17` 编译，Windows C 库在
+默认模式下声明的 POSIX 名字（`strdup`、`fileno`）仍被声明。没有声明级别的包以 cl.exe 的
+默认模式编译；声明其他级别（`c99`）的包由构建用一行指出，因为 cl.exe 没有这个级别。
+C11 原子操作是 cl.exe 自己的开关（`/experimental:c11atomics`），由包陈述。
 
 在 mcpp 2026.9.26.1 之前，根包的值会到达图中每一个 C 单元，而依赖自己的声明
 被读取、被哈希进它的缓存键，却没有被施加（mcpp#695）。
@@ -851,7 +862,8 @@ dependency_linkage = "shared"        # per profile
 与包不同名的目标接在包名之后（`libcompat_sdl3_extra.so`）；前缀与后缀是目标行的数据。缺省命名空间的包以包名拼写，即它
 作为裸键的写法：与包同名的目标保持其库原来的名字（`libdepShared.so`），与包不同名的目标接在包名之后
 （`libdep_depshared.so`）。根包与被选中的成员保持目标名，
-陈述了 `soname` 的目标按陈述加载。两个包的库会以同一个名字加载时，规划以 `[soname-collision]` 拒绝并指出两个包。
+陈述了 `soname` 的目标按陈述加载。`mcpp pack` 由 `kind = "lib"` 目标写出的共享库，以及由索引中的包制作的共享库，取依赖方
+所用的名字（[12](12-binary-distribution.md)）。两个包的库会以同一个名字加载时，规划以 `[soname-collision]` 拒绝并指出两个包。
 此前依赖包的共享库只取目标名，`compat.sdl3` 与 `mcpplibs.mwrap.sdl3` 都产出 `libsdl3.so`（mcpp#975）。mcpp 按新名字
 链接与查找该库；mcpp 之外按文件名引用依赖共享库的脚本随之改变。
 
@@ -1373,7 +1385,8 @@ path = "src/capi/lua.cppm"    # Override the default lib-root location
 ```
 
 默认约定：`src/<包名的最后一段>.cppm`（例如包名 `mcpplibs.cmdline` →
-`src/cmdline.cppm`）。
+`src/cmdline.cppm`）。没有该文件、而构建程序生成了同名文件（`mcpp::generated`）的包，以生成的
+文件为 lib root（mcpp 2026.12.26.1+）。
 `path` 是这张表唯一的键；其他键像 `[build]` 中一样被报告（mcpp 2026.9.28.3+）。lib root 即
 SPEC-008 的接口根，它对每一种消费方给出同一个陈述（mcpp 2026.10.11.1+）：它的模块及其以
 `export import` 转出的模块，连同已启用特性加入的接口单元，是**公开模块**。导入该库的目标、
@@ -1832,10 +1845,12 @@ profile 中不存在的键被报告并忽略。
   它们之间切换是增量的，不是一次完整重建。这也意味着磁盘开销随实际
   用到的 profile 数量而增长。
 - **一个配置在时间上只占一个目录(2026.10.31.3+)。** 指纹中开发者在其间切换的部分——编译器族、目标、
-  标准库族、语言标准、配置级选项与所陈述的基座——是目录的谱系;编译器版本、mcpp 版本、std 模块与运行时契约
-  (基座的内容)随时间演进。
+  标准库族、语言标准、配置级选项与所陈述的基座——是目录的谱系;编译器版本、mcpp 版本、std 模块与基座的内容
+  随时间演进。
   同一谱系的新指纹接管该谱系最近使用的目录,由 ninja 重建命令变化的边:编译选项不变的 mcpp 升级之后,
-  没有单元被重新编译。编译器构建不同、或基于基座的其他内容构建的前驱则被删除(其中的对象不可复用)。构建或测试成功后,每天至多一次,
+  没有单元被重新编译。编译器构建不同、或基于基座的其他内容构建的前驱则被删除(其中的对象不可复用)。只向运行的程序提供内容的包
+  (图形驱动、环境变量)在安装后不改变基座(2026.12.26.1+)。同一版本重新打包的载荷(索引条目的 `revision`)在同一路径下是另一组
+  文件:目录被清空,`Replaced` 一行写出该载荷(2026.12.26.1+)。构建或测试成功后,每天至多一次,
   删除 `[build] keep_days` 天(config.toml;默认 3,`0` 全部保留)内没有配置使用过的目录。
 - **`[build] target_budget` 限定 `target/` 的大小(2026.11.8.1+)。** 在 `mcpp.toml`(或 config.toml)
   中写 `target_budget = "20GiB"` 这样的大小:每次构建或测试后,若 `target/` 超过该大小,没有任何配置
@@ -1942,8 +1957,10 @@ provider = "acme.widget-runtime@2.0.0"
 这张表里一个不受支持的键会**被报告并被忽略**，消息会列出它核对过的
 那些键。一个 `[runtime.<capability>]` 子表是一处提供者覆盖，不是一个
 键，所以不会被扫入。同样的规则适用于 `[target.<predicate>.runtime]`，
-它的词汇是 `libraries`、`link_library_dirs` 与 `frameworks`
-（mcpp 2026.9.12.3+）（[22 —— 目标侧](22-target-side.md)）。那张表上的
+它的词汇是 `libraries`、`link_library_dirs`、`frameworks`（mcpp 2026.9.12.3+）与
+`runtime_search_dirs`（mcpp 2026.12.26.1+）（[22 —— 目标侧](22-target-side.md)）。那张表上的
+`runtime_search_dirs` 排在顶层列表之前搜索，是该目标自己的运行时目录，含两种 C++ 标准库的库包就这样写出
+（[12](12-binary-distribution.md)）。那张表上的
 `frameworks` 会追加在顶层列表之后，只在 Mach-O 各行上渲染
 `-framework <name>`，在其它行上什么都不渲染——这是一份 manifest 在
 某个 framework 只存在于 iOS 而不存在于 macOS（或反过来）时要用的键：

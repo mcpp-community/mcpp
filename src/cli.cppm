@@ -746,6 +746,8 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                 .help("The target's platform: <name>@<version>, path:<dir>, none"))
             .option(cl::Option("host-platform").level(cl::Level::more).takes_value().value_name("spec")
                 .help("The host graph's platform"))
+            .option(cl::Option("profile").complete(mcpp::cli::complete::profiles).takes_value().value_name("name")
+                .help("Ask about this build profile"))
             .option(cl::Option("features").takes_value().value_name("list")
                 .help("Resolve with these features, as build does"))
             .option(cl::Option("format").takes_value().value_name("json")
@@ -778,10 +780,12 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             // becomes an application bundle, a library becomes a library
             // package. Omit it and mcpp picks the only packable target.
             .arg(cl::Arg("target").help("Target name from [targets.*] (optional)"))
+            .option(cl::Option("from").takes_value().value_name("package@version")
+                .help("Pack a library of an index, not the project's"))
             .option(cl::Option("mode").takes_value().value_name("system|vendored|self-contained|static")
                 .help("What the machine that runs it provides (default vendored)"))
             .option(cl::Option("linkage").takes_value().value_name("static|shared")
-                .help("The program's libraries in it or beside it"))
+                .help("Libraries in the program or beside it; a library's forms"))
             .option(cl::Option("target").complete(mcpp::cli::complete::targets).takes_value().value_name("triple").multiple()
                 .help("A target or a target set; repeatable: the legs"))
             .option(cl::Option("no-universal").level(cl::Level::more)
@@ -813,7 +817,7 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             .option(cl::Option("release").level(cl::Level::more).help("Shorthand for --profile release"))
             .option(cl::Option("dev").level(cl::Level::more).help("Shorthand for --profile dev"))
             .option(cl::Option("toolchain").level(cl::Level::more).complete(mcpp::cli::complete::toolchains).takes_value().value_name("spec")
-                .help("Build with this toolchain, e.g. llvm@22.1.8"))
+                .multiple().help("Build with this toolchain; repeatable: a library's legs"))
             .option(cl::Option("sysroot").level(cl::Level::more).takes_value().value_name("sysroot")
                 .help("The target's base: a package, path:<dir> or none"))
             .option(cl::Option("platform").level(cl::Level::more).takes_value().value_name("spec")
@@ -870,6 +874,8 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                     .help("Write to file instead of stdout"))
                 .option(cl::Option("namespace").takes_value().value_name("namespace")
                     .help("The descriptor's namespace (overrides [package])"))
+                .option(cl::Option("name").takes_value().value_name("name")
+                    .help("The descriptor's package name (overrides [package])"))
                 .option(cl::Option("package").takes_value().multiple().value_name("archive")
                     .help("Describe packages `mcpp pack` wrote; repeatable"))
                 .option(cl::Option("url").takes_value().value_name("prefix")
@@ -1212,7 +1218,13 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             .option(cl::Option("llvm-target").takes_value().value_name("TRIPLE").help("selected target triple"))
             .option(cl::Option("exports-file").takes_value().value_name("PATH").help("the target's `exports` patterns, one per line"))
             .option(cl::Option("required").help("a consumer of this build links the DLL: an empty export surface is an error"))
+            .option(cl::Option("elf-rewrite").takes_value().value_name("DIR").help("ELF objects: write a version script and rewritten copies here"))
             .action(cmd_coff_def))
+        .subcommand(cl::App("carried-files").hidden()
+            .description("(internal: invoked by ninja) Write the object by which a program carries files in its own bytes")
+            .option(cl::Option("target").takes_value().value_name("TRIPLE").help("whose object format and architecture it has"))
+            .option(cl::Option("output").takes_value().value_name("PATH").help("the object to write"))
+            .action(cmd_carried_files))
         // The three edges of the detach-codegen schedule. Internal, and named as
         // such: they are only ever invoked by a generated build.ninja.
         .subcommand(cl::App("bmi-compile").hidden()
@@ -1320,22 +1332,15 @@ int run(int argc, char** argv) {
         const auto started = unixMs();
         // THE UNIT CACHE (design 2026-11-20 §5.3): a compile whose command and
         // read files hold the contents an earlier one's did is placed, not run.
-        std::optional<mcpp::build::unit_cache::Cache> units;
         mcpp::build::unit_cache::Unit unit{command, std::filesystem::current_path(), object ? output : std::filesystem::path{}, bmi};
-        if (const auto dir = mcpp::invocation::get(mcpp::build::unit_cache::kDirEnv); dir && !dir->empty() && object) {
-            std::vector<std::filesystem::path> roots;
-            std::istringstream in(mcpp::invocation::get(mcpp::build::unit_cache::kRootsEnv).value_or(""));
-            for (std::string line; std::getline(in, line);)
-                if (!line.empty()) roots.push_back(mcpp::home::from_utf8(line));
-            units.emplace(mcpp::home::from_utf8(*dir), std::move(roots), unit.cwd);
-            if (units->serve(unit)) {
-                if (const auto file = mcpp::invocation::get(mcpp::build::record::kUsageEnv); file && !file->empty()) {
-                    mcpp::build::record::Usage u{output.generic_string(), started, unixMs()};
-                    u.served = true;
-                    (void)mcpplibs::os::fs::append(mcpp::home::from_utf8(*file), mcpp::build::record::usage_line(u));
-                }
-                return 0;
+        auto units = object ? mcpp::build::schedule::detach::stated_unit_cache(unit.cwd) : std::nullopt;
+        if (units && units->serve(unit)) {
+            if (const auto file = mcpp::invocation::get(mcpp::build::record::kUsageEnv); file && !file->empty()) {
+                mcpp::build::record::Usage u{output.generic_string(), started, unixMs()};
+                u.served = true;
+                (void)mcpplibs::os::fs::append(mcpp::home::from_utf8(*file), mcpp::build::record::usage_line(u));
             }
+            return 0;
         }
         const int status = mcpp::build::schedule::detach::run_capped(command, semaphore, cap, output, depfile, bmi,
                                                                      object, relocate, reading);

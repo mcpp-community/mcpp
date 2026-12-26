@@ -83,6 +83,80 @@ main = "main.cpp"
         }
     };
 
+    "1221 a program states that its link holds the C library"_test[s::elf][s::gcc] = [] {
+        // SPEC-004 §3.1.1: `[targets.<name>] linkage = "static"` of a program is about its own link. A: a program a
+        // dependency ships holds its C library, and neither the consumer's flags nor its form reach it; B: one of a
+        // package's two programs does, and is told by the row; C: a program that takes a shared library of the build
+        // is refused, naming both.
+        const auto tmp = s::case_dir();
+        constexpr std::string_view hello = "#include <cstdio>\nint main() { std::puts(\"runs\"); }\n";
+        s::project a(tmp / "a", {{"app/src/main.cpp", hello}, {"tool/src/main.cpp", hello},
+                                 {"tool/mcpp.toml", "[package]\nname    = \"tool\"\nversion = \"0.1.0\"\n[targets.tool]\nkind = \"bin\"\nmain = \"src/main.cpp\"\nlinkage = \"static\"\n"},
+                                 {"app/mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n[build]\nldflags = [\"-Wl,--defsym=of_the_app=1\"]\n[dependencies]\ntool = { path = \"../tool\", artifacts = [\"tool\"] }\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"}});
+        auto r = a.mcpp_in("app", {"build"});
+        expect(fatal(e2e::succeeded(r))) << "A: the build failed\n" << s::text(r);
+        const auto app = bin_of(a.at("app/target"), "app"), tool = bin_of(a.at("app/target"), "tool");
+        expect(fatal(app && tool)) << "A: a program is missing\n" << s::text(r);
+        expect(s::read_header(*app).elf_interpreter) << "A: the consumer's own program lost its loader";
+        expect(!s::read_header(*tool).elf_interpreter && s::read_header(*tool).needed.empty()) << "A: the tool needs a loader";
+        expect(output_of(*app) == "runs" && output_of(*tool) == "runs") << "A: a program does not run";
+        expect(std::ranges::contains(s::elf_symbols(*app), "of_the_app") && !std::ranges::contains(s::elf_symbols(*tool), "of_the_app"))
+            << "A: the consumer's ldflags reached the tool's link";
+
+        s::project b(tmp / "b", {{"src/one.cpp", hello}, {"src/two.cpp", hello},
+                                 {"mcpp.toml", "[package]\nname    = \"both\"\nversion = \"0.1.0\"\n[targets.one]\nkind = \"bin\"\nmain = \"src/one.cpp\"\n[targets.two]\nkind = \"bin\"\nmain = \"src/two.cpp\"\n[target.'cfg(os = \"linux\")'.targets.two]\nlinkage = \"static\"\n"}});
+        r = b.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "B: the build failed\n" << s::text(r);
+        const auto one = bin_of(b.at("target"), "one"), two = bin_of(b.at("target"), "two");
+        expect(fatal(one && two)) << "B: a program is missing\n" << s::text(r);
+        expect(s::read_header(*one).elf_interpreter && !s::read_header(*two).elf_interpreter) << "B: the statement is not one program's alone";
+        expect(output_of(*two) == "runs") << "B: the static program does not run";
+
+        s::project c(tmp / "c", {{"lib/src/value.cpp", "int value() { return 1; }\n"},
+                                 {"lib/mcpp.toml", "[package]\nname    = \"value\"\nversion = \"0.1.0\"\n[targets.value]\nkind = \"shared\"\n"},
+                                 {"app/src/main.cpp", "int value();\nint main() { return value() - 1; }\n"},
+                                 {"app/mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n[dependencies]\nvalue = { path = \"../lib\" }\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\nlinkage = \"static\"\n"}});
+        r = c.mcpp_in("app", {"build"});
+        expect(fatal(failed(r))) << "C: a program without a loader took a shared library\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "[targets.app] linkage = \"static\": 'app' takes the shared library libvalue.so")) << s::text(r);
+    };
+
+    "1223 a program that holds its C library names no loader, whichever linker writes it"_test[s::elf][s::llvm] = [] {
+        // SPEC-004 §3.1.1. lld writes the interpreter it is given under `-static` too, where GNU ld writes none: the
+        // program had one and no dynamic section, and its loader faulted before `main` (clang 23.1.3).
+        s::project p{{"src/main.cpp", "#include <cstdio>\n#include <string>\nint main() { std::puts(std::string(\"runs\").c_str()); }\n"},
+                     {"mcpp.toml", "[package]\nname    = \"held\"\nversion = \"0.1.0\"\n[targets.held]\nkind = \"bin\"\nmain = \"src/main.cpp\"\nlinkage = \"static\"\n"}};
+        const auto r = p.mcpp({"build", "--toolchain", "llvm@" + s::llvm_version()});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto held = bin_of(p.at("target"), "held");
+        expect(fatal(static_cast<bool>(held))) << s::text(r);
+        expect(!s::read_header(*held).elf_interpreter && s::read_header(*held).needed.empty()) << "the program needs a loader";
+        expect(output_of(*held) == "runs") << "the program does not run";
+    };
+
+    "1222 a requirement is met by the package the consumer chose"_test = [] {
+        // SPEC-002 §3.6: a package states `requires` and a default for it. The consumer depends on another supplier, so
+        // the default is not taken: the program the package ships through `artifacts` links the consumer's.
+        const auto tmp = s::case_dir();
+        const auto supplier = [](std::string_view name) {
+            return std::format("[package]\nname    = \"{0}\"\nversion = \"0.1.0\"\nprovides = [\"sink\"]\n[targets.{0}]\nkind = \"lib\"\n", name);
+        };
+        s::project p(tmp / "p", {{"usual/mcpp.toml", supplier("usual")}, {"usual/src/sink.cpp", "int sink() { return 1; }\n"},
+                                 {"chosen/mcpp.toml", supplier("chosen")}, {"chosen/src/sink.cpp", "int sink() { return 2; }\n"},
+                                 {"tool/mcpp.toml", "[package]\nname    = \"tool\"\nversion = \"0.1.0\"\nrequires = [\"sink\"]\n[defaults.\"sink\"]\n\"*\" = { path = \"../usual\" }\n[targets.tool]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+                                 {"tool/src/main.cpp", "#include <cstdio>\nint sink();\nint main() { std::printf(\"%d\\n\", sink()); }\n"},
+                                 {"app/src/main.cpp", "int main() { return 0; }\n"}});
+        for (const auto& [stated, value] : std::array<std::pair<std::string_view, std::string_view>, 2>{{{"", "1"}, {"chosen = { path = \"../chosen\" }\n", "2"}}}) {
+            p.write("app/mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n[dependencies]\ntool = {{ path = \"../tool\", artifacts = [\"tool\"] }}\n{}[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n", stated));
+            const auto r = p.mcpp_in("app", {"build"});
+            expect(fatal(e2e::succeeded(r))) << "the program was linked without its supplier\n" << s::text(r);
+            const auto tool = bin_of(p.at("app/target"), "tool");
+            expect(fatal(static_cast<bool>(tool))) << s::text(r);
+            expect(output_of(*tool) == value) << "the program has another supplier than the graph: " << output_of(*tool);
+            fs::remove_all(p.at("app/target"));
+        }
+    };
+
     "847 a module name is unique within a program"_test = [] {
         // A: an app and its artifact program each have their own `boost`; B: an edit to one
         // rebuilds its own program only; C: two workspace members each have their own; D: one

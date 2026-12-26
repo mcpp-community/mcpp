@@ -539,7 +539,7 @@ mcpp test unit/math --print-launch -- --gtest_filter=Math.Adds
     args: --workspace        # `mcpp test` 的参数
 ```
 
-该动作安装工程的 `.xlings.json` 所写的 mcpp（否则为输入 `mcpp`，再否则为最新的发布），按系统、该版本与工程的清单和锁文件
+该动作安装输入 `mcpp`，否则为工程的 `xlings.toml` 所写的 mcpp（或 xlings 2026.12.15.1 之前的 `.xlings.json`），再否则为最新的发布，按系统、该版本与工程的清单和锁文件
 （`home-key` 取代后两者）恢复 home，运行 `mcpp test`，把运行的存储（`target/mtest`）保留为 artifact，并把运行的结果、最慢的
 十个用例与其构建中最慢的十条边写入作业的摘要。拉取请求只读取 home；向缺省分支的推送保存它。
 

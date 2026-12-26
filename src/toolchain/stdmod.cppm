@@ -110,6 +110,8 @@ std::expected<StdModuleDescription, StdModError> describe_std_module(
 module :private;
 
 import mcpp.home.files;   // mark_used, FileLock
+import mcpp.libs.entry_payloads;
+import mcpp.libs.entry_sizes;
 import mcpp.build.dirlock;
 import mcpp.ui;
 import nlohmann.json;
@@ -538,12 +540,25 @@ std::expected<StdModule, StdModError> ensure_built(
     // included, and a holder that never let go stopped every build of the home
     // that used this toolchain.
     const bool wantCompat = want_compat && !compatCommands.empty();
-    auto files_of_std = [&] {
-        return std::filesystem::exists(sm.bmiPath) && std::filesystem::exists(sm.objectPath);
+    // Each file there, and of the size it was built with: a machine that stopped
+    // while an entry was written leaves an empty one under its name (mcpp#1132).
+    auto named = [&](const std::filesystem::path& file) {
+        return file.lexically_relative(sm.cacheDir).generic_string();
     };
-    auto files_of_compat = [&] { return std::filesystem::exists(desc.compatBmiPath); };
+    auto whole = [&](std::initializer_list<std::filesystem::path> files) {
+        std::vector<std::string> names;
+        for (auto const& f : files) names.push_back(named(f));
+        return mcpp::libs::entry_sizes::damaged(sm.cacheDir, names).empty();
+    };
+    auto files_of_std = [&] { return whole({sm.bmiPath, sm.objectPath}); };
+    auto files_of_compat = [&] { return whole({desc.compatBmiPath}); };
+    // The commands name payloads by path, and a packaging revision replaces what lies there (mcpp#1140).
+    auto of_these = [&] {
+        return metadata_matches(metaPath, metadata)
+            && mcpp::libs::entry_payloads::made_against(sm.cacheDir, sm.bmiPath, tc.payloads);
+    };
     auto complete = [&] {
-        if (!metadata_matches(metaPath, metadata)) return false;
+        if (!of_these()) return false;
         const auto parts = recorded_parts(metaPath);
         auto listed = [&](std::string_view p) { return std::ranges::contains(parts, p); };
         return listed("std") && files_of_std() && (!wantCompat || (listed("std.compat") && files_of_compat()));
@@ -575,7 +590,7 @@ std::expected<StdModule, StdModError> ensure_built(
     // What is already there, by a record that matches: a record written before
     // 2026.12.4.1 lists no parts, and its files are the parts it built -- they
     // are listed now, once, without compiling them again.
-    const bool matches = metadata_matches(metaPath, metadata);
+    const bool matches = of_these();
     bool stdDone = matches && files_of_std();
     bool compatDone = matches && stdDone && files_of_compat();
     if (!stdDone) {
@@ -609,7 +624,14 @@ std::expected<StdModule, StdModError> ensure_built(
     }
 
     std::vector<std::string> parts{"std"};
-    if (compatDone) parts.push_back("std.compat");
+    std::vector<std::string> files{named(sm.bmiPath), named(sm.objectPath)};
+    if (compatDone) {
+        parts.push_back("std.compat");
+        files.push_back(named(desc.compatBmiPath));
+        if (!desc.compatObjectPath.empty()) files.push_back(named(desc.compatObjectPath));
+    }
+    mcpp::libs::entry_sizes::state(sm.cacheDir, files);
+    mcpp::libs::entry_payloads::state(sm.cacheDir, tc.payloads);
     if (auto r = write_metadata(metaPath, metadata, parts); !r) {
         return std::unexpected(r.error());
     }

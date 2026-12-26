@@ -65,17 +65,26 @@ import mcpp.build.progress;
 import mcpp.build.flags;      // profile_descriptor
 import mcpp.manifest;
 import mcpp.log;
+import mcpp.modgraph.glob;     // try_narrow: a file's name as text
 import mcpp.modgraph.graph;
 import mcpp.modgraph.scanner;
+import mcpp.invocation;    // a --toolchain stated for each leg's planning
 import mcpp.pack.abi_tag;
 import mcpp.pack.interface;
 import mcpp.pack.library;
+import mcpp.pack.library_interface;
+import mcpp.pack.subject;
 import mcpp.pack.compress;
 import mcpp.pack.strip;
+import mcpp.build.seal;
 import mcpp.pack.stage_tree;
 import mcpp.pack.dispatch;
 import mcpp.fetcher.progress;
+import mcpp.libs.toml;
 import mcpp.toolchain.model;
+import mcpp.toolchain.apple_sdk;   // the deployment target a leg requires
+import mcpp.pack.digest;
+import mcpp.pack.distribution;
 import mcpp.toolchain.dialect;
 import mcpp.toolchain.registry;
 import mcpp.toolchain.triple;
@@ -105,22 +114,163 @@ const mcpp::modgraph::SourceUnit* root_unit_of(const mcpp::modgraph::Graph& g,
     return nullptr;
 }
 
-// Dependencies the package can honestly carry downstream.
-//
-// The same rule `mcpp emit xpkg` applies, and for the same reason: a `path`
-// or `git` dependency addresses the PRODUCER's disk or a revision only they
-// can resolve, so republishing it hands the consumer an address that means
-// something else (or nothing) on their machine. Version dependencies are the
-// only kind that survive the trip.
-std::vector<std::pair<std::string, std::string>>
+// Dependencies the package can honestly carry downstream: by version, and one
+// reached by a path or a revision by the version stated beside it, as `mcpp
+// publish` names it. A path or a revision itself addresses the PRODUCER's disk
+// or a commit only they can resolve, so republishing it hands the consumer an
+// address that means something else (or nothing) on their machine. A layer the
+// platform supplied is not one of them either: the consumer's platform supplies
+// it, and a package that named it made a second supplier of the layer (design
+// 2026-12-25, M16).
+std::vector<mcpp::pack::LibraryDependency>
 publishable_dependencies(const mcpp::manifest::Manifest& m)
 {
-    std::vector<std::pair<std::string, std::string>> out;
+    const auto quoted = [](std::string_view text) { return mcpp::libs::toml::escape_string(text); };
+    std::vector<mcpp::pack::LibraryDependency> out;
     for (auto const& [k, v] : m.dependencies) {
-        if (v.isPath() || v.isGit() || v.version.empty()) continue;
-        out.emplace_back(k, v.version);
+        if (v.version.empty() || v.platformSupplied) continue;
+        // The version alone, or the table that also states the features the build asked.
+        std::string value = quoted(v.version);
+        if (!v.features.empty() || !v.defaultFeatures) {
+            std::string features;
+            for (auto const& f : v.features) features += (features.empty() ? "" : ", ") + quoted(f);
+            value = std::format("{{ version = {}{}{} }}", value,
+                features.empty() ? std::string{} : std::format(", features = [{}]", features),
+                v.defaultFeatures ? "" : ", default-features = false");
+        }
+        out.push_back({ .key = k, .version = v.version, .value = std::move(value),
+                        .name = v.shortName.empty() ? k : v.shortName, .isPrivate = v.visibility == "private" });
     }
     return out;
+}
+
+// What a consumer lacks of the dependencies the package cannot name: the modules of
+// one that the published interface imports, and the code of one that the library does
+// not hold, which an archive never does and a shared library does not where it links
+// the dependency as a library of its own. SAID holds those already named.
+void report_unnamed(const mcpp::build::BuildContext& ctx, const InterfaceClosure& interface, bool archive,
+                    std::set<std::string>& said) {
+    std::set<std::string> imported;
+    for (auto const& u : ctx.graph.units) {
+        if (!std::ranges::contains(interface.published, u.path)) continue;
+        for (auto const& module : u.requires_)
+            if (auto p = mcpp::modgraph::resolve_provider(ctx.graph, u.packageName, module.logicalName))
+                imported.insert(ctx.graph.units[*p].packageName);
+    }
+    for (auto const& [name, key, apart] : ctx.published.unnamed) {
+        const bool modules = imported.contains(name);
+        const bool code = apart || (archive && std::ranges::any_of(ctx.graph.units, [&](auto const& u) {
+            return u.packageName == name; }));
+        if ((!modules && !code) || !said.insert(name).second) continue;
+        mcpp::diag::report(mcpp::diag::Severity::Warning, "pack/dependency-not-named",
+            std::format("the package does not name {}, which this build reaches by a path or a revision", key),
+            std::format("a consumer of the package lacks its {}", modules && code ? "modules and its code" : modules ? "modules" : "code"),
+            "state beside it the version it is published under, { path = \"...\", version = \"...\" }");
+    }
+}
+
+// What the build's package states of its place in a graph, with what its active features provide. A layer of the
+// target is supplied by its platform or by a package of source: a library package supplies none.
+mcpp::manifest::PackageStatements statements_of(const mcpp::build::BuildContext& ctx) {
+    auto const& m = ctx.manifest;
+    mcpp::manifest::PackageStatements out{ m.provides, m.exclusive, m.requires_ };
+    for (auto const& feature : ctx.published.features)
+        if (auto it = m.featureProvides.find(feature); it != m.featureProvides.end()) out.provides.append_range(it->second);
+    std::erase_if(out.provides, [](auto const& name) { return name.starts_with("mcpp:"); });
+    std::erase_if(out.exclusive, [&](auto const& name) { return !std::ranges::contains(out.provides, name); });
+    for (auto* names : {&out.provides, &out.exclusive, &out.requires_}) {
+        std::ranges::sort(*names);
+        names->erase(std::ranges::unique(*names).begin(), names->end());
+    }
+    return out;
+}
+
+// What the build's package states and a library package has no place for, by its keys; and what of ALL, the
+// statements of the legs before, this leg's OWN do not hold: a package states what each of its legs does.
+std::set<std::string> not_carried(const mcpp::build::BuildContext& ctx, mcpp::manifest::PackageStatements& all,
+                                  const mcpp::manifest::PackageStatements& own) {
+    auto const& m = ctx.manifest;
+    auto const& runtime = m.runtimeConfig;
+    std::set<std::string> out;
+    for (auto const& [stated, key] : std::initializer_list<std::pair<bool, std::string_view>>{
+             { !runtime.dlopenLibs.empty(), "[runtime] dlopen_libs" },
+             { !runtime.capabilities.empty(), "[runtime] capabilities" },
+             { !runtime.requirements.empty(), "[runtime] requirements" },
+             { !runtime.provides.empty(), "[runtime] provides" },
+             { std::ranges::any_of(m.xlings.deps, [&](auto const& tool) {
+                   return m.xlings.when_of(tool) == mcpp::manifest::ToolWhen::Run; }), "[xlings.dependencies] for a run" } })
+        if (stated) out.emplace(key);
+    for (auto const& feature : ctx.published.features)
+        if (auto it = m.featureRequires.find(feature); it != m.featureRequires.end() && !it->second.empty())
+            out.insert(std::format("[features.{}] requires", feature));
+    const auto common = [&](std::vector<std::string>& into, const std::vector<std::string>& leg, std::string_view key) {
+        for (auto const& name : into)
+            if (!std::ranges::contains(leg, name)) out.insert(std::format("[package] {} \"{}\", which not every leg states", key, name));
+        for (auto const& name : leg)
+            if (!std::ranges::contains(into, name)) out.insert(std::format("[package] {} \"{}\", which not every leg states", key, name));
+        std::erase_if(into, [&](auto const& name) { return !std::ranges::contains(leg, name); });
+    };
+    common(all.provides, own.provides, "provides");
+    common(all.exclusive, own.exclusive, "exclusive");
+    common(all.requires_, own.requires_, "requires");
+    return out;
+}
+
+// The files a leg's build places beside a program, by where they lie there. The plan has read the same entries: an
+// entry that selects nothing was refused by it.
+std::vector<mcpp::manifest::DeployEntry> placed_by(const mcpp::build::BuildContext& ctx) {
+    auto const& intent = ctx.manifest.runtimeConfig.linkIntent;
+    auto entries = intent.deploy;
+    for (auto const& file : intent.deployFiles) entries.push_back({file, ".", {}});
+    std::vector<mcpp::manifest::DeployEntry> out;
+    for (auto const& entry : entries)
+        for (auto& one : mcpp::build::expand_deploy_entry(ctx.projectRoot, entry).value_or(std::vector<mcpp::manifest::DeployEntry>{})) {
+            // A name without a spelling here was left out, and named, by the walk that expanded the entry.
+            if (one.name.empty()) one.name = mcpp::modgraph::try_narrow(one.from.filename()).value_or(std::string());
+            if (one.name.empty()) continue;
+            one.from = one.from.is_absolute() ? one.from : ctx.projectRoot / one.from;
+            if (!std::ranges::contains(out, std::pair{one.to, one.name}, [](auto const& e) { return std::pair{e.to, e.name}; }))
+                out.push_back(std::move(one));
+        }
+    std::ranges::sort(out, {}, [](auto const& e) { return std::pair{e.to, e.name}; });
+    return out;
+}
+
+// A package places what each of its legs does: ALL keeps the files OWN has too, with the same bytes. Whether one was
+// left out.
+bool keep_common(std::vector<mcpp::manifest::DeployEntry>& all, const std::vector<mcpp::manifest::DeployEntry>& own) {
+    const auto held = [](std::vector<mcpp::manifest::DeployEntry> const& in, mcpp::manifest::DeployEntry const& one) {
+        return std::ranges::any_of(in, [&](auto const& e) {
+            return e.to == one.to && e.name == one.name
+                && (e.from == one.from || mcpp::pack::file_digest(e.from) == mcpp::pack::file_digest(one.from));
+        });
+    };
+    const bool more = std::ranges::any_of(own, [&](auto const& e) { return !held(all, e); });
+    return std::erase_if(all, [&](auto const& e) { return !held(own, e); }) > 0 || more;
+}
+
+// One `deps` item of an index entry for each package: the one stated first.
+void add_entry_dep(std::vector<std::string>& deps, std::string dep) {
+    const auto name = [](std::string_view text) { return text.substr(0, text.find('@')); };
+    if (std::ranges::none_of(deps, [&](auto const& have) { return name(have) == name(dep); }))
+        deps.push_back(std::move(dep));
+}
+
+// What a leg needs installed beside it where no mcpp resolves it (SPEC-014
+// §8.1): the C library's lower bounds, and the prebuilt package, at its own version
+// where it compiles C++, of each dependency whose code the library does not hold or
+// which the package's interface, where it publishes one, shows.
+void entry_deps(const mcpp::build::BuildContext& ctx, const std::vector<std::string>& ranges, bool shared,
+                bool interface, std::vector<std::string>& deps, std::set<std::string>& without) {
+    for (std::string_view range : ranges) add_entry_dep(deps, mcpp::pack::distribution::package_for_range(range));
+    for (auto const& dep : ctx.published.dependencies) {
+        const bool held = shared && !dep.apart;
+        if (held && (dep.isPrivate || !interface)) continue;
+        if (dep.prebuilt.empty()) { without.insert(dep.name + "@" + dep.version); continue; }
+        const auto at = dep.prebuilt.find('@');
+        add_entry_dep(deps, dep.cxx || at == std::string::npos
+            ? dep.prebuilt : std::format("{}@>={}", dep.prebuilt.substr(0, at), dep.prebuilt.substr(at + 1)));
+    }
 }
 
 std::vector<std::filesystem::path> extras_of(const mcpp::manifest::Manifest& m,
@@ -142,6 +292,136 @@ std::vector<std::filesystem::path> extras_of(const mcpp::manifest::Manifest& m,
     for (auto const& glob : m.packConfig.include)
         for (auto const& hit : mcpp::modgraph::expand_glob(root, glob)) add(hit);
     std::ranges::sort(out);
+    return out;
+}
+
+// One build's place in the package.
+struct LegPlace {
+    std::string triple;
+    std::string cxxLibrary;   // `libstdc++`, `libc++`, ...: the layer's name
+    std::string dir;          // under lib/
+    std::string condition;    // the c++-abi it is selected by; empty when the triple has one
+    bool        beside = false;
+};
+
+std::string cxx_library(const mcpp::build::BuildContext& c) {
+    auto const& named = c.plan.targetSide.cxx.interfaceName;
+    return named.empty() ? c.tc.stdlibId : named;
+}
+
+// The one whose C++ library is the older (else the compiler): what it builds
+// links into more consumers.
+const mcpp::build::BuildContext& lower_of(const mcpp::build::BuildContext& a, const mcpp::build::BuildContext& b) {
+    auto parts = [](std::string_view v) {
+        std::vector<int> out;
+        for (std::size_t at = 0; at < v.size();) {
+            const auto dot = std::min(v.find('.', at), v.size());
+            int n = 0;
+            std::from_chars(v.data() + at, v.data() + dot, n);
+            out.push_back(n);
+            at = dot + 1;
+        }
+        return out;
+    };
+    const auto x = parts(a.tc.stdlibVersion.empty() ? a.tc.version : a.tc.stdlibVersion);
+    const auto y = parts(b.tc.stdlibVersion.empty() ? b.tc.version : b.tc.stdlibVersion);
+    return y < x ? b : a;
+}
+
+// What of C++ a leg's consumer has to have as the leg was made with it (SPEC-014 §4.9).
+struct CxxNeed {
+    bool library   = false;   // the standard library: a type of it crosses the interface, or the link takes C++ objects
+    bool interface = false;   // the language level: the interface is C++
+};
+
+CxxNeed cxx_need(const LibraryLeg& leg, bool publishesUnits, std::span<const std::filesystem::path> headers) {
+    const bool interface = publishesUnits || (leg.cxx && names_cxx_library(headers));
+    return { .library = interface || (leg.cxx && !leg.shared), .interface = interface };
+}
+
+// The ranges a leg requires of the toolchain and the system's version (SPEC-014
+// §4.9); those of its C library are read from its image.
+std::vector<std::string> toolchain_ranges(const mcpp::build::BuildContext& c, std::string_view triple,
+                                          CxxNeed cxx) {
+    std::vector<std::string> out;
+    auto const& tc = c.tc;
+    if (tc.compiler == mcpp::toolchain::CompilerId::MSVC)
+        out.push_back("msvc >=" + mcpp::build::range_version(tc.version, 2));
+    else if (cxx.library && !tc.stdlibId.empty())
+        out.push_back(std::format("{} >={}", tc.stdlibId, mcpp::build::stdlib_range_version(tc)));
+    // Which C run-time the objects name (`/MD', `/MT') is one fact of an image, whichever compiler made them.
+    if (const auto crt = mcpp::build::program_msvc_crt_linkage(c.manifest, tc); !crt.empty())
+        out.push_back(crt == "static" ? "msvc-crt ==mt" : "msvc-crt ==md");
+    if (cxx.interface) out.push_back(std::format("c++ >={}", c.manifest.cppStandard.level));
+    if (const auto least = mcpp::toolchain::apple::deployment_target_of(triple, c.manifest.buildConfig.macosDeploymentTarget);
+        !least.empty())
+        out.push_back(std::format("macos >={}", least));
+    return out;
+}
+
+// Whether a build of this triple names versions in what it takes from its C
+// library: an ELF system whose C library versions its symbols.
+bool versions_symbols(std::string_view triple) {
+    auto t = mcpp::toolchain::triple::parse(triple);
+    return t && t->object_format() == mcpp::toolchain::triple::ObjectFormat::Elf && t->env != "musl";
+}
+
+// The image the build's link of `targetName` wrote: the output a sealing
+// platform's link wrote before the seal, where there is one.
+std::filesystem::path library_image(mcpp::build::BuildContext& c, std::string_view targetName) {
+    for (auto const& lu : c.plan.linkUnits) {
+        if (lu.targetName != targetName || lu.kind != mcpp::build::LinkUnit::SharedLibrary) continue;
+        const auto unsealed = c.outputDir / mcpp::build::link_edge_output(c.plan, lu);
+        std::error_code ec;
+        return std::filesystem::exists(unsealed, ec) ? unsealed : c.outputDir / lu.output;
+    }
+    return {};
+}
+
+// The headers a leg publishes.
+std::vector<std::filesystem::path> published_headers(const mcpp::build::BuildContext& c,
+                                                     const std::vector<std::filesystem::path>& units) {
+    auto dirs = c.published.includeDirs;
+    dirs.insert(dirs.end(), c.published.includeDirsAfter.begin(), c.published.includeDirsAfter.end());
+    std::vector<std::filesystem::path> files;
+    for (auto const& dir : dirs)
+        for (auto const& file : header_files(dir, c.projectRoot, units)) files.push_back(dir / file);
+    return files;
+}
+
+// The package's translation units: those its interface publishes, and the others.
+std::vector<std::filesystem::path> units_of(const InterfaceClosure& closure) {
+    auto out = closure.published;
+    out.insert(out.end(), closure.withheld.begin(), closure.withheld.end());
+    return out;
+}
+
+// Whether the plan makes `targetName` an archive.
+bool links_archive(const mcpp::build::BuildContext& c, std::string_view targetName) {
+    return std::ranges::any_of(c.plan.linkUnits, [&](auto const& lu) {
+        return lu.targetName == targetName && lu.kind == mcpp::build::LinkUnit::StaticLibrary; });
+}
+
+// The modules of the published units, each with its place in the package.
+std::vector<std::pair<std::string, std::string>> published_modules(const mcpp::build::BuildContext& c,
+                                                                   const InterfaceClosure& closure) {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (auto const& unit : c.graph.units)
+        if (unit.provides && std::ranges::contains(closure.published, unit.path))
+            out.emplace_back(unit.provides->logicalName, "interface/" + unit.path.filename().string());
+    return out;
+}
+
+// What a consumer's link takes of the system for the package: the words of its link, and the names `[runtime]
+// libraries` and `frameworks` state, which the toolchain finds.
+mcpp::pack::LinkNeeds needs_of(const mcpp::build::BuildContext& c) {
+    auto out = mcpp::pack::link_needs(mcpp::manifest::flag_words(c.published.linkWords));
+    auto const& intent = c.manifest.runtimeConfig.linkIntent;
+    for (auto const& name : intent.libraries)
+        if (name.find_first_of("/\\") == std::string::npos && !std::ranges::contains(out.libraries, "-l" + name))
+            out.libraries.push_back("-l" + name);
+    for (auto const& name : intent.frameworks)
+        if (!std::ranges::contains(out.frameworks, name)) out.frameworks.push_back(name);
     return out;
 }
 
@@ -171,12 +451,13 @@ int build_and_pack_library(const std::string& targetName,
         return 2;
     }
     const bool dispatched = opts.format == mcpp::pack::Format::Dispatched;
-    // `-o <directory>/`: a dispatched format's products are the provider's,
-    // and each lands below this directory under its own name, as a program's.
-    // The directory is created when the products are placed, after their
-    // existence is verified; a failed pass creates nothing.
+    // `-o <directory>/`: the archive, or each product of a dispatched format,
+    // lands below this directory under its own name, as a program's does. The
+    // directory is created when the file is placed; a failed pass creates
+    // nothing. A tree is the path itself.
     std::filesystem::path outputDir;
-    if (dispatched && !opts.output.empty() && mcpp::pack::output_names_directory(opts.output))
+    if (opts.format != mcpp::pack::Format::Dir && !opts.output.empty()
+        && mcpp::pack::output_names_directory(opts.output))
         outputDir = std::filesystem::path(opts.output);
     std::filesystem::path tree;
     if (opts.format == mcpp::pack::Format::Dir && !opts.output.empty()) {
@@ -195,6 +476,7 @@ int build_and_pack_library(const std::string& targetName,
 
     InterfaceClosure closure;
     bool             haveClosure = false;
+    std::set<std::string> unnamedSaid, notCarried, notLinked;
     bool             warnedUnshipped = false;   // #734 E6 W2, once per pack
     std::string      firstTriple;
     // `[package] platforms` — the support CLAIM, read once. Checked against the
@@ -203,28 +485,91 @@ int build_and_pack_library(const std::string& targetName,
     std::vector<std::string> declaredPlatforms;
 
     // EVERY LEG IS PLANNED, ONE AFTER ANOTHER, AND THEN BUILT AT ONCE
-    // (mcpp.build.legs); each leg's artifact is then taken from its plan.
-    std::vector<mcpp::build::legs::Spec> specs;
+    // (mcpp.build.legs); each leg's artifact is then taken from its plan. A leg
+    // is a target, a toolchain and a form (SPEC-014 §1.4).
+    auto toolchains = opts.toolchains;
+    for (auto it = toolchains.begin(); it != toolchains.end();)
+        it = std::find(toolchains.begin(), it, *it) == it ? it + 1 : toolchains.erase(it);
+    if (toolchains.empty()) toolchains.push_back({});
+    auto forms = opts.libraryForms;
+    std::ranges::sort(forms);   // static before shared
+    const bool formsStated = !forms.empty();
+    if (!formsStated) forms.push_back(mcpp::pack::Linkage::Unstated);
+
+    // An index describes a package for each system: each leg is built as it is described for its target.
+    std::map<std::string, PackSubject> subjects;
+    if (opts.subject) subjects.emplace(opts.subject->target, *opts.subject);
     for (auto const& want : legs) {
-        mcpp::build::legs::Spec spec;
-        auto& ov = spec.overrides;
-        ov.target_triple = want;
-        // A packaged artifact leaves this machine, so the fallback is release
-        // rather than the interactive "dev". `[build] default-profile` still
-        // decides when the project states one — see resolve_profile_name.
-        ov.profile          = opts.profile;
-        ov.no_lto_in_archives = true;
-        ov.profile_fallback = "release";
-        ov.features         = opts.features;
-        specs.push_back(std::move(spec));
+        if (!opts.subject || subjects.contains(want)) continue;
+        auto described = mcpp::pack::resolve_pack_subject(opts.subject->source, want);
+        if (!described) { mcpp::ui::error(described.error()); return 1; }
+        subjects.emplace(want, std::move(*described));
     }
-    // The overrides of the single leg a dispatch pass runs for: a multi-leg
-    // library with a provided format was refused above, so that pass prepares
-    // the same graph again with only the pack fields added, and no value it
-    // needs is derived a second time.
-    auto dispatchBase = specs.front().overrides;
-    auto planned = mcpp::build::legs::plan(std::move(specs));
-    if (!planned) { mcpp::ui::error(planned.error()); return 2; }
+
+    struct Wanted { std::string toolchain; mcpp::pack::Linkage form; mcpp::build::BuildOverrides overrides; };
+    std::vector<Wanted> wanted;
+    // The overrides of the single leg a dispatch pass runs for: a library of
+    // several builds with a provided format is refused below, so that pass
+    // prepares the same graph again with only the pack fields added, and no
+    // value it needs is derived a second time.
+    mcpp::build::BuildOverrides dispatchBase;
+    mcpp::build::legs::Plan plannedLegs;
+    for (auto const& toolchain : toolchains) {
+        std::vector<mcpp::build::legs::Spec> specs;
+        for (auto const& want : legs)
+            for (auto form : forms) {
+                mcpp::build::legs::Spec spec;
+                auto& ov = spec.overrides;
+                ov.target_triple = want;
+                // A packaged artifact leaves this machine, so the fallback is
+                // release rather than the interactive "dev". `[build]
+                // default-profile` still decides when the project states one —
+                // see resolve_profile_name.
+                ov.profile          = opts.profile;
+                ov.no_lto_in_archives = true;
+                ov.profile_fallback = "release";
+                ov.features         = opts.features;
+                ov.library_package = true;
+                if (form == mcpp::pack::Linkage::Shared) ov.shared_target = targetName;
+                // `[pack] toolchains` is the package's choice for its legs; a
+                // `--toolchain` is the command's, stated as for any build.
+                if (!toolchain.empty() && !opts.toolchainsFromFlag) {
+                    ov.toolchain  = toolchain;
+                    ov.tool_chain = "[pack] toolchains";
+                }
+                if (opts.subject) mcpp::pack::apply_subject(subjects.at(want), ov);
+                if (wanted.empty()) dispatchBase = ov;
+                wanted.push_back({ toolchain, form, ov });
+                specs.push_back(std::move(spec));
+            }
+        std::optional<mcpp::invocation::ScopedEnv> stated;
+        if (!toolchain.empty() && opts.toolchainsFromFlag) stated.emplace("MCPP_TOOLCHAIN", toolchain);
+        const auto before = plannedLegs.legs.size();
+        auto group = mcpp::build::legs::plan(std::move(specs));
+        if (!group) { mcpp::ui::error(group.error()); return 2; }
+        for (auto& leg : group->legs) plannedLegs.legs.push_back(std::move(leg));
+        // BOTH FORMS WHERE THE IMAGES SERVE PROGRAMS OF THE SYSTEMS TOO and the
+        // package states none (SPEC-014 §1.1): a program of the target links
+        // either, and one of a system uses the shared form through its
+        // interface. A provided format takes the tree of one build.
+        if (formsStated || dispatched) continue;
+        specs.clear();
+        for (std::size_t i = before; i < plannedLegs.legs.size(); ++i) {
+            auto const& c = plannedLegs.legs[i].ctx;
+            if (!serves_systems(c) || !links_archive(c, targetName)) continue;
+            wanted[i].form = mcpp::pack::Linkage::Static;
+            auto also = wanted[i];
+            also.form = mcpp::pack::Linkage::Shared;
+            also.overrides.shared_target = targetName;
+            specs.push_back({ .overrides = also.overrides });
+            wanted.push_back(std::move(also));
+        }
+        if (specs.empty()) continue;
+        auto shared = mcpp::build::legs::plan(std::move(specs));
+        if (!shared) { mcpp::ui::error(shared.error()); return 2; }
+        for (auto& leg : shared->legs) plannedLegs.legs.push_back(std::move(leg));
+    }
+    auto* planned = &plannedLegs;
     // A dispatched format is checked against what the resolved graph declares
     // before anything is compiled, the same refusal `mcpp pack` gives a program.
     // The format set is the union over every leg's graph: a provider activated
@@ -254,17 +599,22 @@ int build_and_pack_library(const std::string& targetName,
                 opts.formatName, avail, opts.formatName));
             return 2;
         }
-        // A provider receives ONE staged tree for ONE architecture. A multi-leg
-        // library package stays available through the built-in containers, and
-        // a provider format through one leg selected by `--target`.
+        // A provider receives ONE staged tree of one build. A library package of
+        // several legs or forms stays available through the built-in containers,
+        // and a provider format through one build selected by `--target`,
+        // `--toolchain` and `--linkage`.
         if (planned->legs.size() > 1) {
+            std::set<std::string> targets;
+            for (auto const& leg : planned->legs) targets.insert(leg.ctx.tc.targetTriple);
             mcpp::ui::error(std::format(
-                "--pkg-format {} cannot package library '{}' for {} targets.\n"
-                "  A package format provider consumes one staged tree of one architecture.\n"
-                "  use: mcpp pack {} --target <triple> --pkg-format {}\n"
+                "--pkg-format {} cannot package library '{}' {}.\n"
+                "  A package format provider consumes one staged tree of one build.\n"
+                "  use: mcpp pack {} --target <triple>{} --pkg-format {}\n"
                 "   or: mcpp pack {} --pkg-format tar | zip | dir",
-                opts.formatName, targetName, planned->legs.size(),
-                targetName, opts.formatName, targetName));
+                opts.formatName, targetName,
+                targets.size() > 1 ? std::format("for {} targets", targets.size())
+                                   : std::format("from {} builds", planned->legs.size()),
+                targetName, targets.size() > 1 ? "" : " --linkage static", opts.formatName, targetName));
             return 2;
         }
     }
@@ -291,32 +641,130 @@ int build_and_pack_library(const std::string& targetName,
             return 2;
         }
     }
+    // ── the legs, and their directories ────────────────────────────────
+    // A leg's directory under lib/ is its triple, and its triple and C++
+    // library where the package has several for one triple (SPEC-014 §4.8);
+    // the shared form written beside the static one lies in its `shared/`.
+    std::vector<LegPlace> places;
+    {
+        std::map<std::string, std::set<std::string>> libraries;   // per triple
+        std::map<std::string, std::size_t> seen;                 // triple, C++ library, form
+        for (std::size_t i = 0; i < planned->legs.size(); ++i) {
+            auto const& c = planned->legs[i].ctx;
+            LegPlace place{ .triple = mcpp::build::target_name(c), .cxxLibrary = cxx_library(c) };
+            const auto key = std::format("{} {} {}", place.triple, place.cxxLibrary, int(wanted[i].form));
+            if (auto [it, anew] = seen.try_emplace(key, i); !anew) {
+                auto const& first = planned->legs[it->second].ctx;
+                auto const& lower = lower_of(first, c);
+                mcpp::ui::error(std::format(
+                    "{} and {} build '{}' for {} against {}, and a consumer's build cannot choose between "
+                    "the two libraries.\n"
+                    "  use: one of them; {} makes the library that more builds accept",
+                    first.tc.label(), c.tc.label(), targetName, place.triple, place.cxxLibrary, lower.tc.label()));
+                return 2;
+            }
+            libraries[place.triple].insert(place.cxxLibrary);
+            if (wanted[i].form == mcpp::pack::Linkage::Static) {
+                const auto& subject = c.workspaceMembers.size() == 1
+                    ? c.workspaceMembers.front().manifest : c.manifest;
+                if (std::ranges::any_of(subject.targets, [&](auto const& t) {
+                        return t.name == targetName && t.kind == mcpp::manifest::Target::SharedLibrary; })) {
+                    mcpp::ui::error(std::format("'{}' is a shared library (`kind = \"shared\"`), which has no "
+                                                "static form.\n  use: --linkage shared", targetName));
+                    return 2;
+                }
+            }
+            places.push_back(std::move(place));
+        }
+        for (std::size_t i = 0; i < places.size(); ++i) {
+            auto& place = places[i];
+            place.dir = place.triple;
+            if (libraries[place.triple].size() > 1) {
+                place.dir += "/" + stdlib_token(place.cxxLibrary);
+                place.condition = place.cxxLibrary;
+            }
+            // The archive of the same target and C++ library, where there is one.
+            for (std::size_t j = 0; j < places.size() && wanted[i].form == mcpp::pack::Linkage::Shared; ++j)
+                place.beside = place.beside || (wanted[j].form == mcpp::pack::Linkage::Static
+                    && places[j].triple == place.triple && places[j].cxxLibrary == place.cxxLibrary);
+        }
+    }
+    const auto buildLeg = [&](mcpp::build::BuildContext& c) {
+        auto be = mcpp::build::make_ninja_backend();
+        mcpp::build::BuildOptions bo;
+        if (auto br = be->build(c.plan, bo); !br) {
+            // The compiler's own output, not just "build failed". `mcpp
+            // build` has always printed this; `mcpp pack` dropped it, so a
+            // failure inside the packer's build arrived as three words and
+            // CI logs had nothing to go on.
+            mcpp::build::report_failed_drive(br.error());
+            return 1;
+        }
+        mcpp::build::populate_dependency_cache(c);
+        if (reporting)
+            mcpp::build::progress::finished(
+                c.profile, mcpp::build::profile_descriptor(c.plan.manifest.buildConfig));
+        return 0;
+    };
     {
         std::vector<mcpp::build::BuildContext*> contexts;
         for (auto& l : planned->legs) contexts.push_back(&l.ctx);
         mcpp::build::progress::programs_done();
-        auto built = mcpp::build::legs::build(contexts, [&](mcpp::build::BuildContext& c) {
-            auto be = mcpp::build::make_ninja_backend();
-            mcpp::build::BuildOptions bo;
-            if (auto br = be->build(c.plan, bo); !br) {
-                // The compiler's own output, not just "build failed". `mcpp
-                // build` has always printed this; `mcpp pack` dropped it, so a
-                // failure inside the packer's build arrived as three words and
-                // CI logs had nothing to go on.
-                mcpp::build::report_failed_drive(br.error());
-                return 1;
-            }
-            mcpp::build::populate_dependency_cache(c);
-            if (reporting)
-                mcpp::build::progress::finished(
-                    c.profile, mcpp::build::profile_descriptor(c.plan.manifest.buildConfig));
-            return 0;
-        });
+        auto built = mcpp::build::legs::build(contexts, buildLeg);
         if (int r = mcpp::build::legs::first_failure(built)) return r;
     }
 
-    for (auto& plannedLeg : planned->legs) {
-        auto* ctx = &plannedLeg.ctx;
+    // ── the C library ranges ───────────────────────────────────────────
+    // Read from the shared form of each target and C++ library (SPEC-014 §4.9):
+    // the one written, or one linked for this and not published.
+    std::map<std::pair<std::string, std::string>, std::vector<std::string>> cRanges;
+    for (std::size_t i = 0; i < places.size(); ++i) {
+        const auto key = std::pair{places[i].triple, places[i].cxxLibrary};
+        if (cRanges.contains(key) || !versions_symbols(places[i].triple)) continue;
+        auto shared = i;
+        for (std::size_t j = 0; j < places.size(); ++j)
+            if (places[j].triple == key.first && places[j].cxxLibrary == key.second
+                && wanted[j].form == mcpp::pack::Linkage::Shared) shared = j;
+        std::expected<std::filesystem::path, std::string> image = library_image(planned->legs[shared].ctx, targetName);
+        std::optional<mcpp::build::legs::Plan> probe;
+        if (wanted[shared].form != mcpp::pack::Linkage::Shared && image->empty()) {
+            mcpp::build::legs::Spec spec;
+            spec.overrides = wanted[shared].overrides;
+            spec.overrides.shared_target = targetName;
+            std::optional<mcpp::invocation::ScopedEnv> stated;
+            if (!wanted[shared].toolchain.empty() && opts.toolchainsFromFlag)
+                stated.emplace("MCPP_TOOLCHAIN", wanted[shared].toolchain);
+            if (auto group = mcpp::build::legs::plan({std::move(spec)}); !group) image = std::unexpected(group.error());
+            else {
+                probe = std::move(*group);
+                if (buildLeg(probe->legs.front().ctx) != 0)
+                    image = std::unexpected(std::string("its shared form does not link"));
+                else
+                    image = library_image(probe->legs.front().ctx, targetName);
+            }
+        }
+        std::expected<std::vector<std::string>, std::string> ranges = std::unexpected(std::string("it has no image"));
+        if (image && !image->empty()) ranges = mcpp::pack::version_ranges(*image,
+            (probe ? probe->legs.front().ctx : planned->legs[shared].ctx).suppliedLibraries);
+        else if (!image) ranges = std::unexpected(image.error());
+        if (!ranges) {
+            mcpp::diag::degraded("pack/requires", std::format(
+                "no C library range is read for {} against {}: {}", key.first, key.second, ranges.error()),
+                "the package states no lower bound of the C library, and a machine with an older one is not refused",
+                "pack both forms with --linkage static,shared to see the link's error");
+            cRanges[key] = {};
+        } else {
+            cRanges[key] = std::move(*ranges);
+        }
+    }
+    std::string firstHeaders;
+    bool        publishesHeaders = false;
+    LibraryInterfaceInputs images{ .projectRoot = opts.subject ? opts.subject->base
+                                                               : planned->legs.front().ctx.projectRoot };
+
+    for (std::size_t legIndex = 0; legIndex < planned->legs.size(); ++legIndex) {
+        auto* ctx = &planned->legs[legIndex].ctx;
+        auto const& place = places[legIndex];
         // ── the target, and what its kind means here ──────────────────
         // In a workspace plan the package is its one selected member
         // (workspace design 2026-09-29 §15).
@@ -338,12 +786,7 @@ int build_and_pack_library(const std::string& targetName,
         }
         const bool shared = target->kind == mcpp::manifest::Target::SharedLibrary;
 
-        const auto triple = ctx->tc.targetTriple.empty()
-            ? mcpp::toolchain::triple::host_triple().str()
-            : [&] {
-                  auto t = mcpp::toolchain::triple::parse(ctx->tc.targetTriple);
-                  return t ? t->str() : ctx->tc.targetTriple;
-              }();
+        const auto triple = place.triple;
 
         // ── the artifact, FROM THE PLAN ───────────────────────────────
         //
@@ -354,21 +797,8 @@ int build_and_pack_library(const std::string& targetName,
         const auto kept = *target;
         mcpp::build::focus_on_member(*ctx);
         target = &kept;
-        std::filesystem::path artifact;
-        std::filesystem::path importLib;
-        bool holdsCxx = false;
-        for (auto const& lu : ctx->plan.linkUnits) {
-            if (lu.targetName != targetName) continue;
-            if (lu.kind != mcpp::build::LinkUnit::StaticLibrary
-                && lu.kind != mcpp::build::LinkUnit::SharedLibrary) continue;
-            artifact = ctx->outputDir / lu.output;
-            holdsCxx = mcpp::build::link_unit_holds_cxx(ctx->plan, lu);
-            // Also from the plan, for the same reason: the link unit knows
-            // whether it produced an import library and where.
-            if (!lu.importLibrary.empty()) importLib = ctx->outputDir / lu.importLibrary;
-            break;
-        }
-        if (artifact.empty()) {
+        auto leg = linked_leg(*ctx, targetName, triple);
+        if (!leg) {
             mcpp::ui::error(std::format(
                 "target '{}' produced no library artifact for {}", targetName, triple));
             return 1;
@@ -499,6 +929,7 @@ int build_and_pack_library(const std::string& targetName,
                 p.filename().string()));
         }
 
+        const auto units = units_of(here);
         if (!haveClosure) {
             closure           = std::move(here);
             haveClosure       = true;
@@ -507,25 +938,14 @@ int build_and_pack_library(const std::string& targetName,
             plan.namespace_   = ctx->manifest.package.namespace_;
             plan.packageName  = ctx->manifest.package.name;
             plan.packageVersion = ctx->manifest.package.version;
+            plan.about          = ctx->manifest.package.about();
+            plan.stated         = statements_of(*ctx);
+            plan.placed         = placed_by(*ctx);
             plan.targetName   = targetName;
-            plan.targetShared = shared;
             plan.cxxRuntime   = ctx->manifest.buildConfig.cxxRuntime;
             declaredPlatforms = ctx->manifest.package.platforms;
-            plan.dependencies = publishable_dependencies(ctx->manifest);
-            // What a `.cps` names of each dependency: the component its own
-            // description has (its name), and whether the package's interface
-            // shows it (design 2026-11-27 §3.12.2 one).
-            for (auto const& [dep, _] : plan.dependencies) {
-                auto const& spec = ctx->manifest.dependencies.at(dep);
-                plan.dependencyNames[dep] = spec.shortName.empty() ? dep : spec.shortName;
-                if (spec.visibility == "private") plan.privateDependencies.insert(dep);
-            }
             if (ctx->manifest.packConfig.descriptions)
                 plan.descriptions = *ctx->manifest.packConfig.descriptions;
-            // The system libraries the package's own link states, for the
-            // `.pc` (design 2026-11-27 §3.3.3); nothing new is stated.
-            for (auto const& w : mcpp::manifest::flag_words(ctx->manifest.buildConfig.ldflags))
-                if (w.starts_with("-l") || w == "-pthread") plan.systemLibs.push_back(w);
             // A tree named by path: what the description says, and what an
             // index entry cannot supply.
             if (!ctx->tc.localRoot.empty())
@@ -542,13 +962,21 @@ int build_and_pack_library(const std::string& targetName,
             // per target would describe two packages.
             plan.strip        = mcpp::pack::resolve_strip(opts, ctx->manifest.packConfig);
             plan.debugDir     = mcpp::pack::resolve_debug_dir(
-                                    opts, ctx->manifest.packConfig, ctx->projectRoot);
+                                    opts, ctx->manifest.packConfig,
+                                    opts.subject ? opts.subject->base : ctx->projectRoot);
             plan.interfaceSources = closure.published;
             plan.dropObjects  = published_object_names(closure);
-            for (auto const& d : ctx->manifest.buildConfig.includeDirs) {
-                auto abs = d.is_absolute() ? d : ctx->projectRoot / d;
-                if (std::filesystem::is_directory(abs, ec)) { plan.includeDir = abs; break; }
-            }
+            plan.includeDirs      = ctx->published.includeDirs;
+            plan.includeDirsAfter = ctx->published.includeDirsAfter;
+            plan.units            = units;
+            // `--from` states the index's identity and digest; a project's own pack
+            // states what its manifest names.
+            plan.source = opts.subject
+                ? opts.subject->source
+                : std::format("{}@{}", mcpp::pack::package_identity(plan.namespace_, plan.packageName),
+                              plan.packageVersion);
+            if (opts.subject) plan.sourceSha256 = opts.subject->sha256;
+            plan.features = ctx->published.features;
             for (auto const& u : ctx->graph.units)
                 if (u.provides && u.provides->logicalName.find(':') == std::string::npos
                     && u.packageName == qualifiedPackage)
@@ -572,41 +1000,66 @@ int build_and_pack_library(const std::string& targetName,
 
         // ── the tag ───────────────────────────────────────────────────
         //
-        // A package whose interface is only headers constrains the libc ABI
-        // and not the C++ one, so it publishes the shorter tag and links into
-        // any compiler. The SHAPE is the statement; there is no flag for it.
+        // A package whose interface is only headers publishes the shorter tag, which names the
+        // libc ABI alone: an mcpp before 2026.12.26.1 reads the tag and nothing else, and takes
+        // such a package under any compiler. What the leg needs of C++ is in its ranges below.
+        const auto headerFiles = published_headers(*ctx, units);
         const bool cxxSurface = !closure.published.empty();
         auto tag = cxxSurface
             ? cxx_surface_tag(ctx->tc, triple, ctx->manifest.cppStandard.level)
             : c_surface_tag(triple);
 
-        plan.legs.push_back(LibraryLeg{
-            .triple      = triple,
-            .artifact    = artifact,
-            .archiveTool = shared ? std::filesystem::path{}
-                                  : mcpp::toolchain::archive_tool(ctx->tc),
-            .abiTag      = tag.str(),
-            .buildKey    = ctx->fp.hex,
-            .linkName    = targetName,
-            .removeArg   = std::string(
-                mcpp::toolchain::dialect_for(ctx->tc).archiveRemoveArg),
-            .removeArchiveFirst =
-                mcpp::toolchain::dialect_for(ctx->tc).archiveRemoveTakesArchiveFirst,
-            .soname      = target->soname,
-            .shared      = shared,
-            .importLibrary = importLib,
-            // From THIS leg's toolchain, for the same reason `archiveTool` is:
-            // a fat package's foreign leg must not be stripped by the host's
-            // tool. Whether stripping APPLIES is a question about the leg's
-            // TARGET, not about its compiler — see mcpp.pack.strip.
-            .stripTools  = mcpp::pack::StripTools{
-                .strip   = mcpp::toolchain::binutils_tool(ctx->tc, "strip"),
-                .objcopy = mcpp::toolchain::binutils_tool(ctx->tc, "objcopy"),
-                .inBandDebugInfo = mcpp::pack::debug_info_is_in_band(triple),
-            },
-            .cxxStdlib   = ctx->tc.stdlibId,
-            .cxx         = holdsCxx,
-        });
+        leg->abiTag     = tag.str();
+        leg->dir        = place.dir;
+        leg->beside     = place.beside;
+        leg->cxxAbi     = place.condition;
+        auto needs      = needs_of(*ctx);
+        leg->systemLibs = std::move(needs.libraries);
+        leg->frameworks = std::move(needs.frameworks);
+        notLinked.insert_range(needs.others);
+        leg->built      = ctx->tc.label().substr(0, ctx->tc.label().find(" ("));
+        leg->ranges     = toolchain_ranges(*ctx, triple, cxx_need(*leg, cxxSurface, headerFiles));
+        if (auto t = mcpp::toolchain::triple::parse(triple); t && t->loader_supplies_os()) {
+            auto const& platform = ctx->plan.platform;
+            if (!platform.fields.runner.cmd.empty())
+                leg->runner = std::filesystem::path(platform.fields.runner.cmd.front()).stem().string();
+            leg->runnerHosts = platform.fields.runner.hosts;
+            auto said = shared ? mcpp::pack::said_of_artifact(platform, leg->artifact) : std::string{};
+            if (!said) {
+                mcpp::ui::error(std::format("what {} offers to a program that opens it cannot be read: {}",
+                                            leg->artifact.filename().string(), said.error()));
+                return 1;
+            }
+            leg->provides = mcpp::pack::distribution::interfaces_stated(*said);
+        }
+        report_unnamed(*ctx, closure, !shared, unnamedSaid);
+        notCarried.merge(not_carried(*ctx, plan.stated, statements_of(*ctx)));
+        if (keep_common(plan.placed, placed_by(*ctx))) notCarried.insert("a file of [runtime] deploy, which not every leg places");
+        leg->dependencies = publishable_dependencies(ctx->manifest);
+        for (auto const& d : leg->dependencies) {
+            auto at = ctx->resolvedVersions.find(d.key);
+            leg->builtWith.push_back(std::format("{}@{}", d.key,
+                at != ctx->resolvedVersions.end() ? at->second : d.version));
+        }
+        const auto artifact = leg->artifact;
+        plan.legs.push_back(std::move(*leg));
+        if (shared && serves_systems(*ctx))
+            images.images.emplace(legIndex, ImageLeg{ ctx, wanted[legIndex].overrides,
+                                                      opts.toolchainsFromFlag ? wanted[legIndex].toolchain : "" });
+        for (auto const& range : cRanges[{place.triple, place.cxxLibrary}]) plan.legs.back().ranges.push_back(range);
+        publishesHeaders = !headerFiles.empty();
+        entry_deps(*ctx, cRanges[{place.triple, place.cxxLibrary}], shared, publishesHeaders || !closure.published.empty(),
+                   plan.legDeps[triple], plan.withoutPrebuilt);
+        plan.defines.push_back(ctx->published.defines);
+        // One package, one set of headers, as one interface.
+        if (auto headers = interface_set_digest(headerFiles); legIndex == 0) firstHeaders = std::move(headers);
+        else if (headers != firstHeaders) {
+            mcpp::ui::error(std::format(
+                "the public headers differ between {} and {}.\n"
+                "  A package has one set of header directories for every leg. Move the difference behind "
+                "the implementation or into macros, or publish one package per target.", firstTriple, triple));
+            return 1;
+        }
         // A shared leg's run-time lower bounds, as an index entry's `deps`
         // states them; the C++ run-time a NEEDED libstdc++ is takes the
         // builder's GCC major as its floor.
@@ -614,11 +1067,33 @@ int build_and_pack_library(const std::string& targetName,
             const auto cxxRuntime = ctx->tc.compiler == mcpp::toolchain::CompilerId::GCC && !ctx->tc.version.empty()
                 ? std::format("xim:gcc-runtime@>={}", ctx->tc.version.substr(0, ctx->tc.version.find('.')))
                 : std::string{};
-            if (auto deps = mcpp::pack::shared_library_floors(artifact, cxxRuntime); !deps.empty())
-                plan.legDeps[triple] = std::move(deps);
+            for (auto& dep : mcpp::pack::shared_library_floors(artifact, cxxRuntime))
+                add_entry_dep(plan.legDeps[triple], std::move(dep));
         }
-        mcpp::ui::status("Packed leg", std::format("{}  [{}]", triple, tag.str()));
+        mcpp::ui::status("Packed leg", std::format("{}{}  [{}]", place.dir, place.beside ? "/shared" : "",
+                                                   tag.str()));
     }
+    const auto listed = [](const std::set<std::string>& names) {
+        std::string out;
+        for (auto const& name : names) out += (out.empty() ? "" : "; ") + name;
+        return out;
+    };
+    if (!notLinked.empty())
+        mcpp::diag::report(mcpp::diag::Severity::Warning, "pack/statement-not-carried",
+            std::format("the package does not carry these words of {}'s link: {}", plan.packageName, listed(notLinked)),
+            "a program that links the package is linked without them",
+            "a system library is carried as `-l<name>`, a framework as `-framework <name>`");
+    if (!notCarried.empty()) {
+        const auto named = listed(notCarried);
+        mcpp::diag::report(mcpp::diag::Severity::Warning, "pack/statement-not-carried",
+            std::format("the package does not carry what {} states in {}", plan.packageName, named),
+            "a project that names the package itself is not given it; one that takes the package by "
+            "`try-prebuilt` has it from the source's index entry",
+            "a consumer of the package states it for itself");
+    }
+    // The package's library is shared when every one of its legs is; the
+    // archive beside a shared form is what a consumer links by default.
+    plan.targetShared = std::ranges::all_of(plan.legs, [](auto const& l) { return l.shared; });
 
     // ── does the package cover what it claims? ─────────────────────────
     //
@@ -698,10 +1173,11 @@ int build_and_pack_library(const std::string& targetName,
     // ── where it lands ────────────────────────────────────────────────
     // The container: as stated, else a zip for a Windows leg and a tar
     // elsewhere, as a program's is.
+    const bool oneLeg = std::ranges::all_of(plan.legs, [&](auto const& l) { return l.dir == plan.legs[0].dir; });
     const bool zip = opts.format == mcpp::pack::Format::Zip
-                  || (!opts.formatStated && plan.legs.size() == 1
+                  || (!opts.formatStated && oneLeg
                       && plan.legs[0].triple.find("windows") != std::string::npos);
-    auto dirName = plan.legs.size() == 1
+    auto dirName = oneLeg
         ? std::format("{}-{}-{}", plan.packageName, plan.packageVersion, plan.legs[0].abiTag)
         : std::format("{}-{}", plan.packageName, plan.packageVersion);
     plan.zip         = zip;
@@ -725,15 +1201,23 @@ int build_and_pack_library(const std::string& targetName,
         plan.compression = {};
     }
     // `dist / <absolute>` is the absolute path; a bare name is one in `target/dist`.
-    plan.stagingRoot = plan.projectRoot / "target" / "dist" / (tree.empty() ? std::filesystem::path(dirName) : tree);
-    plan.archivePath = plan.projectRoot / "target" / "dist"
+    // Of `--from`, the project's: nothing is written into the package's directory.
+    const auto outputRoot = opts.subject ? opts.subject->base : plan.projectRoot;
+    plan.stagingRoot = outputRoot / "target" / "dist" / (tree.empty() ? std::filesystem::path(dirName) : tree);
+    plan.archivePath = (outputDir.empty() || dispatched ? outputRoot / "target" / "dist" : outputDir)
                      / (dirName + (zip ? std::string(".zip")
                                        : std::string(mcpp::pack::compress::tar_extension(
                                              plan.compression.algorithm))));
     if (!opts.output.empty() && outputDir.empty()) {
         auto o = std::filesystem::path(opts.output);
         plan.archivePath = o.has_parent_path() ? o
-                         : plan.projectRoot / "target" / "dist" / o;
+                         : outputRoot / "target" / "dist" / o;
+        // The archive's one directory is named after it, as a program's is: an index entry
+        // installs the directory named after the archive.
+        const auto top = mcpp::pack::distribution::archive_directory(o);
+        if (plan.writeArchive && !dispatched && top != o.filename().string()
+            && !top.empty() && top != "." && top != "..")
+            plan.stagingRoot = outputRoot / "target" / "dist" / top;
     }
 
     // ── say what travels, and what does not ───────────────────────────
@@ -750,14 +1234,20 @@ int build_and_pack_library(const std::string& targetName,
             if (!held.empty()) held += ", ";
             held += p.filename().string();
         }
-        mcpp::ui::status("Interface", pub.empty() ? "(headers only)" : pub);
+        mcpp::ui::status("Interface", !pub.empty() ? pub : publishesHeaders ? "(headers only)" : "(none)");
         mcpp::ui::status("Withheld",  held.empty() ? "(nothing)" : held);
     }
 
+    if (!images.images.empty()) {
+        images.modules = published_modules(*images.images.begin()->second.ctx, closure);
+        images.scratch = outputRoot / "target" / "pack-interface" / dirName;
+        images.build   = buildLeg;
+        plan.interface = [&] { return make_library_interface(plan, images); };
+    }
     auto out = run_library_pack(plan);
     if (!out) { mcpp::ui::error(out.error().message); return 1; }
     std::error_code ec;
-    const auto pathCtx = mcpp::fetcher::make_path_ctx(nullptr, plan.projectRoot);
+    const auto pathCtx = mcpp::fetcher::make_path_ctx(nullptr, outputRoot);
     if (!dispatched) {
         mcpp::ui::status("Packed", mcpp::ui::shorten_path(*out, pathCtx));
         // What the binary holds for: a tree named by path is the consumer's too.

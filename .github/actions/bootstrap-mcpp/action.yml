@@ -51,13 +51,13 @@ runs:
   using: composite
   steps:
     # xlings first: its release is part of the sandbox key below. ~/.xlings is kept by system,
-    # architecture, release and the .xlings.json pin; `cache-save` keeps one writer.
+    # architecture, release and the pin of xlings.toml; `cache-save` keeps one writer.
     - name: Set up xlings
       id: xlings
       uses: ./.github/actions/setup-xlings
       with:
         version: ${{ inputs.xlings-version }}
-        cache-key: ci-${{ hashFiles('.xlings.json') }}
+        cache-key: ci-${{ hashFiles('xlings.toml') }}
         cache-save: ${{ inputs.save-xlings-cache }}
 
     # NOTE: the "-ci-" segment keeps this lineage disjoint from release.yml's
@@ -84,7 +84,7 @@ runs:
         # A new prefix (`ci3`) starts from nothing: restore-keys hand the latest sandbox to every
         # new key, and one kept glibc 2.44.3 at revision 4 after the index published revision 5
         # (2026-11-26).
-        key: mcpp-sandbox-${{ runner.os }}-${{ runner.arch }}-ci3-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('mcpp.toml', '.xlings.json', '.github/ci.toml') }}
+        key: mcpp-sandbox-${{ runner.os }}-${{ runner.arch }}-ci3-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('mcpp.toml', 'xlings.toml', '.github/ci.toml') }}
         restore-keys: |
           mcpp-sandbox-${{ runner.os }}-${{ runner.arch }}-ci3-xl${{ steps.xlings.outputs.version }}-
 

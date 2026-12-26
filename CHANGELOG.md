@@ -4,10 +4,292 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
-## [Unreleased]
+## [2026.12.26.1] - 2026-12-26
+
+### Added
+
+- `mcpp emit xpkg --name <name>` states the entry's `package.name` where an index knows the package by another
+  name than its own (`zlib-dev` for `compat.zlib`); a word that is not a package name is refused
+  (`package-name-form`).
+- A package says of itself what its source says: `mcpp-package.json`, the manifest of a library package, its `.pc` and
+  the entry `mcpp emit xpkg --package` writes carry `[package] description`, `license` and `repo`. A package of an
+  index without a manifest of its own takes them from its entry.
+- `mcpp pack --merge` joins library packages of one source: the manifests are united leg by leg, as one pack of
+  all the legs writes them, and `mcpp emit xpkg --package` describes the result; what cannot be united is
+  refused by name, and the order of the inputs changes nothing (SPEC-014 §4.6).
+- A library package states per leg what differs between its legs: dependencies of one target in
+  `[target.<selector>.dependencies]`, with their features, the versions a leg alone was made with in its
+  `[distribution.legs]` table, and, where a triple has two C++ libraries, each leg's own run-time search
+  directory. `[target.<selector>.runtime]` takes `runtime_search_dirs` (SPEC-014 §4.8, §4.9).
+- `mcpp why --profile <name>` asks about that build profile.
+- `try-prebuilt = true` on a dependency takes it, and the packages it needs, from the library package its
+  index entry names (`mcpp_prebuilt`), where that package serves the build; otherwise it is built from
+  source and the build says why. The lock file is that of a build from source. A build for another system or
+  architecture takes that system's package (SPEC-004 §21, SPEC-014 §4.11). A `path` or `git` dependency asked
+  so states that no index names a prebuilt of it. Whether another system's package is there is the provider's
+  answer: one left by an install that did not finish is fetched again.
+- A library package that states `[distribution]` is checked by the ranges of the leg a build links, not by
+  the compiler it was built with. A library of C++ whose interface is headers states its C++ standard library
+  there; such a package was taken by a build with the other one, whose link then lacked every name of it.
+- The `*-openkal` rows take a base package: `sysroot` names a package that supplies the C library, the C++
+  run-time and the compiler's built already, and the build reads it as a package of the graph
+  (SPEC-002 §2.5.1). It states the library in a static and a shared form, and `cxx_runtime` chooses: a program
+  holds its run-time, while shared libraries and the programs that load them use the one of the process, which
+  is placed beside them. `sysroot = "source"` builds the platform's own packages of these layers instead, as
+  does a project that states another supplier for one of them.
+- `runtime-form-absent`: a stated `toolchain-coupled` that the target's run-time has no form for is refused
+  before compiling.
+- `mcpp pack` of a library writes a leg for each toolchain: `--toolchain` is repeatable, and `[pack]
+  toolchains` states the publisher's set. A package of two C++ libraries for one triple keeps each leg under
+  `lib/<triple>/<library>/` and selects it with a condition on `c++-abi`; two toolchains of one C++ library
+  are refused (SPEC-014 §1.4, §4.8).
+- `--linkage static,shared`, and `[pack] linkage` as a list, write a library in both forms in one pack. The
+  shared library lies in the leg's `shared/`, and a consumer that states `linkage = "shared"` on the
+  dependency links it. It has the name a build that depends on the package gives it (`libacme_mathkit.so`), so
+  a library packed over it finds it (SPEC-014 §1.1, §4.8).
+- `[pack] features` states the features a package is packed with; `--features` states over it.
+- `mcpp pack --from <package>@<version>` packs a library of an index, resolved with the project's `[indices]`
+  and built from its own directory and manifest, into the project's `target/dist` (SPEC-014 §2.1).
+- A library package gives its consumer what its source gives: every public header directory and those searched
+  after the system's, the system libraries and frameworks it links (`-framework <name>` in its flags too; another
+  word of its link is named by the pack), its interface macros with the values it
+  was built with, the files it places beside a program (`[runtime] deploy`), and what it `provides`, claims as
+  `exclusive` and `requires`. What it has no place for, such as
+  the requirements of `[runtime]`, the pack names (`pack/statement-not-carried`). Its manifest states, in
+  `[distribution]`, its source and what each leg requires (SPEC-014 §4.8, §4.9).
+- A program of Linux, macOS or Windows uses a library packed as openkal images: where a package has no leg of
+  the target, mcpp compiles the interface it carries and puts the images and their run-time into the program,
+  or beside it for `linkage = "shared"`. The project needs no toolchain of the images' target. A package is
+  used this way only on a system its interface is complete on (SPEC-014 §4.10).
+- `mcpp pack` makes that interface with the program the platform names (`[platform] interface`), and reports
+  for each system what it lacks. A library packed for such a target has both forms where none is stated
+  (SPEC-014 §1.1, §6.1; SPEC-013 §1.1). The dependencies its package names are images of their own beside the
+  shared one, and those it cannot name are linked into it. A target the project states as `kind = "shared"` holds
+  what it links, so a plugin is one file (SPEC-014 §1.4).
+- `metadata` is a key of an index descriptor's `mcpp` table, as `[package.metadata]` is one of a manifest. What one
+  target alone uses is written for it, in the block of its platform or as
+  `[target.<selector>.package.metadata.<name>]`, and stands in place of the general table of its name (SPEC-004 §22).
+- `mcpp xpkg parse --all-os` reads every platform's block of the `mcpp` table, those of `openkal`, `emscripten`, `ios`
+  and bare metal included, and `mcpp xpkg parse` names the keys a platform's own block leaves out of the one that was
+  read for it before (`xpkg/platform-block`, SPEC-013 §14).
+- A library whose interface its build program generates needs no file of its own that re-exports it: the generated
+  file of the conventional name is its lib root (SPEC-008 §2).
+- An index descriptor states the tools of a package it describes: `xlings` and `feature-xlings` in its `mcpp`
+  table are the tables of those names in a manifest (mcpp#1135).
+- `[targets.<name>] linkage = "static"` on a program: its own link holds the C library, and it starts without
+  the system's loader, whatever the rest of the build links. It is refused where the C library is the system's
+  and for a program that takes a shared library of the build (SPEC-004 §3.1.1).
+
+### Changed
+
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.1` by default (openkal 0.27.5, openkal-image
+  0.10.2, openkal-musl 0.32.1, openkal-llvm-runtime 0.23.0). Their C library, C++ run-time and compiler's
+  run-time are libokrt 1.0.1, a package already built (`xim:libokrt-dev`), so a project compiles its own sources
+  alone; `sysroot = "source"` builds them with it, as before. A static object of an image that reads a file, asks for
+  the current directory or writes to a stream is answered from its own start. From the second start on, which begins
+  from a snapshot, it found no file, the directory `/` and lost what it wrote.
+- The file named with `mcpp pack -o` states its container where neither `--pkg-format` nor `[pack] format` does, and
+  its compression where neither `--compress` nor `[pack] compress` does: `-o app.zip` is a zip, `-o lib.tar.zst` a
+  tar compressed with zstd. A package of a Windows target was a zip under any name, `lib.tar.gz` too, which nothing
+  unpacks (SPEC-014 §1.3).
+- A library package names a dependency reached by a `path` or a `git` source by the version stated beside it, as
+  `mcpp publish` does; it left every such dependency out without a word. One that states no version is still left
+  out, and `mcpp pack` says so where a consumer lacks its modules or its code (`pack/dependency-not-named`).
+- A program or test that states no `cxx_runtime` and links a packaged shared library with a C++ interface,
+  where that library itself needs the shared C++ run-time, now takes the shared C++ run-time, as with a
+  shared library of its own build: where it runs it needs `libstdc++.so.6` (or `libc++.so.1`).
+  `[build] cxx_runtime = "self-contained"` keeps the former form. A stated contract is not changed.
+- `mcpp pack` of an openkal program that uses a run-time a base package supplies built carries none under
+  `--mode system`, and under `vendored` and `self-contained` one linked again from its static form with only
+  the names the program's images import or replace. It carries the built one whole where the program can open
+  another image, and, saying why, where the static form cannot be linked again with those names (SPEC-014
+  §1.2).
+- The index entry `mcpp emit xpkg` writes for a library package calls `xim.pkgindex.library` of the index with
+  the leg each system is shown, and names in `deps` the C library's lower bound and the prebuilt package
+  (`mcpp_prebuilt`) of each dependency (SPEC-014 §8.1). It describes packages of images as well: each system
+  the images' runner exists on takes the archive that holds them, with the run-time as a dependency. The entry
+  of an openkal program packed with `--mode system` depends on its run-time and places it beside the images.
+- `mcpp-package.json` states `runs_on` for a library package, `deps` for a program whose run-time is the
+  machine's, and `files[].provides`, the interfaces an image offers to a program that opens it (SPEC-014 §4.5).
+- `mcpp pack --linkage shared` of a `kind = "lib"` target writes its shared library; it changed only the
+  dependencies' linkage. `--linkage static` of a library packs it for the build's target: the musl row that it
+  stands for on Linux is a program's (SPEC-014 §1.1).
+- `mcpp why sysroot` and the build's report no longer name the platform's base package as used where another
+  supplier of a layer takes its place.
+- This repository names the mcpp it is built from in `xlings.toml`, which `xlings install` reads (xlings 2026.12.15.1 or
+  newer); `.xlings.json` is gone. The action `project-test` reads the `xlings.toml` of a project, and its `.xlings.json`
+  where it has none.
+- The AUR packages are published by [`mcpp-community/aur-publish`](https://github.com/mcpp-community/aur-publish),
+  after a release, every six hours and on request; `tools/aur/` keeps the packages and their check, not a
+  publisher of its own. `mcpp-bin` is unchanged. `mcpp-m` is published again: it builds a release from its
+  source archive by the release's steps, with the mcpp the release pins, and is pushed only when its image and
+  runner are the release's byte for byte.
 
 ### Fixed
 
+- A build that clang makes for a target of another ABI than the machine's names the target's C++ library. On Windows a
+  build for openkal was held to have the MSVC STL: `mcpp emit build-database` said so, and no library package that asks
+  for libc++ was taken.
+- A build cut while it copied a dependency from the build cache no longer leaves a directory that a later
+  build of that dependency from source refuses (`no verified completed compiler state for this cached object`)
+  until it is cleaned: the object is copied after its module interface.
+- Several builds at once, and the legs of one, renew the roots of one store. On Windows one of them could report that
+  the roots were not registered, and the links it had moved aside stayed beside the roots, each holding its payload
+  from the store's collection. A root is replaced by a rename, and on Windows, which refuses one over a directory's
+  link, moved aside and taken away. `mcpp cache gc` releases what builds that were interrupted left there.
+- `mcpp pack --mode self-contained` over a platform the project names by a git revision builds the package's runner over
+  that revision. It asked the index for the version the revision states and ended where the index has none.
+- The first build for an openkal target no longer warns that the project chose another version of a member of the
+  platform's group: the choice was that of the platform's own tool, in its own build (SPEC-013 §7.5).
+- A build without `--target` reads its conditions for the target its toolchain builds for: `cfg(env = "gnu")`
+  under `[toolchain] windows = "gcc@16"`, `cfg(env = "musl")` under `musl-gcc`. They were read for this machine,
+  so a dependency lost the words of its target, and a library package made by MinGW did not link with the MinGW
+  that made it. The `[target.<triple>]` row, `mcpp::target_*()` of a build program, the `MCPP_TARGET` of an install
+  hook and the leg of a test archive follow the same target (SPEC-004 §3.1). The `toolchain` in the row of this
+  machine still stands over `[toolchain]` and the configured default; a row of this machine that names such a
+  toolchain, and the tables beneath it, stay these builds'.
+- A build program that holds another version of a package than the target does is built. A library that both use
+  brought the target's version into what was read as the program's, and the build ended with `two libraries of the
+  build program of 'app' declare the module 'openkal.abort'`: every project for an openkal target whose build
+  program uses `mcpplibs.os`, from the day openkal 0.27.5 was published beside a platform that names 0.27.4
+  (SPEC-007 R10.7).
+- A runner that a package carries, and a program that carries its image, ask for the features their platform states for
+  the carrier's package (`carrier = { package = { ..., features = [...] } }`, SPEC-013 §1.1): they were read and not
+  written. Through openkal-platform 0.34.1 such a program gives the image 8 MiB of stack on Windows, as `okrun` does.
+  It had 1 MiB, and mcpp in its own package ended without a word (status 253) where `mcpp pack` had a host tool to build.
+- The libraries packages name (`[runtime] libraries`) are given to the linker with those of a package before those of
+  the packages it depends on, and what follows a word of the linker's in one list (`-Wl,--start-group`,
+  `-Wl,--whole-archive`) stays behind that word. They stood in the order the project's dependencies were found, so two
+  static library packages, one over the other, linked or did not by the order in which the project listed them.
+- A host tool finds a dependency that the index of its own `[indices]` holds: the index is registered, and its
+  packages are installed, where the tool's build writes, and a relative `path` is read from the manifest that
+  states it. The dependency was looked for in the published index. The tool package's directory is not written.
+- A project follows an `[indices]` entry whose `path` changed. Its link stayed on the directory of the first
+  build, and packages were answered from there.
+- `mcpp build -p <absolute directory of a workspace member>` selects that member, and a failed host tool build
+  states a command that works from any directory.
+- The line of an index whose `[index.repos.<name>]` table changed (`Index xim -> ...`) says when the home still holds
+  data of the source stated before, which the next `mcpp index update` replaces.
+- A `[xlings.workspace]` entry that names its index (`"xim:llvm" = "23.1.3"`) leaves the generated
+  `.mcpp/xlings.toml` readable. The index was written on the version, the provider refused the file, and every
+  package of the project's own indexes was then reported as missing from the index.
+- A library package keeps a file that a public header includes outside its directory, as a forwarding header
+  does, where the quoted path finds it; `compat.lz4` and `compat.cjson` packaged a header that named nothing.
+- A library package carries the files its published module units include with quotes from beside them, under
+  the same path in `interface/`; without them the packaged interface did not compile (`compat.opencv`). An
+  include that leads out of the unit's directory to a file the package does not hold is refused.
+- `mcpp pack --from` of a package that also builds a program (`compat.protobuf`'s `protoc`) packs its library,
+  where no target is named; it was refused as a program.
+- `mcpp pack` of a library with `-o <file>.tar.gz` names the archive's one directory after the file, as it does
+  for a program; an entry can be written from it.
+- `mcpp why features|build-programs|compat|sources --format json` answers for the `--target` it is given; it
+  answered for the project's default target.
+- A library package whose interface holds two files of one name is taken: the digest of the interface is over
+  the names and contents in their own order, not in the order a directory is walked, which refused the extracted
+  package with "does not match what was packaged".
+- A program shipped through `artifacts`, and a dependency's shared library, link the package that meets a
+  `requires` of theirs where the consumer or the platform chose it: only a `[defaults]` taken by the requirer
+  made the edge, so a program over openkal was left with every `kal_*` undefined.
+- A program shipped through `artifacts` links with the flags of its own closure in every build; outside a
+  workspace the consumer's own `ldflags` reached it.
+- An mcpp installed by xlings packs for an openkal target. It started itself again by the image's path alone,
+  which the entry of an xlings home takes for a command (mcpp#1133).
+- Members whose `[dev-dependencies]` close a circle only together are tested in as few plans as it takes, and
+  the circle is stated with the edges that are of tests. Each member was planned and built alone, with no word
+  of why (mcpp#1129).
+- The features that a package's feature asks of a dependency (`[feature-deps.<f>]`, `f = ["dep/feature"]`) are
+  on in the graph where that feature is. A feature that only a build program's graph turned on compiled the
+  dependency's gated sources in the target's as well, without what they need (mcpp#1134).
+- A build after the machine stopped during one starts its configuration again, saying so in one line. A power
+  cut leaves the files written last empty under their names, which the next build took for up to date and
+  which only `mcpp clean` removed. An entry of the shared cache, of the unit cache, of the std modules or of
+  the host tools states the size of its files, and one that is cut short is made again (mcpp#1132).
+- A payload packaged again under its version (`revision` of its index entry) is built again. The shared cache, the
+  unit cache, the std modules and a build program's identity named a store's files by their path alone, so a
+  package reinstalled for a new revision was linked from the former payload's objects, and its consumers kept the
+  former headers. The build directory records the revision of each payload it reads, and is emptied with a line that
+  names the one that changed. An entry of the shared cache states the payloads it was made against beside its key,
+  so the entries an earlier mcpp made are served after an upgrade (mcpp#1140, SPEC-001 §10.2, §10.4).
+- Installing a package that only gives running programs something, a graphics driver or a variable, no longer
+  empties the build directories (`the base changed`): what a directory records of its base is what a compiled file
+  is made against. Where the base did change, a build program found standing before its directory was emptied is
+  compiled again; it was started, and the build ended with `cannot start ... No such file or directory` (mcpp#1136).
+  The record of the toolchain keeps the form an earlier mcpp compares, and the base is recorded beside it
+  (`toolchain.base`), so building with an earlier release and with this one in turn empties nothing.
+- The package of an openkal program that takes its run-time from the machine (`mcpp pack --mode system`) requires the
+  release of okrun which that run-time needs. The program itself names nothing of the loader, so its package required
+  none, and an xlings whose own loader was older installed the program and could not start it (SPEC-014 §4.5).
+- A library that exports no module of its own, a plugin for one, is no longer warned that it has no conventional
+  lib root because a dependency exports modules.
+- A command that only describes a build (`mcpp emit build-database`), asked in a home that nothing has set up, says
+  that and names `mcpp self init`. It said that a SubOS does not exist.
+- `mcpp self env --format json` names the home and the program of the machine's xlings where the home reuses it. It
+  named mcpp's own registry, which such a home does not use. A configuration that cannot be read is a diagnostic of the
+  document.
+- `?` in a glob stands for one character of a name, as SPEC-004 §15.2 states. It stood for itself.
+- What a store keeps in a version's directory about the version (`.xpkg`, `.xpkg.lua`, the installation's records)
+  is no file of the package for any glob (SPEC-004 §15): `mcpp pack` put the recipe into the library package as
+  headers where `include_dirs = ["*"]`. A compile line keeps the recipe's directory among its search directories, so
+  that an upgrade compiles nothing again.
+- A program linked statically over glibc by clang starts: lld wrote the loader it was given into a program that has
+  no dynamic section, and the program ended by a fault before `main`.
+- `mcpp pack -o <directory>/` of a library package writes the archive below that directory, as it does for a program.
+  It failed with `cannot write`.
+- A source with a private module fragment embeds the files beside it by a relative name (`#embed`, `__has_embed`),
+  and an `#embed` before the fragment no longer keeps the source as written (SPEC-019 §5).
+- `module = x;`, `module* p;` and `module::f();` are statements of a file that uses the word as a name: `module`
+  begins a declaration where a name, `;` or `:` follows it. `module:private;` is read (mcpp#1131).
+- A package's entry in the shared cache serves where the project that filled it is gone: a Clang module
+  interface kept in an entry holds the headers its module read, and named their paths before, so an importer
+  ended with "cannot open file" once the first project's store was removed (mcpp#1131). Entries of module
+  packages compiled by Clang are written again once.
+- On Windows the compiler's scan that a plan makes of a unit with conditional imports takes its words from a
+  file where they exceed a command line (mcpp#1131).
+- cl.exe compiles the C units of a package that declares `c_standard = "c11"` or `"c17"` at that level
+  (`/std:c11`, `/std:c17`), where it compiled every C unit in its default mode, which refuses `_Generic` and
+  `_Static_assert` (mcpp#1131). A package that declares none is unchanged.
+- `-include <file>`, `-l<name>` and `-L<dir>` in a package's flags are named on cl.exe with what states the
+  same there (`build/msvc-foreign-word`). cl.exe and link.exe ignore the words, and the build went on without
+  the header or the library (mcpp#1131).
+- A library package wrote a dependency of another namespace as a quoted dotted key, the spelling that
+  is deprecated.
+- A library package carried only the first of its public header directories, and every file of it
+  (SPEC-014 §4.8).
+- The licence of an index package whose archive unpacks into one directory is found there; every pack reported
+  such a package as having none (SPEC-014 §4.5.1).
+- A unit of an embedded dependency (`embed = true`) is cached as its embedder's (SPEC-001 §10). Its entry was
+  that of the embedded package and did not state the flags the embedder's `flags` globs and features give the
+  unit, so a build that changed them was served objects compiled with the earlier ones.
+- `[target.'cfg(...)'] sysroot` takes effect, in a project and in `config.toml` (SPEC-004 §4.2). It was
+  accepted and had no effect, with no diagnostic.
+- A program that a consumer ships with `artifacts`, and a dependency's shared library, are linked with the
+  packages that supply the target's layers, whether or not an edge of theirs names them (SPEC-002 §2.5.1).
+  On an openkal row their links failed for the C library's names.
+- Where a platform links with `ld.lld` itself (`[platform.link] driver = "lld"`), a dependency's
+  `link_library_dirs`, `libraries` and `ldflags` reach the link command (SPEC-013 §9.2). They were
+  dropped, and a symbol of the dependency was reported as undefined. A name that no directory of the build
+  holds is left out, with a notice unless the C library answers it as musl does `m` and `pthread`.
+- A shared library that needs another shared library of the same build is linked on such a platform, by
+  the file of the other (SPEC-013 §9.2). The link was given `-l<name>` and a run path in the words of a
+  compiler driver, and failed.
+- `mcpp pack` no longer writes the packages a platform added for the C library and the C++
+  run-time into a library package's `[dependencies]` (SPEC-014 §4.8). A consumer was refused
+  because two packages supplied one layer.
+- A shared library of a platform that names shared libraries another way (`lib<name>.okso`) is
+  not given an ELF-form `soname`: the build says which key it did not use (SPEC-013 §9.2).
+- A dependency's `ldflags` under a condition on a layer (`cfg(c++-abi = "libc++")`) enter the
+  link command (SPEC-002 §3.12).
+- The compatibility check of a prebuilt package looks at the artifact the build links, not at
+  whether any artifact of the package fits the toolchain (SPEC-014 §4.8).
+- A sealed image is no longer stripped by `mcpp pack` after its seal: the package strips what the
+  linker wrote and seals that, for a library as for a program (SPEC-013 §9.3). A stripped image
+  of a shared library package was refused by the loader, and programs were not stripped.
+- A shared image that a dependency package carries is part of the seal's `{needed}`, and is placed
+  beside the programs where no run-time search path is written (SPEC-013 §9.3).
+- A shared library of a platform that compiles with `-fvisibility=hidden` exports its own
+  functions; it exported nothing of its own, with no diagnostic (SPEC-013 §9.2). Its package names
+  the image by file, so a consumer links it as written. A library whose link names a version
+  script keeps the export list it states.
 - On native Windows, compiler transactions publish a record, and keep, restore and remove
   the files beside an output, when their names cross the path limit, including under the
   build database cache (#1149).
@@ -18,6 +300,13 @@
 - MSVC builds find `rc.exe` in the selected Windows SDK when the compiler has no
   adjacent resource compiler. A build program can embed its manifest without a
   developer shell, and an unrelated tool on `PATH` cannot take precedence (#1138).
+- With the machine's own cl.exe, the build programs of a build that names its own target (`--target
+  x86_64-windows-msvc --toolchain msvc`) are compiled by that cl.exe, and those of a build with a pinned version by the
+  installed toolset of that version. The first was refused for want of a host toolchain, the second looked for the
+  version in the index (#1138).
+- cl.exe named for a target of another ABI than Windows' MSVC is refused where the toolchain is decided
+  (`capability-pin`), on every row; on a row that names no toolchain as its only one the refusal came from a later
+  step and named a package of the graph.
 - Both formats of `mcpp emit build-database` describe a private module fragment in
   its original source. The generated units no longer shadow it in editors (#1146).
 

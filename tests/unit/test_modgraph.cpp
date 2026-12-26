@@ -886,6 +886,33 @@ UTest lib_root_missing_file_with_explicit_path_is_error{"Validate/LibRootMissing
     expect(bool(found)) << "expected explicit-path-missing error";
 }};
 
+UTest lib_root_is_asked_of_the_packages_own_modules{"Validate/LibRootIsAskedOfThePackagesOwnModules", [] {
+    // A library of plain sources that imports a dependency's module has no
+    // interface to put at the conventional place.
+    const auto warned = [](std::string_view owner) {
+        Graph g;
+        SourceUnit u;
+        u.path = "/x/filter.cppm";
+        u.packageName = std::string(owner);
+        u.provides = ModuleId{"acme.filter"};
+        g.units.push_back(u);
+        g.producerOf["acme.filter"] = 0;
+        mcpp::manifest::Manifest m;
+        m.package.namespace_ = "acme";
+        m.package.name = "blur";
+        mcpp::manifest::Target t;
+        t.name = "blur";
+        t.kind = mcpp::manifest::Target::SharedLibrary;
+        m.targets.push_back(t);
+        const auto rep = validate(g, m, "/a-directory-that-is-not-there");
+        return std::ranges::any_of(rep.warnings, [](auto const& w) {
+            return w.message.contains("without conventional lib root");
+        });
+    };
+    expect(!warned("acme.filter")) << "a module of a dependency was taken for the package's own";
+    expect(warned("acme.blur"));
+}};
+
 UTest detects_cycle{"TopoSort/DetectsCycle", [] {
     Graph g;
     g.units.resize(2);
@@ -1323,6 +1350,21 @@ UTest private_module_fragment_imports_are_its_own{"Scanner/PrivateModuleFragment
     const auto order = topo_sort(scan.graph);
     expect(fatal(order.has_value())) << "the interface unit does not import what the fragment does";
     expect(*order == std::vector<std::size_t>{2, 0, 1});
+
+    // An import above the fragment under a condition says nothing of the interface when its branch is not taken.
+    write(dir / "src" / "a.cppm",
+          "export module a;\n"
+          "#ifdef NEVER\n"
+          "import b;\n"
+          "#endif\n"
+          "export int a();\n"
+          "module :private;\n"
+          "import b;\n"
+          "int a() { return b(); }\n");
+    const auto conditional = scan_file(dir / "src" / "a.cppm", "pkg", mcpp::builtin_extension_table());
+    expect(fatal(conditional.has_value()));
+    expect(fatal(eq(conditional->fragmentImports.size(), 1u)));
+    expect(eq(conditional->fragmentImports[0].logicalName, "b"));
 }};
 
 // A UTF-8 byte-order mark is not part of the source text. MSVC writes one by
@@ -1397,6 +1439,38 @@ UTest an_unreadable_module_name_is_quoted_as_written{"Scanner/AnUnreadableModule
     if (auto&& failed = expect(ne(u.error().message.find("is not a module name"), std::string::npos)); !failed) failed << u.error().message;
     if (auto&& failed = expect(eq(u.error().message.find("'' is not"), std::string::npos)); !failed) failed << "the message quoted an empty name: " << u.error().message;
     if (auto&& failed = expect(ne(u.error().message.find("\u6a21\u5757"), std::string::npos)); !failed) failed << u.error().message;
+}};
+
+// `module` introduces a declaration only where a name, `;` or `:` follows it
+// ([cpp.module], mcpp#1131): elsewhere it is a name of the file's own.
+UTest module_is_a_name_where_no_declaration_follows{"Scanner/ModuleIsANameWhereNoDeclarationFollows", [] {
+    auto dir = make_tempdir("mcpp-modname");
+    write(dir / "src" / "uses.cpp",
+          "namespace module { struct M { int x; }; void f(); }\n"
+          "int main() {\n"
+          "    ::module::M module{};\n"
+          "    module = ::module::M{1};\n"
+          "    module .x += 1;\n"
+          "    module\n        .x -= 1;\n"
+          "#if defined(SOMEWHERE_ELSE)\n"
+          "    module = {};\n"
+          "#endif\n"
+          "    return module.x - 1;\n"
+          "}\n"
+          "void g() {\n"
+          "    module::f();\n"
+          "    int* module (nullptr);\n"
+          "}\n");
+    auto u = scan_file(dir / "src" / "uses.cpp", "pkg", mcpp::builtin_extension_table());
+    if (auto&& failed = expect(fatal(u.has_value())); !failed) failed << u.error().format();
+    expect(!u->provides.has_value());
+    expect(!u->importsFromCompiler) << "a use of the name asked for the compiler's scan";
+
+    write(dir / "src" / "tight.cppm", "export module tight;\nexport int tight();\nmodule:private;\nint tight() { return 1; }\n");
+    auto t = scan_file(dir / "src" / "tight.cppm", "pkg", mcpp::builtin_extension_table());
+    if (auto&& failed = expect(fatal(t.has_value())); !failed) failed << t.error().format();
+    expect(fatal(t->provides.has_value()));
+    expect(eq(t->provides->logicalName, "tight"));
 }};
 
 // The guard above must not refuse what the language allows. A partition, a
@@ -1561,4 +1635,44 @@ UTest a_double_star_slash_stands_for_whole_directories{"Glob/ADoubleStarSlashSta
     expect(bool(relative_path_matches_glob("src/a/b.cpp", "src/**.cpp")));
     expect(bool(relative_path_matches_glob("src/a/b.cpp", "**")));
     expect(!relative_path_matches_glob("srcx/a.cpp", "src/**/*.cpp"));
+}};
+
+// `?` is one character of a name, whatever number of bytes UTF-8 gives it, and never a `/` (SPEC-004 §15.2).
+UTest a_question_mark_is_one_character{"Glob/AQuestionMarkIsOneCharacterOfAName", [] {
+    expect(bool(relative_path_matches_glob("src/a1.c", "src/a?.c")));
+    expect(bool(relative_path_matches_glob("src/x/a1.c", "**/a?.c")));
+    expect(bool(relative_path_matches_glob("\xE6\xB5\x8B.c", "?.c")));
+    expect(!relative_path_matches_glob("src/a.c", "src/a?.c"));
+    expect(!relative_path_matches_glob("src/a12.c", "src/a?.c"));
+    expect(!relative_path_matches_glob("src/a", "src?a"));
+
+    auto dir = make_tempdir("mcpp-glob-question");
+    for (auto const* file : {"v1/a.h", "v2/a.h", "v10/a.h"}) write(dir / file, "int x;\n");
+    expect(eq(expand_dir_glob(dir, "v?").size(), 2u));
+    expect(eq(expand_glob(dir, "v?/a.h").size(), 2u));
+    std::filesystem::remove_all(dir);
+}};
+
+// A store keeps the recipe of a version, and what its installation was, in the version's directory: no glob over the
+// package takes them. A name of the package's own that begins with a dot is one of its files.
+UTest a_record_of_the_store_is_no_file_of_the_package{"Glob/ARecordOfTheStoreIsNoFileOfThePackage", [] {
+    auto dir = make_tempdir("mcpp-glob-store");
+    for (auto const* file : {".xpkg/pkgs/a.c", ".xpkg.lua", ".xpkg-install.json", ".xlings-resolution.json",
+                             ".config/c.c", "src/a.c", "src/.xpkg/b.c"})
+        write(dir / file, "int x;\n");
+    const auto names = [&](const std::vector<std::filesystem::path>& found) {
+        std::vector<std::string> out;
+        for (auto const& p : found) out.push_back(p.lexically_relative(dir).generic_string());
+        std::ranges::sort(out);
+        return out;
+    };
+    using Names = std::vector<std::string>;
+    // The recipe's directory is the one record a directory glob names, as the compile lines of every consumer do; what
+    // lies in it is no file of the package.
+    expect(eq(names(expand_dir_glob(dir, "*")), Names{".config", ".xpkg", "src"}));
+    expect(eq(names(expand_dir_glob(dir, "**")), Names{".config", ".xpkg", "src", "src/.xpkg"}));
+    expect(eq(names(expand_glob(dir, "**/*.c")), Names{".config/c.c", "src/.xpkg/b.c", "src/a.c"}));
+    expect(eq(names(expand_glob(dir, "*")), Names{}));
+    expect(eq(names(expand_glob(dir, ".xpkg/**/*.c")), Names{".xpkg/pkgs/a.c"}));   // a pattern may name it
+    std::filesystem::remove_all(dir);
 }};

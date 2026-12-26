@@ -1,5 +1,6 @@
-// features.cpp -- P6 to P8: feature activation, capability and ABI
-// requirements, host-tool provisioning, and the dependencies' build programs.
+// features.cpp -- P6 to P8: feature activation, host-tool provisioning, and the
+// dependencies' build programs; the capability and ABI requirements that follow are
+// in capabilities.cpp.
 
 module mcpp.build.prepare;
 import :state;
@@ -15,6 +16,7 @@ import mcpp.build.refusal;
 import mcpp.build.version_floor;
 import mcpp.home;
 import mcpp.home.files;  // FileLock held while a named build program runs
+import mcpp.config;      // project_xlings_data_roots
 import mcpplibs.os.platform;
 import mcpp.manifest;
 import mcpp.source_kind;
@@ -76,36 +78,90 @@ namespace mcpp::build {
 // function of PrepareState&, the same treatment #719 gave every closure
 // that a later phase needed.
 
+InstanceRequests::InstanceRequests(const PrepareState& state, Serves serves)
+    : state_(state), serves_(std::move(serves)), incoming_(state.packages.size()) {
+    for (std::size_t i = 0; i < state.dependencyEdges.size(); ++i)
+        if (const auto d = state.dependencyEdges[i].dependencyPackageIndex; d < incoming_.size())
+            incoming_[d].push_back(i);
+}
+
+bool InstanceRequests::has(const DependencyEdge& edge, bool buildProgram) {
+    return serves_(edge, buildProgram) && any_on(edge, edge.broughtBy, buildProgram);
+}
+
+bool InstanceRequests::asks(const DependencyEdge& edge, const std::string& feature, bool buildProgram) {
+    const auto by = edge.askedBy.find(feature);
+    return by == edge.askedBy.end() || any_on(edge, by->second, buildProgram);
+}
+
+// Whether the consumer has one of `features` on; no features are no condition.
+// The root has one instance, and its table was merged by its own features. A
+// `[build-dependencies]` edge serves the consumer's build program, which is made
+// for each instance of the consumer.
+bool InstanceRequests::any_on(const DependencyEdge& edge, const std::vector<std::string>& features,
+                              bool buildProgram) {
+    const auto consumer = edge.consumerPackageIndex;
+    if (features.empty() || consumer == 0 || consumer >= incoming_.size()) return true;
+    auto in = [&](bool program) {
+        auto const& active = on(consumer, program);
+        return std::ranges::any_of(features, [&](auto const& f) { return active.contains(f); });
+    };
+    return edge.buildTable ? in(false) || in(true) : in(buildProgram);
+}
+
+// The features on in one instance of a package: what the edges of that instance
+// ask, with its defaults. A member of a mutex group is chosen after this is
+// first asked, so whatever any member turns on is taken as on.
+const std::set<std::string>& InstanceRequests::on(std::size_t package, bool buildProgram) {
+    const std::pair key{package, buildProgram};
+    if (auto known = on_.find(key); known != on_.end()) return known->second;
+    on_.emplace(key, std::set<std::string>{});   // a package that reaches itself asks nothing of itself
+    std::vector<std::string> asked;
+    bool anyEdge = false, defaults = false;
+    for (const auto i : incoming_[package]) {
+        auto const& edge = state_.dependencyEdges[i];
+        if (!has(edge, buildProgram)) continue;
+        anyEdge = true;
+        defaults = defaults || edge.defaultFeatures;
+        for (auto const& f : edge.requestedFeatures)
+            if (asks(edge, f, buildProgram)) asked.push_back(f);
+    }
+    auto const& m = state_.packages[package].manifest;
+    std::set<std::string> active;
+    for (auto& f : feature_closure(m, asked, !anyEdge || defaults)) active.insert(std::move(f));
+    for (auto const& [_, group] : m.featureMutexGroups)
+        for (auto& f : feature_closure(m, group.members, false)) active.insert(std::move(f));
+    return on_[key] = std::move(active);
+}
+
 // The feature request for one instance of a package, aggregated over the
 // edges that reach that instance (Cargo semantics: requested features union,
 // `default-features` stays on unless every edge opts out). The target
 // instance is asked by ordinary edges from consumers that have a target
 // instance; the build-program instance by `[build-dependencies]` edges and by
 // ordinary edges from consumers that have a build-program instance (mcpp#797).
+static bool serves_instance(const PrepareState& state, const DependencyEdge& edge, bool buildProgram) {
+    if (!edge.matches_mutex_instance(buildProgram ? MutexGroupInstance::Build : MutexGroupInstance::Target))
+        return false;
+    if (buildProgram && edge.targetRowOnly) return false;
+    const auto c = edge.consumerPackageIndex;
+    if (buildProgram)
+        return edge.buildTable || (c < state.packages.size() && state.packages[c].hostInstance);
+    return !edge.buildTable && (c == 0 || (c < state.packages.size() && !state.packages[c].buildTimeOnly));
+}
+
 enum class Instance { Target, BuildProgram };
 static std::pair<std::vector<std::string>, bool>
-aggregatedRequest(PrepareState& state, std::size_t depPkgIndex, Instance instance) {
+aggregatedRequest(PrepareState& state, InstanceRequests& requests, std::size_t depPkgIndex, Instance instance) {
+            const bool program = instance == Instance::BuildProgram;
             std::vector<std::string> feats;
             bool anyEdge = false, anyDefault = false;
-            const auto wanted = instance == Instance::BuildProgram
-                ? MutexGroupInstance::Build : MutexGroupInstance::Target;
             for (auto const& edge : state.dependencyEdges) {
-                if (edge.dependencyPackageIndex != depPkgIndex) continue;
-                if (!edge.matches_mutex_instance(wanted)) continue;
-                if (instance == Instance::BuildProgram && edge.targetRowOnly) continue;
-                const auto c = edge.consumerPackageIndex;
-                const bool consumerTarget = c == 0 || (c < state.packages.size()
-                                                       && !state.packages[c].buildTimeOnly);
-                const bool consumerHost = c < state.packages.size()
-                                       && state.packages[c].hostInstance;
-                const bool serves = instance == Instance::Target
-                    ? !edge.buildTable && consumerTarget
-                    : edge.buildTable || consumerHost;
-                if (!serves) continue;
+                if (edge.dependencyPackageIndex != depPkgIndex || !requests.has(edge, program)) continue;
                 anyEdge = true;
                 if (edge.defaultFeatures) anyDefault = true;
                 for (auto const& f : edge.requestedFeatures)
-                    if (std::find(feats.begin(), feats.end(), f) == feats.end())
+                    if (std::find(feats.begin(), feats.end(), f) == feats.end() && requests.asks(edge, f, program))
                         feats.push_back(f);
             }
             return { std::move(feats), anyEdge ? anyDefault : true };
@@ -842,11 +898,13 @@ static std::expected<void, std::string> step6_activate_features(PrepareState& st
         // activation AGREE with resolution (mergeActiveFeatureDeps, which reads
         // the true per-edge spec): a transitive dep's requested features and its
         // consumer's `default-features = false` are no longer silently dropped.
+        InstanceRequests requests(state, [&](const DependencyEdge& edge, bool buildProgram) {
+            return serves_instance(state, edge, buildProgram); });
         state.buildProgramFeaturesByPackage.assign(state.packages.size(), {});
         for (std::size_t i = 1; i < state.packages.size(); ++i) {
             auto& pname = state.packages[i].manifest.package.name;
             if (state.packages[i].hostInstance) {
-                auto [hreq, hdef] = aggregatedRequest(state, i, Instance::BuildProgram);
+                auto [hreq, hdef] = aggregatedRequest(state, requests, i, Instance::BuildProgram);
                 auto resolvedHreq = apply_mutex_selection(
                     state, state.packages[i].manifest, i, /*buildProgramInstance=*/true, std::move(hreq));
                 state.buildProgramFeaturesByPackage[i] =
@@ -854,7 +912,7 @@ static std::expected<void, std::string> step6_activate_features(PrepareState& st
             }
             const bool isBuildOnly = state.packages[i].buildTimeOnly;
             auto [req, depDefaultFeatures] = aggregatedRequest(
-                state, i, isBuildOnly ? Instance::BuildProgram : Instance::Target);
+                state, requests, i, isBuildOnly ? Instance::BuildProgram : Instance::Target);
             auto resolvedReq = apply_mutex_selection(
                 state, state.packages[i].manifest, i, isBuildOnly, std::move(req));
             if (!resolvedReq.empty() && !state.packages[i].manifest.featuresMap.empty()) {
@@ -1615,6 +1673,7 @@ step6_resolve_tool_key(PrepareState& state, HostToolCtx& ctx) {
         return state.packages[pkgIdx].manifest.package.version + source_identity_suffix(state, pkgIdx);
     };
     ctx.key.version          = source_keyed_version(ctx.depIdx);
+    ctx.key.payloads         = payload_of(state, ctx.depIdx);
     ctx.key.targetName       = ctx.toolName;
     ctx.key.hostTriple       = mcpp::toolchain::triple::host_triple().str();
     ctx.key.compilerIdentity = compilerIdentity;
@@ -1777,7 +1836,7 @@ step6_build_tool(PrepareState& state, HostToolCtx& ctx) {
     auto subContext = [&] {
         return std::format(
             "\n  chain: {}\n  sub-build scratch: {}\n"
-            "  re-run it directly:  mcpp build -p {} --release\n"
+            "  re-run it directly:  mcpp build --release, in {}\n"
             "  (set MCPP_TOOL_BUILD_VERBOSE=1 for the inner "
             "build's unfiltered output)",
             sub.tool_chain, sub.work_dir.string(),
@@ -1846,6 +1905,28 @@ step6_build_tool(PrepareState& state, HostToolCtx& ctx) {
     return {};
 }
 
+// Removes what a tool's sub-build wrote once the tool is published. Packages it
+// installed from the tool's own indices are under its `.mcpp/` and stay: the
+// published program may load a library from one of them.
+static void remove_tool_scratch(const std::filesystem::path& scratch) {
+    const auto& layout = mcpp::provider::layout();
+    auto stores = layout.stores_of(scratch / ".mcpp");
+    for (auto const& data : mcpp::config::project_xlings_data_roots(scratch))
+        stores.push_back(layout.store_in(data));
+    std::error_code ec;
+    const bool installed = std::ranges::any_of(stores, [&](auto const& store) {
+        return std::filesystem::is_directory(store, ec) && !std::filesystem::is_empty(store, ec);
+    });
+    if (!installed) {
+        std::filesystem::remove_all(scratch, ec);
+        return;
+    }
+    std::vector<std::filesystem::path> built;
+    for (auto const& entry : std::filesystem::directory_iterator(scratch, ec))
+        if (entry.path().filename() != ".mcpp") built.push_back(entry.path());
+    for (auto const& path : built) std::filesystem::remove_all(path, ec);
+}
+
 static std::expected<void, std::string>
 step6_publish_tool(PrepareState& state, HostToolCtx& ctx) {
     // Publish into the store through mcpp.build.stage: a temporary of this
@@ -1870,7 +1951,7 @@ step6_publish_tool(PrepareState& state, HostToolCtx& ctx) {
             ctx.depName, ctx.toolName, staged.error().message));
     }
     cpEc = mcpp::libs::copy::mark_executable(ctx.binOut);
-    std::vector<std::string> published;
+    std::vector<std::string> published, programs{std::format("bin/{}", ctx.binOut.filename().string())};
     for (auto const& so : ctx.sharedObjects) {
         const auto into = ctx.binOut.parent_path() / so.filename();
         if (auto staged = mcpp::build::stage::stage_file(ctx.subOutputDir / so, into); !staged)
@@ -1878,15 +1959,16 @@ step6_publish_tool(PrepareState& state, HostToolCtx& ctx) {
                 "publishing host tool '{}:{}' failed: its shared library '{}': {}",
                 ctx.depName, ctx.toolName, so.filename().string(), staged.error().message));
         published.push_back(so.filename().string());
+        programs.push_back("bin/" + published.back());
     }
     mcpp::build::tool_store::record_shared_objects(ctx.entry, published);
     // A path package's tree, so that its superseded entries are collected.
-    mcpp::build::tool_store::write_entry(ctx.entry, ctx.key, tool_source_tree(state, ctx.depIdx));
+    mcpp::build::tool_store::write_entry(ctx.entry, ctx.key, programs, tool_source_tree(state, ctx.depIdx));
     state.usedCacheRecords.insert((ctx.entry / "entry.json").string());
     // The sub-build tree is large (protoc is several hundred
     // objects) and the key covers every input, so a hit never
     // needs it again. Removes only THIS consumer's scratch.
-    std::filesystem::remove_all(ctx.sub.work_dir, cpEc);
+    remove_tool_scratch(ctx.sub.work_dir);
     step6_record_tool_provision(state, ctx, ctx.binOut);
     return {};
 }
@@ -2000,8 +2082,7 @@ static std::expected<void, std::string> step6_dependency_build_programs(PrepareS
             // arbitration), so build.mcpp sees the exact features this package
             // is compiled with.
             mcpp::build::BuildProgramEnv bpEnv;
-            bpEnv.targetTriple = state.resolvedTargetCanonical;
-            bpEnv.targetProvider = state.targetChoice.provider;
+            tell_target(bpEnv, state);
             {
                 auto kernelAbi = kernel_abi_for(state, i);
                 bpEnv.kernelAbi = std::move(kernelAbi.implementation);
@@ -2239,227 +2320,6 @@ static std::expected<void, std::string> step6_dependency_build_programs(PrepareS
         // first pass (above) ran before features were activated. Idempotent:
         // include-dir/flag propagation is unique-append.
         state.computeUsageRequirements();
-    return {};
-}
-
-// A capability belongs to a consumer's dependency closure, rather than the
-// union of independent workspace products. Requirements of a library bind in
-// that consumer's context too: an application may supply a sibling provider.
-struct CapabilityContext {
-    std::size_t root;
-    std::set<std::size_t> packages;
-};
-
-static std::string capability_package_name(const PrepareState& state, std::size_t i) {
-    const auto& p = state.packages[i].manifest.package;
-    return p.namespace_.empty() ? p.name : p.namespace_ + ":" + p.name;
-}
-
-static std::vector<CapabilityContext> capability_contexts(const PrepareState& state) {
-    std::vector<std::vector<std::size_t>> dependencies(state.packages.size());
-    for (const auto& edge : state.dependencyEdges) {
-        if (edge.buildTable || state.packages[edge.dependencyPackageIndex].buildTimeOnly
-            || !edge.matches_mutex_instance(MutexGroupInstance::Target))
-            continue;
-        dependencies[edge.consumerPackageIndex].push_back(edge.dependencyPackageIndex);
-    }
-    std::vector<std::size_t> roots;
-    for (std::size_t i = 0; i < state.packages.size(); ++i) {
-        if (!state.workspacePlan() ? i == 0
-            : state.packages[i].selectedMember || state.selectedMemberAt(state.packages[i].root))
-            roots.push_back(i);
-    }
-    std::vector<CapabilityContext> contexts;
-    for (auto root : roots) {
-        CapabilityContext context{root, {root}};
-        std::vector<std::size_t> pending{root};
-        // A worklist follows each edge once; cycles cannot grow it indefinitely.
-        for (std::size_t next = 0; next < pending.size(); ++next) {
-            const auto& children = dependencies[pending[next]];
-            std::ranges::copy_if(children, std::back_inserter(pending), [&](auto child) {
-                return context.packages.insert(child).second;
-            });
-        }
-        contexts.push_back(std::move(context));
-    }
-    // A selected static library is also built when it is a workspace member,
-    // but archiving it does not create another final consumer. Its contract
-    // binds in the selected products that reach it. Keep a separate context
-    // for its own programs/shared libraries/tests, and for a standalone root.
-    std::vector<std::size_t> independent;
-    for (std::size_t i = 0; i < contexts.size(); ++i) {
-        const auto& context = contexts[i];
-        const bool links = std::ranges::any_of(
-            state.packages[context.root].manifest.targets, [](const auto& target) {
-                return target.kind != mcpp::manifest::Target::Library
-                    && target.kind != mcpp::manifest::Target::Entry;
-            });
-        const bool consumed = std::ranges::any_of(contexts, [&](const auto& other) {
-            return other.packages.contains(context.root)
-                && !context.packages.contains(other.root);
-        });
-        if (links || !consumed) independent.push_back(i);
-    }
-    std::vector<CapabilityContext> consumers;
-    for (auto i : independent) consumers.push_back(std::move(contexts[i]));
-    return consumers;
-}
-
-static std::vector<std::size_t> capability_candidates(
-        const std::vector<std::size_t>& providers, const CapabilityContext& context) {
-    std::set<std::size_t> unique;
-    for (auto p : providers)
-        if (context.packages.contains(p)) unique.insert(p);
-    return {unique.begin(), unique.end()};
-}
-
-static std::string capability_list(const PrepareState& state,
-                                  const std::vector<std::size_t>& providers) {
-    std::string list;
-    for (auto p : providers)
-        list += (list.empty() ? "" : ", ") + capability_package_name(state, p);
-    return list;
-}
-
-static std::expected<void, std::string> bind_capability_context(
-        PrepareState& state, const CapabilityContext& context) {
-    const auto consumer = capability_package_name(state, context.root);
-    for (const auto& [cap, claimers] : state.capExclusive) {
-        auto claims = capability_candidates(claimers, context);
-        if (claims.empty()) continue;
-        auto it = state.capProviders.find(cap);
-        if (it == state.capProviders.end()) continue;
-        auto providers = capability_candidates(it->second, context);
-        if (providers.size() < 2) continue;
-        refusal::record(refusal::Code::ExclusiveCapability);
-        return std::unexpected(std::format(
-            "capability '{}' is EXCLUSIVE in consumer '{}'; providers: [{}]; "
-            "exclusive: [{}]. A [capabilities] pin selects a provider for a "
-            "requirement and cannot make two definitions of one symbol safe.",
-            cap, consumer, capability_list(state, providers), capability_list(state, claims)));
-    }
-    auto pins = state.m->capabilityPins;
-    for (const auto& [cap, provider] : state.packages[context.root].manifest.capabilityPins)
-        pins[cap] = provider;
-    // The command is the final override, including over a member's own pin.
-    for (std::size_t p = 0; p < state.overrides.capabilities.size();) {
-        auto c = state.overrides.capabilities.find_first_of(", ", p);
-        auto tok = state.overrides.capabilities.substr(
-            p, c == std::string::npos ? std::string::npos : c - p);
-        if (auto eq = tok.find('='); eq != std::string::npos)
-            pins[tok.substr(0, eq)] = tok.substr(eq + 1);
-        if (c == std::string::npos) break;
-        p = c + 1;
-    }
-    std::set<std::pair<std::string, std::size_t>> bound;
-    for (const auto& [cap, requirer] : state.capRequires) {
-        if (!context.packages.contains(requirer) || !bound.emplace(cap, requirer).second)
-            continue;
-        std::vector<std::size_t> candidates;
-        if (auto it = state.capProviders.find(cap); it != state.capProviders.end())
-            candidates = capability_candidates(it->second, context);
-        if (auto pin = pins.find(cap); pin != pins.end()) {
-            auto matches = std::ranges::count_if(candidates, [&](auto p) {
-                return pin->second == capability_package_name(state, p)
-                    || pin->second == state.packages[p].manifest.package.name;
-            });
-            if (matches == 1) continue;
-            return std::unexpected(std::format(
-                "capability '{}' pinned to provider '{}' (via [capabilities]) in "
-                "consumer '{}', but the pin must name exactly one provider; candidates: [{}]",
-                cap, pin->second, consumer, capability_list(state, candidates)));
-        }
-        if (candidates.empty())
-            return std::unexpected(std::format(
-                "no package provides capability '{}' required by '{}' in consumer '{}'; "
-                "add a dependency that declares `provides = [\"{}\"]`",
-                cap, capability_package_name(state, requirer), consumer, cap));
-        if (candidates.size() > 1)
-            return std::unexpected(std::format(
-                "capability '{}' required by '{}' has multiple providers in consumer '{}': [{}]; "
-                "select one with [capabilities] {} = \"<provider>\" or --cap {}=<provider>",
-                cap, capability_package_name(state, requirer), consumer,
-                capability_list(state, candidates), cap, cap));
-    }
-    return {};
-}
-
-static std::expected<void, std::string> step6_capability_binding(PrepareState& state) {
-        // ─── Capability binding (Stage 3) ──────────────────────────────────
-        // For each required capability, bind exactly one provider from the
-        // graph. Deterministic: an explicit [capabilities] pin wins; otherwise
-        // 0 providers / ≥2 providers are hard errors (never a silent guess); a
-        // single provider binds with no config. The provider's link/include
-        // requirements already flow through normal dependency mechanics — this
-        // pass is the selection-and-validation layer. See the capability-model
-        // design doc.
-        for (const auto& context : capability_contexts(state)) {
-            if (auto result = bind_capability_context(state, context); !result)
-                return std::unexpected(result.error());
-        }
-
-        // VERSION FLOORS. A package states what it needs of the machine; a
-        // package that established a fact about the machine states it. Neither
-        // string means anything to this code -- `cuda.driver` is data flowing
-        // through -- which is why a second backend needs no change here and why
-        // `test_runtime_contract`'s gate stays satisfied.
-        //
-        // A FLOOR WITH NO FACT IS SILENT. A machine that never declared what
-        // it has is not a machine that fails the floor; it is one nobody asked.
-        // Reporting a refusal there would turn "we do not know" into "no", and
-        // the whole reason this exists is that a wrong answer is worse than no
-        // answer.
-        if (auto err = state.checkVersionFloors(); err) return std::unexpected(*err);
-
-        // `requires_abi`: a package needs the artefact's ABI switch on. The
-        // root's `[target.<selector>.abi]` is the only table that sets it
-        // (whether the value is written there directly, or reaches it
-        // through a matching `[target.<sel>.abi]` predicate resolved by
-        // merge_conditional_config), so a mismatch is refused naming both
-        // halves, before anything compiles -- otherwise
-        // it surfaces as a precompiled-module configuration mismatch that
-        // names neither. Two members (A1's `exceptions` beside the original
-        // `threads`), checked and refused the same way, parametrised so a
-        // wording change to one cannot drift from the other.
-        auto checkAbiRequirement = [](std::string_view member, bool rootHasIt,
-                std::vector<std::pair<std::string, std::string>> const& reqs)
-                -> std::optional<std::string> {
-            if (rootHasIt || reqs.empty()) return std::nullopt;
-            auto const& [what, requirer] = reqs.front();
-            return std::format(
-                "`{}` requires the artefact's ABI to have {} ({}), and this "
-                "build does not state it.\n"
-                "       Add to the root manifest, for the targets that need it:\n"
-                "\n"
-                "           [target.'cfg(os = \"<os>\")'.abi]\n"
-                "           {} = true", requirer, member, what, member);
-        };
-        if (auto err = checkAbiRequirement(
-                "threads", state.m->buildConfig.abiThreads, state.abiRequires))
-            return std::unexpected(*err);
-        if (auto err = checkAbiRequirement(
-                "exceptions", state.m->buildConfig.abiExceptions, state.abiRequiresExceptions))
-            return std::unexpected(*err);
-
-    // The package that supplies the C++ layer when the graph does, as an index
-    // into `packages`. Recorded where the provider is found so that the check
-    // after planning (#641) reads the same package the resolution chose.
-    // Whether the block below ran at all. `resolvedTargetSide` is default
-    // constructed, so "no layer resolved" and "resolution has not happened"
-    // read identically off its members — and the layer-conditional pass must
-    // tell them apart: the first is an answer a predicate may legitimately
-    // fail to match, the second means the pass has no business running.
-    state.targetSideResolved = false;
-
-    // What the packages supplying the target side's layers publish: the header
-    // directories and interface flags the whole build is compiled against.
-    //
-    // ONE SET, TWO READERS, and that is deliberate: it is merged into every
-    // package's `privateBuild` (so every compile edge sees it) and handed to
-    // the `std` module's own command line (which is one more translation unit
-    // of the same build). Before this existed, only the second reader was
-    // written, and it derived the set itself — which is how the two could
-    // describe different worlds.
     return {};
 }
 

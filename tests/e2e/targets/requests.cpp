@@ -307,6 +307,62 @@ E2E requests{"requests", s::home_fixture, [] {
         expect(fatal(e2e::contains(msg2, "x86_64-linux-musl"))) << "FAIL: the did-you-mean suggestion was lost\n" << msg2;
     };
 
+    "a toolchain of one target names the target of a build that requests none"_test[s::elf][s::musl][s::gcc] = [] {
+        // `musl-gcc' on Linux and `mingw' on Windows build for a target of their own. The plan asked its
+        // conditions of this machine's: `cfg(env = "musl")' selected nothing in the project or in a
+        // dependency, and a library package lost the words that link it (measured on windows-2025,
+        // mingw@16.2.0: every name of the package was undefined).
+        const auto musl = "musl-gcc@" + s::musl_gcc_version();
+        if (!fs::exists(s::payload_root("xim-x-musl-gcc", s::musl_gcc_version()) / "bin/x86_64-linux-musl-g++"))
+            skip("no musl-gcc payload in this home");
+        const auto tmp = s::case_dir();
+        const auto conditions = [](std::string_view who) {
+            return std::format("\n[target.'cfg(env = \"musl\")'.build]\ndefines = [\"{0}=1\"]\n"
+                               "\n[target.'cfg(env = \"gnu\")'.build]\ndefines = [\"{0}=0\"]\n", who);
+        };
+        s::project dep(tmp / "dep", {
+            {"mcpp.toml", "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n\n[targets.dep]\nkind = \"lib\"\n" + conditions("DEP")},
+            {"src/dep.cppm", "export module dep;\nexport int dep();\n"},
+            {"src/impl.cpp", "module dep;\nint dep() { return DEP; }\n"}});
+        const std::string app = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n" + conditions("APP");
+        s::project p(tmp / "app", {{"mcpp.toml", app},
+            {"build.mcpp", "#include <string_view>\nimport mcpp;\nint main() { mcpp::define(std::string_view(mcpp::target_env()) == \"musl\" ? \"TOLD=1\" : \"TOLD=0\"); }\n"},
+            {"src/main.cpp", "#include <cstdio>\nimport dep;\n#ifndef ROW\n#define ROW 0\n#endif\nint main() { std::printf(\"musl: app %d dep %d told %d row %d\\n\", APP, dep(), TOLD, ROW); }\n"}});
+        auto r = p.mcpp({"run", "--toolchain", musl});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(r.out, "musl: app 1 dep 1 told 1")) << s::text(r);
+        // The same from the project's own table.
+        p.write("mcpp.toml", app + std::format("\n[toolchain]\nlinux = \"{}\"\n", musl));
+        r = p.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(r.out, "musl: app 1 dep 1 told 1")) << s::text(r);
+        // From this machine's row: what the project states beneath the row is said of these builds, as it was
+        // before the target was the toolchain's, and the target's own row applies with it.
+        p.write("mcpp.toml", app + std::format("\n[target.x86_64-linux-gnu]\ntoolchain = \"{}\"\n\n[target.x86_64-linux-gnu.build]\ndefines = [\"ROW=1\"]\n", musl));
+        r = p.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(r.out, "musl: app 1 dep 1 told 1 row 1")) << s::text(r);
+        // `--toolchain' that names the toolchain of the row is a build of that row.
+        r = p.mcpp({"run", "--toolchain", musl});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(r.out, "musl: app 1 dep 1 told 1 row 1")) << s::text(r);
+        // The row's own toolchain stands over `[toolchain]', and is asked before the target is: the row was
+        // looked up for the target of the toolchain it replaces, and the build was musl's.
+        p.write("mcpp.toml", app + std::format("\n[toolchain]\nlinux = \"{}\"\n\n[target.x86_64-linux-gnu]\ntoolchain = \"gcc@{}\"\n", musl, s::gcc_version()));
+        r = p.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(r.out, "musl: app 0 dep 0 told 0")) << s::text(r);
+        // A library package made by that toolchain links with it: its words are the target's.
+        r = dep.mcpp({"pack", "dep", "--toolchain", musl, "--pkg-format", "dir", "-o", (tmp / "pkg").string()});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        auto packed = app;
+        packed.replace(packed.find("../dep"), 6, "../pkg");
+        p.write("mcpp.toml", packed);
+        r = p.mcpp({"run", "--toolchain", musl});
+        expect(fatal(e2e::succeeded(r))) << "the package did not link with the toolchain that made it\n" << s::text(r);
+        expect(e2e::contains(r.out, "musl: app 1 dep 1 told 1")) << s::text(r);
+    };
+
     "1042 each flag names its layer and a request its selection"_test[s::elf][s::llvm] = [] {
         // `why flags` names the layer of each word (row, engine, package), and `why target
         // --format json` states the request, the identity and the candidates in order.

@@ -12,6 +12,7 @@ module mcpp.build.prepare:state;
 // primary interface. PrepareState needs BuildOverrides, BuildContext,
 // PlanNote, CacheMode, TcOrigin and ToolPurpose, all exported from there.
 import mcpp.build.prepare;
+import mcpp.libs.entry_payloads;
 import mcpp.libs.path_identity;
 
 import mcpp.build.prepare_inputs;
@@ -98,9 +99,10 @@ constexpr std::size_t kMainConsumer = static_cast<std::size_t>(-1);
         std::string packageName;
         std::string version;
         // "version" | "path" | "git". Only "version" is cacheable: an index
-        // package's payload lives in the immutable xpkgs store under a
-        // version-keyed directory, so name@version identifies its sources.
-        // Path and git checkouts can change under an unchanged identity.
+        // package's payload lives in the xpkgs store under a version-keyed
+        // directory, so its name, version and packaging revision
+        // (`source_identity_suffix`) identify its sources. Path and git
+        // checkouts can change under an unchanged identity.
         std::string sourceKind;
         // What identifies the SOURCES when the version does not: the resolved
         // commit for `git`, the package root for `path`, empty for an index
@@ -127,6 +129,11 @@ constexpr std::size_t kMainConsumer = static_cast<std::size_t>(-1);
         // silently dropped (resolution honors them per-edge; activation did not).
         std::vector<std::string> requestedFeatures;
         bool defaultFeatures = true;
+        // Of those requests: the features of the consumer that make each, and
+        // the ones that bring the edge (`DependencySpec::askedBy`,
+        // `broughtBy`); read through `InstanceRequests`.
+        std::map<std::string, std::vector<std::string>> askedBy;
+        std::vector<std::string> broughtBy;
         // #355: HOST tools this consumer asked the dependency for. Aggregated
         // off the edge graph exactly like requestedFeatures — a transitive
         // consumer's request must not be silently dropped, which is the
@@ -662,10 +669,22 @@ struct PrepareState {
     std::filesystem::path runtimeWorkspaceRoot;
     mcpp::provider::runtime::RuntimeSelection runtimeSelection;
     std::filesystem::path workRoot;
-    // The project whose `.mcpp/` holds the packages of the custom indices:
-    // `overrides.project_index_root`, else the project being built.
+    // The project whose `.mcpp/` the custom indices are registered in and their
+    // packages installed into: `overrides.project_index_root`, else the project
+    // being built. A host tool's sub-build takes the directory it writes into
+    // (`workRoot`): its project is another package's directory, for a version
+    // dependency the store's copy. A description reads what its project holds.
     std::filesystem::path projectIndexRoot() const {
-        return overrides.project_index_root.empty() ? *root : overrides.project_index_root;
+        if (!overrides.project_index_root.empty()) return overrides.project_index_root;
+        return overrides.describes() ? *root : workRoot;
+    }
+    // Where the packages of the custom indices are looked for, in order. What a
+    // tool package's own `.mcpp/` already holds (a group member's, built with
+    // the group) is read there, and never written.
+    std::vector<std::filesystem::path> projectIndexReadRoots() const {
+        const auto written = projectIndexRoot();
+        if (!overrides.project_index_root.empty() || written == *root) return {written};
+        return {*root, written};
     }
     std::vector<PlanNote> planNotes;
     std::map<std::string, mcpp::pm::LockedGitSource> gitLockAnchors;
@@ -752,6 +771,17 @@ struct PrepareState {
                                                    const std::filesystem::path&)> provide_runtime_payload;
     std::string effectiveProfile;
     std::vector<std::filesystem::path> storeRoots;
+    // The payloads of those stores this build reads (`name_store_payloads`). `ofToolchain`: the compiler's and its C
+    // library's, which every unit reads and no command need name.
+    struct StorePayload {
+        std::filesystem::path dir;
+        int                   revision = 0;
+        bool                  ofToolchain = false;
+        std::string name() const { return std::format("{}/{}", dir.parent_path().filename().string(), dir.filename().string()); }
+        // What an entry of a cache states of it: nothing where it is as first packaged.
+        mcpp::libs::entry_payloads::Payloads stated() const;
+    };
+    std::vector<StorePayload> storePayloads;
     std::optional<std::string> tcSpec;
     TcOrigin tcOrigin{};
     bool tcFromCommandLine = false;
@@ -900,6 +930,57 @@ struct PrepareState {
     // The assignable macros this build resolved, one row per package that
     // declares them. `mcpp why defines` prints the rows.
     std::vector<DefineResolution> defineResolutions;
+    // The digest each index entry states, by (namespace, name, version).
+    std::map<std::tuple<std::string, std::string, std::string>, std::string> entryDigests;
+    // The same entries' `mcpp_prebuilt`, where one states it.
+    std::map<std::tuple<std::string, std::string, std::string>, std::string> entryPrebuilts;
+    // LIBRARY PACKAGES (SPEC-014 §4.9). `libraryPackages`: what `mcpp pack` wrote of
+    // a package that the graph resolved to its source, by package index;
+    // `libraryPackage` answers with it, or with the package itself where the graph
+    // reached such a package directly.
+    struct LibraryPackage {
+        std::shared_ptr<const mcpp::manifest::Manifest> manifest;
+        std::filesystem::path                           root;
+    };
+    std::map<std::size_t, LibraryPackage> libraryPackages;
+    // A DEPENDENCY ASKED PREBUILT (SPEC-004 `try-prebuilt`): each package it was tried for, by
+    // package index (prebuilt.cpp).
+    struct Prebuilt {
+        std::string ref;          // the package the index names, `xim:grpc@1.83.0`
+        std::string reason;       // why it is built from source; empty while it is not
+        std::string form;         // what was taken: `native, libstdc++`
+        std::size_t under = 0;    // the package the project asked it with; itself where it names it
+        bool        taken = false;
+    };
+    std::map<std::size_t, Prebuilt> prebuilt;
+    std::optional<LibraryPackage> libraryPackage(std::size_t i) const;
+    // Those used by the interface of their images: the images' target, the files in
+    // the order they are opened, the package that opens them, and whether they lie
+    // beside the program or are carried in it.
+    struct UsedImages {
+        mcpp::toolchain::triple::Triple    target;
+        std::vector<std::filesystem::path> files;
+        std::string                        carrier;
+        std::vector<std::string>           compilers;   // those that compile the interface; none stated: any
+        bool                               beside = false;
+    };
+    std::map<std::size_t, UsedImages> usedImages;
+    // The run-time of the images' target, from the base package of its platform.
+    struct ImageRunTime {
+        std::string           package, version;
+        std::filesystem::path file;
+    };
+    std::map<std::string, ImageRunTime> imageRunTimes;
+    // The packages read for it that this graph does not hold: the platform of
+    // the images' target and its base package. A tree of the user's among them
+    // is one the fast path watches.
+    std::vector<std::filesystem::path> readPackages;
+    // Why a library package without a leg of this target is not used that way.
+    std::map<std::size_t, std::string> interfaceRefusals;
+    // The interface macros of the root and of each selected member, by package
+    // index: each declaration with the chosen value.
+    std::map<std::size_t, std::vector<std::pair<std::string, mcpp::manifest::Manifest::AssignableDefine>>>
+        interfaceDefines;
     // Feature mutex groups resolved for this build (mcpp#1071).
     std::vector<MutexGroupResolution> mutexGroupResolutions;
     // Per-package winning mutex-group members and additive features from
@@ -1152,6 +1233,12 @@ struct PrepareState {
     // The layer providers the platform added, by the key the root declares
     // them under: a workspace's members are given the same declarations.
     std::map<std::string, mcpp::manifest::DependencySpec> platformLayerSpecs;
+    // The base a row takes from the graph (SPEC-002 §2.5) was asked for: once,
+    // in the platform's first round, when the graph's own packages are known.
+    bool graphBaseDecided = false;
+    // The layer another supplier took from it, as `mcpp why sysroot` says it;
+    // empty where the base is used. Known before the toolchain in some builds.
+    std::string graphBaseNotTaken;
     // The platform's toolchain is the pin of this build (P5), for the line
     // that announces the compiler.
     bool platformToolchainPin = false;
@@ -1207,6 +1294,12 @@ struct PrepareState {
     // private `mcpp:c++-abi` requirement the resolved C++ layer does not meet.
     std::vector<mcpp::targetside::Island> cxxIslands;
     std::optional<std::size_t> cxxLayerProviderIndex;
+    // The package that supplies the C library, and every package that supplies
+    // a layer of this target (SPEC-002 §2.5): which of them has its library
+    // built is asked of the first, and an image that holds its own run-time
+    // takes the objects of all of them.
+    std::optional<std::size_t> cLayerProviderIndex;
+    std::vector<std::size_t>   layerProviderIndices;
     bool targetSideResolved = false;
     // The kernel interface is supplied by a package only the tests reach
     // (`PackageRoot::devOnly`): it serves the dev-only packages and the test
@@ -1294,6 +1387,10 @@ std::expected<void, std::string> step4b_key_identities(PrepareState& state);
 std::expected<void, std::string> step4b_cycle_check(PrepareState& state);
 // graph.cpp: takes the link flags package `p` added to the root's pooled list
 // back out of it (a package that serves the build alone; an embedded one).
+// Flags that package `p` states after it joined the root's link line (a
+// condition on a layer is answered then) join it too, and are withdrawn with
+// the rest.
+void add_link_flags(PrepareState& state, std::size_t p, const std::vector<std::string>& ldflags);
 void withdraw_link_flags(PrepareState& state, std::size_t p);
 // The lookups the later phases ask of the graph (graph_closures.cpp).
 void step4b_define_lookup_closures(PrepareState& state);
@@ -1329,11 +1426,22 @@ void joinFeatureIncludeDirs(PrepareState& state, mcpp::modgraph::PackageRoot& pk
                             const std::vector<std::string>& activeInOrder);
 // THE IDENTITY OF A PACKAGE'S SOURCES (mcpp#974): what names the bytes a
 // package's build reads where its version does not. An index package's version
-// does, its payload being immutable: empty. A `git` package's resolved commit:
-// `+git.<commit>`. A `path` package's tree by the digest of its content:
-// `+path.<digest>`. One answer for the dependency cache, the tool store and the
-// build programs' identity (host_graph.cpp).
+// does: empty (that its payload was packaged again under it is stated beside a
+// key, `payload_of`). A `git` package's resolved commit: `+git.<commit>`. A
+// `path` package's tree by the digest of its content: `+path.<digest>`. One
+// answer for the dependency cache, the tool store and the build programs'
+// identity (host_graph.cpp).
 std::string source_identity_suffix(PrepareState& state, std::size_t pkgIdx);
+// The payload package `pkgIdx` was installed from, where it was packaged again (mcpp#1140).
+mcpp::libs::entry_payloads::Payloads payload_of(const PrepareState& state, std::size_t pkgIdx);
+std::string revision_suffix(int revision);
+// The payloads of the stores this build reads, each with the packaging revision that gave it its files, into
+// `state.storePayloads`; and what the toolchain is made of (payloads.cpp).
+void name_store_payloads(PrepareState& state);
+// The first payload a build directory's record names with another revision than this build has, as a sentence says it.
+std::optional<std::string> payload_replaced(const PrepareState& state, std::string_view record);
+// That record, `was` with what this build read.
+std::string payloads_text(const PrepareState& state, std::string_view was);
 // The content digest of a tree that can change in place, once per tree in a
 // preparation; the stat rows that spare reading unchanged files are kept under
 // the home, shared by every project that reaches the tree.
@@ -1433,6 +1541,29 @@ std::vector<std::string> layer_conditional_requires(const mcpp::manifest::Manife
 std::vector<std::string> feature_closure(const mcpp::manifest::Manifest& pm,
                                          const std::vector<std::string>& requested,
                                          bool seedDefault = true);
+
+// WHAT ONE INSTANCE OF A PACKAGE ASKS OF ITS DEPENDENCIES (mcpp#1134). A package
+// has a set of features of its own in the target's graph and in a build
+// program's (mcpp#797), and the resolution merges the `[feature-deps]` and the
+// forwards of the features either turns on into its one table. An instance asks
+// what its own features ask: a rule library that wants `lib` with a feature
+// turned on that feature's requests in the program that is built as well.
+class InstanceRequests {
+public:
+    // Whether an edge's consumer has the instance: the target's, or a build program's.
+    using Serves = std::function<bool(const DependencyEdge&, bool buildProgram)>;
+    InstanceRequests(const PrepareState& state, Serves serves);
+    // The edge is one the instance has; it asks for `feature` there.
+    bool has(const DependencyEdge& edge, bool buildProgram);
+    bool asks(const DependencyEdge& edge, const std::string& feature, bool buildProgram);
+private:
+    bool any_on(const DependencyEdge& edge, const std::vector<std::string>& features, bool buildProgram);
+    const std::set<std::string>& on(std::size_t package, bool buildProgram);
+    const PrepareState& state_;
+    Serves serves_;
+    std::vector<std::vector<std::size_t>> incoming_;   // by dependency
+    std::map<std::pair<std::size_t, bool>, std::set<std::string>> on_;
+};
 bool is_std_module(std::string_view name);
 bool graph_or_targets_import_std(const mcpp::modgraph::Graph& graph,
                                  const mcpp::manifest::Manifest& manifest,
@@ -1448,6 +1579,16 @@ bool graph_or_targets_import(const mcpp::modgraph::Graph& graph,
                              const std::vector<mcpp::modgraph::PackageRoot>& packages,
                              const std::function<bool(std::string_view)>& wanted);
 
+// platform.cpp: the target this build is for, the one it was asked for, else this machine's
+mcpp::toolchain::triple::Triple target_of(const PrepareState& state);
+// The target of a build that requests none and whose toolchain builds for one that is not this machine's row:
+// `musl-gcc', a cross GCC by its name, and GCC on Windows, which is MinGW's. Nothing otherwise. What the
+// plan asks of its target asked the machine's instead: `cfg(env = "gnu")' selected nothing under `[toolchain]
+// windows = "gcc@16"', and a library package lost the words that link it.
+std::optional<mcpp::toolchain::triple::Triple> toolchain_target(const PrepareState& state);
+// The same said to a build program and to an install hook.
+void tell_target(mcpp::build::BuildProgramEnv& env, const PrepareState& state);
+
 // base.cpp: the target base -- which statement applies, and its resolution
 std::string target_env_name(const mcpp::toolchain::triple::Triple& t, std::string_view key);
 std::expected<mcpp::toolchain::base::Statement, std::string>
@@ -1456,11 +1597,19 @@ base_statement(PrepareState& state, const mcpp::toolchain::triple::Triple& t);
 // the readers that predate the statement (`effective_sysroot`) take.
 const std::string* base_statement_text(PrepareState& state,
                                        const mcpp::toolchain::triple::Triple& t);
+// The base package that the project, then this machine, states for a target that is not the build's own; nothing
+// where neither states one.
+std::optional<mcpp::toolchain::base::Statement>
+base_package_stated_for(PrepareState& state, const mcpp::toolchain::triple::Triple& t);
 std::expected<void, std::string> step2_resolve_base(PrepareState& state);
 // The kernel headers a build compiles against, on a system that publishes them
 // apart from its C library (design 2026-11-22 §3.3): decided after the target
 // side, into `tc->base.kernel` and the kernel-abi layer's report.
 std::expected<void, std::string> step9_kernel_headers(PrepareState& state);
+// The shared form of the base package `base` for `images`, its package and version.
+std::expected<void, std::string> take_run_time(PrepareState& state, const mcpp::toolchain::triple::Triple& images,
+                                               const mcpp::toolchain::base::Statement& base,
+                                               PrepareState::ImageRunTime& runtime);
 // The directory a package statement names (`xim:<name>@<version>`): where its
 // payload stands, installed first when `install` and it does not stand.
 std::expected<std::filesystem::path, std::string>
@@ -1612,6 +1761,8 @@ std::expected<void, std::string>
 step2_use_local_toolchain(PrepareState& state, const mcpp::toolchain::ToolchainSpec& spec);
 std::expected<void, std::string> step2_apply_local_toolchain(PrepareState& state);
 std::expected<void, std::string> step6_toolchain_phase(PrepareState& state);
+// capabilities.cpp: the capabilities, the machine's floors and the ABI the packages require.
+std::expected<void, std::string> step6_capability_binding(PrepareState& state);
 // Which instances each package has, by index (features.cpp): a target instance
 // where ordinary edges reach it from the root, a build-program instance where
 // a `[build-dependencies]` edge reaches it.
@@ -1703,6 +1854,43 @@ bool prebuilt_layer(const mcpp::manifest::platform::LayerEntry& e);
 // default its package states for the target (mcpp#911 G7). True when one was
 // added to the walk.
 std::expected<bool, std::string> step4b_capability_defaults(PrepareState& state);
+// The platform selected for `t` by this machine, the project and the target
+// table; `commanded` where `t` is the command's own target, whose `--platform`
+// names it.
+std::expected<mcpp::platform::Selection, std::string>
+selection_for(const mcpp::toolchain::triple::Triple& t, const BuildOverrides& overrides, bool commanded);
+// The request of the walk for the package a reference names, by the main consumer.
+WorkItem work_item_of(const mcpp::manifest::platform::PackageRef& ref);
+// graph_edges.cpp: how high each package stands over the packages it links, above every one of them; and
+// whether `spec`, as a manifest writes it, asks for the package `m` is.
+std::vector<std::size_t> link_heights(const PrepareState& state);
+bool asks_for(const mcpp::pm::DependencySpec& spec, const mcpp::manifest::Manifest& m);
+// package_root.cpp: `manifest` and `root` in the place of package `i`, whose link
+// statements leave the root's link line. What the package states of its place in the
+// graph (its features, what it provides and requires) stays; what its code asks of the
+// target and the machine stays where that code is linked into this build, and not where
+// it runs in images, which are of a target of their own.
+enum class PackageCode { Linked, InImages };
+std::expected<void, std::string> replace_package(PrepareState& state, std::size_t i,
+                                                 const std::filesystem::path& root,
+                                                 mcpp::manifest::Manifest manifest, PackageCode code);
+// image_interface.cpp: a library package used by the interface of its images
+// (SPEC-014 §6.1). The round of the walk that puts it in its place, with what it
+// needs; why package `i` cannot be used this way (empty: it can); this build's
+// compiler against the interfaces used (P13, where it is known in every build);
+// and the images in the program, or beside it.
+std::expected<bool, std::string> step4b_image_interfaces(PrepareState& state);
+std::string why_no_interface(const PrepareState& state, std::size_t i);
+// prebuilt.cpp: `try-prebuilt`. In the round loop: fetch and check what each covered package's
+// index entry names. After the toolchain is known: take the library of this target that serves.
+std::expected<void, std::string> step4b_prebuilt(PrepareState& state);
+std::expected<void, std::string> phase5b_prebuilt(PrepareState& state);
+// What this build has of each name a range of `[distribution]` can ask.
+std::map<std::string, std::string> present_values(PrepareState& state);
+std::expected<void, std::string> step13_image_compilers(const PrepareState& state);
+std::expected<void, std::string> step13_carried_images(PrepareState& state, BuildContext& ctx);
+// runtime_form.cpp: `source` beside what `lu` writes, in the files of its member.
+void place_beside(BuildPlan& plan, const LinkUnit& lu, const std::filesystem::path& source);
 std::expected<void, std::string> step4b_check_platform_versions(PrepareState& state);
 // A host tool of a package the version group names is built under the group.
 bool tool_of_group_member(const PrepareState& state, const std::string& depShort);
@@ -1765,6 +1953,15 @@ bool version_held_elsewhere(const PrepareState& state, const ResolvedKey& key, s
 void finish_scope_move(PrepareState& state, const ResolvedKey& key, std::size_t newPackageIndex);
 // A program's edges from a package of the target to one only programs hold.
 void step4b_drop_program_edges_from_target(PrepareState& state);
+// What `mcpp pack` of a library asks of the package's own targets.
+void take_library_package_form(mcpp::manifest::Manifest& m, const BuildOverrides& overrides);
+// graph_edges.cpp. The packages that a library packed for programs of the systems too takes as libraries of their own (SPEC-014 §1.4),
+// so that a process has one of each: the dependencies its package names, which every graph that uses it holds, and all
+// below them. One it cannot name is nowhere for a consumer to find, and is linked into the library. A shared library
+// that the project itself states holds what it links, as a build of it does: it is used where nothing resolves a graph.
+std::set<std::size_t> libraries_apart(const PrepareState& state);
+// What a consumer of package `index` is given by the package itself, and the dependencies it names or cannot name.
+PublishedUsage published_usage(const PrepareState& state, std::size_t index);
 // graph_stage.cpp: what the multi-version rename (Level 1) writes.
 std::expected<void, std::string> stage_with_rewrite(const std::filesystem::path& srcRoot,
                                                     const std::filesystem::path& dstRoot,
@@ -1789,6 +1986,9 @@ mcpp::manifest::platform::Statement platform_statement(const PrepareState& state
                                                        std::vector<std::string>* conflicts = nullptr);
 std::vector<std::string> platform_unit_cxxflags(const PrepareState& state);
 std::expected<void, std::string> step13_finish_platform(PrepareState& state, BuildContext& ctx);
+// The run-time a package of the graph supplies built, and the form of it each
+// role of this plan takes (runtime_form.cpp, SPEC-002 §2.5).
+std::expected<void, std::string> step13_built_runtime(PrepareState& state, BuildContext& ctx);
 // retarget.cpp: a retargetable driver told its target, sysroot and multilib.
 std::expected<void, std::string> step2_retarget_for_retargetable_driver(PrepareState& state);
 // The std module source asked of a clang driver with the build's words, held to
@@ -1810,6 +2010,9 @@ std::optional<std::pair<std::string, std::string>> take_platform_series_restart(
 // The identity a first pass found the C library names (SPEC-016 §5), taken once.
 std::optional<std::string> take_target_restart();
 std::expected<void, std::string> load_host_platform(PrepareState& state);
+// A platform that is no package of the graph: its directory and its manifest. `role` is what the messages call it.
+std::expected<std::pair<std::filesystem::path, mcpp::manifest::Manifest>, std::string>
+load_platform_package(PrepareState& state, const mcpp::platform::Selection& sel, std::string_view role);
 std::string host_platform_choice(const PrepareState& state);
 // The statement and bootstrap spec of a toolchain phase that asked prepare to
 // start again, taken once.

@@ -256,10 +256,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          # The release before this one: the bootstrap pin (.xlings.json), which CI already trusts,
+          # The release before this one: the bootstrap pin (xlings.toml), which CI already trusts,
           # installed first where a release before the bundle served the host.
           previous=""
           if [ "${{ matrix.upgrade }}" = true ]; then
-            previous=$(sed -n 's/.*"mcpp"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' .xlings.json | head -1)
+            previous=$(bash .github/tools/pinned_mcpp.sh)
           fi
           bash .github/tools/candidate_smoke.sh "${{ needs.pack.outputs.version }}" assets "$previous"

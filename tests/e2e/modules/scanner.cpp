@@ -1,7 +1,8 @@
 // What the module scanner reads: the walk pruned at `.mcpp`, defines that reach the scan, a
 // private module fragment, a byte-order mark, an implementation unit in a module file, comments
 // and raw strings, scan overrides of files a build excludes, a source named by a path that is
-// not there (formerly tests/e2e/113, 167, 634, 635, 636, 639, 1064; 1096, 1097).
+// not there, more include directories than a command line holds (formerly tests/e2e/113, 167, 634,
+// 635, 636, 639, 1064; 1096, 1097, 1131).
 import std;
 import mcpplibs.mtest;
 import mcpp.test.support;
@@ -374,6 +375,25 @@ sources = ["src/target/unix/target.cppm"]
         conditional_import_rebuilds({"--toolchain", "msvc"}, false);
     };
 
+    "1131 a conditional import is scanned where the include directories exceed a Windows command line"_test[s::llvm] = [] {
+        // The plan's scan of a unit whose import stands in an `#ifdef` block takes the unit's own
+        // words. 500 include directories are more than the 32 767 characters Windows starts a
+        // program with; the scan names them in a file there, as the compiles do.
+        s::project p({{"src/main.cpp", "#ifdef USE_LIB\nimport lib;\n#endif\n#include \"last.h\"\nint main() { return lib_value() == LAST ? 0 : 1; }\n"},
+                      {"src/lib.cppm", "export module lib;\nexport int lib_value() { return 42; }\n"}});
+        std::string directories;
+        std::string last;
+        for (int i = 0; i < 500; ++i) {
+            last = std::format("include/{:03}_a_directory_of_headers_whose_name_is_as_long_as_a_path_often_is", i);
+            fs::create_directories(p.at(last));
+            directories += std::format("\"{}\", ", last);
+        }
+        p.write(last + "/last.h", "#define LAST 42\n");
+        p.write("mcpp.toml", std::format("[package]\nname    = \"wide\"\nversion = \"0.1.0\"\n\n[build]\nsources = [\"src/*.cpp\", \"src/*.cppm\"]\n"
+                                         "defines = [\"USE_LIB\"]\ninclude_dirs = [{}]\n\n[targets.wide]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n", directories));
+        const auto r = p.mcpp({"run"});
+        expect(e2e::succeeded(r)) << s::text(r).substr(0, 4000);
+    };
     "1103 a conditional import is scanned for the target it is built for"_test[s::llvm] = [] {
         // The compiler's scan of a unit whose import stands in an `#ifdef` block (mcpp#1026) is the
         // compile's, target included: aarch64-openkal's words (`-ffixed-x18`) were read for the

@@ -13,6 +13,7 @@ import mcpp.diag;
 import mcpp.home.files;   // the project tier of the wait limit
 import mcpp.build.version_floor;
 import mcpp.manifest;
+import mcpp.config;           // resolve_project_index_path
 import mcpp.version;          // this binary's release, for E9's floor
 import mcpp.xpkg_version;     // the release ordering
 import mcpp.source_kind;
@@ -67,6 +68,19 @@ refuse_unknown_capability(const mcpp::manifest::Manifest& m,
         "{}: {}", manifestPath.string(),
         why ? std::format("`{}` names no capability mcpp knows.", cap)
             : why.error()));
+}
+
+// The library asked for in its shared form is one, and has the name it has in a
+// graph that depends on the package (SPEC-014 §4.8), as every shared library of
+// an index package has. One that the project itself states (`kind = "shared"`)
+// keeps the project's name for it, which is linked by name outside mcpp.
+void take_library_package_form(mcpp::manifest::Manifest& m, const BuildOverrides& overrides) {
+    using enum mcpp::manifest::Target::Kind;
+    for (auto& t : m.targets) {
+        const bool asked = t.name == overrides.shared_target && t.kind == Library;
+        if (asked) t.kind = SharedLibrary;
+        if (t.kind == SharedLibrary && (asked || overrides.index_package)) t.libraryWord = library_word(m, t);
+    }
 }
 
 // The schema warnings of a manifest the author is looking at, and its cfg()
@@ -411,7 +425,7 @@ std::expected<void, std::string> check_engine_floors(const PrepareState& state,
             ? m.package.name : m.package.namespace_ + "." + m.package.name;
         return std::unexpected(std::format(
             "package '{}' ({}) requires mcpp >= {}; this is mcpp {}.\n"
-            "       help: pin \"mcpp\": \"{}\" (or newer) in .xlings.json and run "  // provider-boundary-ok: the project file a person edits to pin mcpp
+            "       help: pin mcpp \"{}\" (or newer) in the project's xlings.toml or .xlings.json and run "  // provider-boundary-ok: the project file a person edits to pin mcpp
             "`xlings install`, or run `xlings install mcpp@{}`",
             who, where, m.package.mcppFloor, mcpp::MCPP_VERSION,
             m.package.mcppFloor, m.package.mcppFloor));
@@ -660,6 +674,11 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
         std::error_code wdEc;
         std::filesystem::create_directories(state.workRoot, wdEc);
     }
+    // A relative `[indices].path` is relative to the manifest that states it (a
+    // workspace's is anchored where it is merged). It is registered in
+    // `projectIndexRoot()`, which is not always that manifest's directory.
+    for (auto& [_, spec] : state.m->indices)
+        if (spec.is_local()) spec.path = mcpp::config::resolve_project_index_path(*state.root, spec);
 
     if (state.m->package.sourceProvenance.empty()) {
         state.m->package.sourceProvenance =
@@ -678,7 +697,7 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
     // were never built), which is why it went unnoticed. Resolve it here, once
     // the manifest is final and before anything reads `t.main`.
     for (auto& t : state.m->targets) {
-        if (t.main.empty() || t.main.find('*') == std::string::npos) continue;
+        if (!mcpp::modgraph::has_wildcard(t.main)) continue;
         auto hits = mcpp::modgraph::expand_glob(*state.root, t.main);
         if (hits.size() == 1) {
             t.main = std::filesystem::relative(hits.front(), *state.root).generic_string();
@@ -695,6 +714,7 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
     // takes them when it is loaded (graph.cpp).
     if (!state.workspacePlan())
         for (auto& t : state.extraTargets) state.m->targets.push_back(t);
+    take_library_package_form(*state.m, state.overrides);
 
     // The root's; a workspace plan's members are reported as they are selected.
     if (auto r = report_manifest_statements(*state.m, state.overrides.strict); !r)

@@ -147,6 +147,10 @@ E2E subos{"subos", s::home_fixture, [] {
         expect(fatal(entry_url(xj, "xim") == checkout.generic_string())) << "B: the table did not reach .xlings.json: " << s::read_file(xj) << log;
         expect(fatal(e2e::contains(log, std::format("xim -> {} ([index.repos.xim] in config.toml)", checkout.generic_string())))) << "B: no line names the change: " << log;
         expect(fatal(fs::exists(rec))) << "B: the change was not recorded";
+        // Data of the index as it was stated before are named as such.
+        const bool held = fs::exists(home / "registry/data/xim-pkgindex/pkgs");
+        expect(fatal(log.contains("in config.toml), read from the next `mcpp index update` on") == held))
+            << "B: the home " << (held ? "holds" : "does not hold") << " data of the source before: " << log;
         const auto before = s::read_file(xj);
         log = config();
         expect(fatal(s::read_file(xj) == before)) << "C: a second run changed .xlings.json: " << s::read_file(xj);

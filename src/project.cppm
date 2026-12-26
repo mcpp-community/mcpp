@@ -440,6 +440,7 @@ void merge_workspace_deps(mcpp::manifest::Manifest& member,
             spec.defaultFeatures = wsSpec.defaultFeatures;
             spec.defaultFeaturesDeclared = true;
         }
+        if (!spec.tryPrebuilt) spec.tryPrebuilt = wsSpec.tryPrebuilt;
         // Assignable macros travel with the source. The workspace's value is
         // kept when both wrote the macro; a different member value is a
         // disagreement, and the member does not replace the workspace.
@@ -1121,6 +1122,15 @@ resolve_member_dir(const mcpp::manifest::Manifest& rootManifest,
     }
 
     auto members = workspace_members(rootManifest, rootDir);
+
+    // A directory stated in full is neither a name nor a path within the workspace: it names the
+    // member whose directory it reaches.
+    if (const std::filesystem::path stated{package_filter}; stated.is_absolute()) {
+        namespace identity = mcpp::libs::path_identity;
+        if (!rootManifest.package.name.empty() && identity::same(stated, rootDir)) return rootDir;
+        for (auto const& m : members)
+            if (identity::same(stated, m.dir)) return m.dir;
+    }
 
     // Step 1: the qualified name. Unique by construction (SPEC-001 §3.3 asks
     // a single index to keep `(namespace, name)` unique; two workspace

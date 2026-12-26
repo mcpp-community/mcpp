@@ -237,6 +237,11 @@ static std::expected<void, std::string> step1_define_early_toolchain_closures(Pr
             if (auto made = make_file_environment(state, **cfgRuntime); !made) return std::unexpected(made.error());
         auto resolved = mcpp::runtime::resolve_runtime_binding(
             state.runtimeSelection, {}, (**cfgRuntime).xlingsHome());
+        if (!resolved && state.overrides.describes()
+            && !mcpp::provider::open(mcpp::config::make_xlings_env(**cfgRuntime))->initialized())
+            return std::unexpected(std::format(
+                "the home {} is not set up yet, and a plan that only describes a build does not set it up\n"
+                "  help: mcpp self init (a build of the project does it as well)", (**cfgRuntime).mcppHome.string()));
         if (!resolved) return std::unexpected(resolved.error());
         state.runtimeBindingSnapshot = std::move(*resolved);
         // A degradation that nobody prints is indistinguishable from no
@@ -637,35 +642,52 @@ struct TargetOverrideCtx {
     std::string chosenPlatform;
 };
 
-// The body of the `apply_target_section` closure the single-function version
-// of this step captured. Used at two points -- an explicit `[target.<triple>]`
-// section for the resolved request, and the host's own row on a build with no
-// `--target` -- so it is a named helper rather than a per-call closure.
-static void step1_apply_target_section(PrepareState& state,
-                                        const mcpp::manifest::TargetEntry& e) {
-    if (!e.toolchain.empty() && state.tcFromCommandLine && !state.tcFromConsumer
-        && state.tcSpec && *state.tcSpec != e.toolchain)
+// The toolchain a `[target.<triple>]` row states, over `[toolchain]` and the machine's default. A toolchain of this
+// invocation (`--toolchain`, a consumer's decision for a host tool) stays, and is said to replace the row's.
+static void step1_take_row_toolchain(PrepareState& state, const mcpp::manifest::TargetEntry& e) {
+    if (e.toolchain.empty()) return;
+    if (state.tcFromCommandLine && !state.tcFromConsumer && state.tcSpec && *state.tcSpec != e.toolchain)
         mcpp::diag::warning("toolchain/override", std::format(
             "--toolchain {} replaces {} declared at [target.{}].toolchain ({})",
             *state.tcSpec, e.toolchain, state.overrides.target_triple.empty()
                 ? std::string(mcpp::toolchain::triple::host_triple().str())
                 : state.overrides.target_triple,
             state.m->sourcePath.filename().string()));
-    if (!e.toolchain.empty() && !state.tcFromCommandLine && !state.tcFromConsumer) {
-        // A CROSS TARGET'S SECTION NAMES THE TARGET'S COMPILER, NOT THE HOST'S:
-        // the spec it replaced is what the build program resolves, as a row's
-        // pin's is (`[target.x86_64-linux-musl] toolchain = "gcc@16.1.0"` on a
-        // Windows host whose `[toolchain] windows` is llvm).
-        if (!state.overrides.target_triple.empty() && state.tcSpec && *state.tcSpec != e.toolchain)
-            state.hostSpecBeforeRowPin = *state.tcSpec;
-        state.tcSpec   = e.toolchain;
-        state.tcOrigin = TcOrigin::TargetSection;
-    }
+    if (state.tcFromCommandLine || state.tcFromConsumer) return;
+    // A CROSS TARGET'S SECTION NAMES THE TARGET'S COMPILER, NOT THE HOST'S:
+    // the spec it replaced is what the build program resolves, as a row's
+    // pin's is (`[target.x86_64-linux-musl] toolchain = "gcc@16.1.0"` on a
+    // Windows host whose `[toolchain] windows` is llvm).
+    if (!state.overrides.target_triple.empty() && state.tcSpec && *state.tcSpec != e.toolchain)
+        state.hostSpecBeforeRowPin = *state.tcSpec;
+    state.tcSpec   = e.toolchain;
+    state.tcOrigin = TcOrigin::TargetSection;
+}
+
+// What a row states of the build beside its toolchain.
+static void step1_apply_row_keys(PrepareState& state, const mcpp::manifest::TargetEntry& e) {
     if (!e.linkage.empty()) state.m->buildConfig.linkage = e.linkage;
     // #336: a per-target C++ runtime contract overrides the project
     // default, so "self-contained everywhere except this triple" is
     // expressible without touching the cfg() input channel.
     if (!e.cxxRuntime.empty()) state.m->buildConfig.cxxRuntime = e.cxxRuntime;
+}
+
+// A ROW THAT NAMES A TOOLCHAIN OF ANOTHER TARGET is how a project says that its builds on this machine are for that
+// one: `[target.x86_64-linux-gnu] toolchain = "gcc@16.1.0-musl"`. What it states beneath the row is said of these
+// builds and is read as that target's; the row the target has of its own applies after it.
+static void step1_row_is_of(PrepareState& state, const mcpp::toolchain::triple::Triple& named,
+                            const mcpp::toolchain::triple::Triple& own) {
+    if (const auto* of = find_target_entry(*state.m, own)) {
+        step1_apply_row_keys(state, *of);
+    } else if (const auto* row = find_target_entry(*state.m, named)) {
+        state.m->targetOverrides.emplace(own.str(), *row);
+    }
+    for (auto& cc : state.m->conditionalConfigs) {
+        if (cc.predicate.starts_with("cfg(") || mcpp::manifest::cfg::is_bareword(cc.predicate)) continue;
+        if (const auto t = mcpp::toolchain::triple::parse(cc.predicate); t && t->str() == named.str())
+            cc.predicate = own.str();
+    }
 }
 
 static std::expected<void, std::string>
@@ -1166,7 +1188,10 @@ step1_capture_display_and_canonicalize(PrepareState& state, TargetOverrideCtx& c
     // target/ output directory all see one spelling.
     if (ctx.parsed) state.overrides.target_triple = ctx.parsed->str();
 
-    if (ctx.hasExplicitSection) step1_apply_target_section(state, *ctx.sectionEntry);
+    if (ctx.hasExplicitSection) {
+        step1_take_row_toolchain(state, *ctx.sectionEntry);
+        step1_apply_row_keys(state, *ctx.sectionEntry);
+    }
 }
 
 static std::expected<void, std::string>
@@ -1243,6 +1268,23 @@ step1_target_row_pin_and_capability_check(PrepareState& state, TargetOverrideCtx
     // — a message about an option, for a decision made here. Refusing at
     // the decision costs one line; the alternative is a compiler complaining
     // about flags the reader never wrote.
+    // cl.exe EMITS ONE ABI, whatever supplies the target's system: a row it can never serve is refused here
+    // also where the row's own pin is a convention. Read as one, the refusal came from what was tried next: a
+    // package of the graph without a build for cl.exe, or a host tool of a platform compiled by it (the row
+    // `riscv64-linux-musl`, whose providers pair with gcc and with llvm; target matrix, windows-x86_64).
+    if (ctx.parsed && ctx.parsed->env != "msvc"
+        && tc_origin_is_user_explicit(state.tcOrigin) && state.tcSpec.has_value()) {
+        const auto declared = mcpp::toolchain::parse_toolchain_spec(*state.tcSpec);
+        if (declared && declared->family == mcpp::toolchain::Family::Msvc) {
+            const std::string_view pin = ctx.known && !ctx.known->pin.empty() ? ctx.known->pin : std::string_view("llvm");
+            refusal::record(refusal::Code::CapabilityPin);
+            return std::unexpected(std::format(
+                "target '{}' cannot be emitted by '{}'.\n"
+                "       cl.exe emits programs of Windows' MSVC ABI, and of no other.\n"
+                "       remove the `[toolchain]` line for this target, or set it to `{}`.",
+                ctx.parsed->str(), *state.tcSpec, pin));
+        }
+    }
     if (ctx.known && ctx.parsed && ctx.parsed->pin_is_capability()
         && tc_origin_is_user_explicit(state.tcOrigin) && state.tcSpec.has_value()) {
         auto declared = mcpp::toolchain::parse_toolchain_spec(*state.tcSpec);
@@ -1348,6 +1390,23 @@ step1_target_row_pin_and_capability_check(PrepareState& state, TargetOverrideCtx
     return {};
 }
 
+// The row of a build that requests no target. THIS MACHINE'S ROW IS ASKED FOR THE TOOLCHAIN FIRST, as a requested
+// triple's is: `[target.x86_64-linux-gnu] toolchain = "gcc@16"` stands over `[toolchain] linux = "gcc@16-musl"` and
+// over the machine's default. What the toolchain so chosen builds for is the target, and that target's row the one read.
+// A build with the toolchain this machine's row names is of that row, `--toolchain` having named it as well.
+static void step1_host_build_row(PrepareState& state) {
+    const auto host = mcpp::toolchain::triple::host_triple();
+    const auto* machine = find_target_entry(*state.m, host);
+    if (machine) step1_take_row_toolchain(state, *machine);
+    if (machine && !machine->toolchain.empty() && state.tcSpec == machine->toolchain) {
+        step1_apply_row_keys(state, *machine);
+        if (const auto own = toolchain_target(state); own && own->str() != host.str())
+            step1_row_is_of(state, host, *own);
+    } else if (const auto* row = find_target_entry(*state.m, target_of(state))) {
+        step1_apply_row_keys(state, *row);
+    }
+}
+
 static std::expected<void, std::string> step1_target_and_static_overrides(PrepareState& state) {
     // ─── --target / --static overrides ──────────────────────────────────
     // Target-axis default resolution when no --target flag was passed:
@@ -1393,8 +1452,9 @@ static std::expected<void, std::string> step1_target_and_static_overrides(Prepar
     // The triple is not written into `state.overrides.target_triple`: that would make
     // the host build a target build and turn the row's env segment into a
     // requested C library.
-    else if (auto* hostRow = find_target_entry(*state.m, mcpp::toolchain::triple::host_triple()))
-        step1_apply_target_section(state, *hostRow);
+    else {
+        step1_host_build_row(state);
+    }
     if (state.overrides.force_static) state.m->buildConfig.linkage = "static";
 
     // #254: everything compiled INTO this build is resolved for the TARGET —
@@ -1456,7 +1516,8 @@ static std::expected<void, std::string> step1_device_axis_and_layer_merge(Prepar
     // over these (prepare_inputs::Ctx::layer_matches); before this the field
     // was declared, documented, and never written, so the key matched nothing.
     state.cfgCtx = [&]() {
-        auto c = cfgpred::context_for(state.overrides.target_triple,
+        const auto own = toolchain_target(state);
+        auto c = cfgpred::context_for(own ? own->str() : state.overrides.target_triple,
                                       state.platformPackageShortName);
         for (auto const& set : mcpp::pack::parse_accel(state.resolvedAccel()))
             c.accelerators.push_back(set.backend);
@@ -1478,7 +1539,7 @@ static std::expected<void, std::string> step1_device_axis_and_layer_merge(Prepar
 
     // ── L1: merge conditional [target.'cfg(...)'] sections ───────────────────
     // Evaluated now (target resolved) against the resolved target — the
-    // --target triple for a cross build, else the host.
+    // --target triple for a cross build, else the toolchain's own or the host.
     //
     // #229: merge_conditional_config MUST run here — before
     // `packages[0] = makePackageRoot(*root, *m)` snapshots `m->buildConfig`
@@ -1505,10 +1566,8 @@ static std::expected<void, std::string> step1_device_axis_and_layer_merge(Prepar
     // freestanding target has no thread library to select.
     state.abi = {};
     {
-        const auto abiTriple = mcpp::toolchain::triple::parse(
-            state.overrides.target_triple.empty()
-                ? mcpp::toolchain::triple::host_triple().str()
-                : state.overrides.target_triple);
+        const auto abiTriple = state.overrides.target_triple.empty()
+            ? std::optional{target_of(state)} : mcpp::toolchain::triple::parse(state.overrides.target_triple);
         if (state.m->buildConfig.abiThreads && abiTriple && !abiTriple->is_pe() && !abiTriple->is_freestanding())
             state.abi.threads = "-pthread";
     }
@@ -1540,11 +1599,10 @@ static std::expected<void, std::string> step1_device_axis_and_layer_merge(Prepar
     // `catch` was never reached under the SDK's default. Data, not a rule of
     // the engine; `exceptions = false` states none.
     if (emscripten && !state.m->buildConfig.abiExceptionsDeclared)
-        if (auto t = mcpp::toolchain::triple::parse(state.overrides.target_triple))
-            if (auto const* row = mcpp::toolchain::target::find_row(t->str()); row && !row->exceptions.empty()) {
-                state.m->buildConfig.abiExceptions = true;
-                state.m->buildConfig.abiExceptionsModel = std::string(row->exceptions);
-            }
+        if (auto const* row = mcpp::toolchain::target::find_row(target_of(state).str()); row && !row->exceptions.empty()) {
+            state.m->buildConfig.abiExceptions = true;
+            state.m->buildConfig.abiExceptionsModel = std::string(row->exceptions);
+        }
     const bool abiExceptionsRendered = state.m->buildConfig.abiExceptions && emscripten;
     if (abiExceptionsRendered)
         state.abi.exceptions = state.m->buildConfig.abiExceptionsModel == "wasm"
@@ -1574,9 +1632,7 @@ static std::expected<void, std::string> step1_device_axis_and_layer_merge(Prepar
                 "[target.<selector>.abi] longjmp states a WebAssembly long-jump model, "
                 "and the target '{}' is not an Emscripten row; the member belongs to "
                 "`[target.'cfg(os = \"emscripten\")'.abi]` alone",
-                state.overrides.target_triple.empty()
-                    ? mcpp::toolchain::triple::host_triple().str()
-                    : state.overrides.target_triple));
+                state.overrides.target_triple.empty() ? target_of(state).str() : state.overrides.target_triple));
         // THE TWO MEMBERS NAME ONE MECHANISM (design 2026-11-12 D6): WebAssembly's
         // exception handling carries both the throw and the long jump, and the
         // JavaScript one carries both. A build that states one model for

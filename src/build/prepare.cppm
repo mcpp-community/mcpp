@@ -27,8 +27,9 @@
 //   host_graph.cpp     the build programs' graph: its workspace, its sub-build,
 //                      the programs' identities and the build-plugin checks.
 //   toolchain_decision.cpp  P5 -- the toolchain, decided once the graph exists.
-//   features.cpp       P6-P8 -- features, capabilities, host tools, and the
-//                      dependencies' build programs.
+//   features.cpp       P6-P8 -- features, host tools, and the dependencies' build
+//                      programs.
+//   capabilities.cpp   P6 -- the capabilities bound, the machine and ABI requirements.
 //   target_side.cpp    P9, P10 -- the target side and each dependency's link form.
 //   scan.cpp           P11, P12 -- the module scan, validation, fingerprint.
 //   plan.cpp           P13 -- the BuildContext.
@@ -511,6 +512,50 @@ export struct TargetSelection {
     std::vector<TargetCandidate> candidates;
 };
 
+// What a consumer of one package is given, which `mcpp pack` states in a
+// library package (design 2026-12-25 §7.1): its published include
+// directories, expanded and with its features', its link words, its interface
+// macros with the value this build gave each as the default, and its active
+// features.
+// A version dependency of a library being packaged: the prebuilt package its
+// index entry names (empty: none), and whether it compiles C++, whose layouts a
+// consumer of this library's binary has to have from the same version.
+export struct PublishedDependency {
+    std::string name;   // `<namespace>.<name>`
+    std::string version;
+    std::string prebuilt;
+    bool        cxx = false;
+    bool        isPrivate = false;
+    bool        apart = false;    // linked as a library of its own
+};
+
+// One a package cannot name: reached by a path or a revision that states no version.
+export struct UnnamedDependency {
+    std::string name;             // `<namespace>.<name>`
+    std::string key;              // as the project writes it
+    bool        apart = false;    // linked as a library of its own
+};
+
+export struct PublishedUsage {
+    std::vector<std::filesystem::path> includeDirs;
+    std::vector<std::filesystem::path> includeDirsAfter;
+    std::vector<std::string>           linkWords;
+    std::vector<std::pair<std::string, mcpp::manifest::Manifest::AssignableDefine>> defines;
+    std::vector<std::string>           features;
+    std::vector<PublishedDependency>   dependencies;
+    std::vector<UnnamedDependency>     unnamed;
+};
+
+// The dependency `BuildOverrides::subject_name` names, as the graph resolved
+// it: where it is, its manifest before feature activation, its version, and the
+// digest its index entry states.
+export struct SubjectDependency {
+    std::filesystem::path root;
+    std::shared_ptr<const mcpp::manifest::Manifest> manifest;
+    std::string version;
+    std::string sha256;
+};
+
 // One assignable macro of one package, after the closure's merge
 // (design 2026-12-08). `source` is `default`, `request` or `decision`.
 export struct DefineResolution {
@@ -846,6 +891,15 @@ export struct BuildContext {
     // already existed inside prepare_build; the banner and mcpp.lock were simply
     // reading the input instead of the output. Both now read this.
     std::map<std::string, std::string> resolvedVersions;
+    // What a consumer of the package being built is given: of the root, or of
+    // the selected member `focus_on_member` and `with_member` answer for.
+    PublishedUsage                  published;
+    // The dependency `BuildOverrides::subject_name` named.
+    std::optional<SubjectDependency> subject;
+    // The sonames of the shared libraries the graph's packages supply, those
+    // of a supplier of a target-side layer excepted: their version nodes are
+    // of a dependency's release, not of the platform (SPEC-014 §4.9).
+    std::vector<std::string>        suppliedLibraries;
     // The selected members of a workspace plan (workspace design 2026-09-29
     // §15), in selection order: each member's manifest (its hooks, its
     // `[pack]`, its identity), its root, and the directory below `bin/` its
@@ -857,6 +911,7 @@ export struct BuildContext {
         std::filesystem::path       root;
         std::string                 productDir;  // empty: `bin/` itself
         mcpp::manifest::Manifest    manifest;
+        PublishedUsage              published;
     };
     std::vector<WorkspaceMember>    workspaceMembers;
     // The command's selection and this plan's group, each the member paths
@@ -917,6 +972,9 @@ export inline std::string pack_owner(std::string_view package,
 // lost. A context of any other shape is left as it is.
 export void focus_on_member(BuildContext& ctx);
 
+// The target a plan's files are for, by its canonical name.
+export std::string target_name(const BuildContext& ctx);
+
 // Reads `fn` with the plan describing one workspace member (workspace design
 // 2026-09-29 §15): the member's link group is exchanged into the plan's own
 // fields for the call, so what a member's tests run against, or what its
@@ -952,6 +1010,7 @@ void with_member(BuildContext& ctx, std::string_view owner, F&& fn) {
             if (member) {
                 std::swap(ctx.manifest, member->manifest);
                 std::swap(ctx.projectRoot, member->root);
+                std::swap(ctx.published, member->published);
             }
         }
         Exchange(BuildContext& c, BuildPlan::LinkGroup* g, BuildContext::WorkspaceMember* m)
@@ -1081,6 +1140,16 @@ export struct BuildOverrides {
     // mcpp.build.execute imported it). A pointer keeps the exported layout
     // trivial, and it also avoids copying the manifest per tool build.
     std::shared_ptr<const mcpp::manifest::Manifest> preloaded_manifest;
+    // `mcpp pack` of a library: what the platform's `interface` names is built
+    // too, to write the interface for programs of a system (SPEC-014 §6.1).
+    bool library_package = false;
+    // The package is one of an index (`mcpp pack --from`): its shared libraries
+    // are named as a graph that depends on it names them (SPEC-014 §4.8).
+    bool index_package = false;
+    // `mcpp pack --from`: the dependency of the root the plan reports as
+    // `BuildContext::subject`, by its namespace and name.
+    std::string subject_namespace;
+    std::string subject_name;
     // THE BUILD PROGRAMS' GRAPH (mcpp#797). Set on the sub-build that compiles
     // a build's programs (prepare/host_graph.cpp). Every package it shares
     // with the build that asked is taken at the version that build resolved
@@ -1141,6 +1210,10 @@ export struct BuildOverrides {
     // linkage for this build, over `[build] dependency_linkage` and the
     // profile's. Empty: as the project states it.
     std::string dependency_linkage;
+    // `mcpp pack --linkage` of a library (SPEC-014 §1.4): the root's (or the
+    // selected member's) library target of this name is built in its shared
+    // form. Empty: the kind the manifest states.
+    std::string shared_target;
     std::string package_filter;      // -p <name>: only build this workspace member
     // The workspace members this plan builds, as written in `[workspace]
     // members` ("." is a rooted workspace's own package), all of one

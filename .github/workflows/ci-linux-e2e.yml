@@ -479,11 +479,11 @@ jobs:
         id: xlings
         uses: ./.github/actions/setup-xlings
         with:
-          cache-key: hermetic-${{ hashFiles('.xlings.json') }}
+          cache-key: hermetic-${{ hashFiles('xlings.toml') }}
 
       # Payload cache (downloads only — the container still has no host
       # toolchain, which is the property under test). The key names the xlings
-      # release and the bootstrap's pin: the bootstrap (.xlings.json) keeps in
+      # release and the bootstrap's pin: the bootstrap (xlings.toml) keeps in
       # its registry a copy of the xlings program it found on PATH, and that
       # copy starts only the image of its own release in $HOME. A home saved
       # under xlings 2026.12.20.3 and restored under 2026.12.21.2 answered "no
@@ -496,9 +496,9 @@ jobs:
           path: |
             ~/.mcpp/*
             !~/.mcpp/build-cache
-          key: mcpp-hermetic3-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('.xlings.json') }}-${{ hashFiles('mcpp.toml', '.github/workflows/ci-linux-e2e.yml') }}
+          key: mcpp-hermetic3-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('xlings.toml') }}-${{ hashFiles('mcpp.toml', '.github/workflows/ci-linux-e2e.yml') }}
           restore-keys: |
-            mcpp-hermetic3-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('.xlings.json') }}-
+            mcpp-hermetic3-xl${{ steps.xlings.outputs.version }}-${{ hashFiles('xlings.toml') }}-
 
       # What the sandbox's compilers made here before; no host compiler wrote any of it.
       - uses: ./.github/actions/compile-cache
@@ -508,7 +508,7 @@ jobs:
 
       - name: Bootstrap the released mcpp
         run: |
-          # The mcpp .xlings.json pins: inside the checkout the shim runs no other
+          # The mcpp xlings.toml pins: inside the checkout the shim runs no other
           # (install_pinned_mcpp.sh says why a bare `xlings install mcpp` does not).
           MCPP_BOOT=$(bash .github/tools/install_pinned_mcpp.sh "$GITHUB_WORKSPACE")
           "$MCPP_BOOT" --version

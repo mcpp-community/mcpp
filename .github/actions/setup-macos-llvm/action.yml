@@ -38,7 +38,7 @@ runs:
       with:
         version: ${{ inputs.xlings-version }}
         cache-save: ${{ inputs.save-xlings-cache }}
-        cache-key: ${{ inputs.image }}-${{ hashFiles('.xlings.json') }}
+        cache-key: ${{ inputs.image }}-${{ hashFiles('xlings.toml') }}
 
     - name: Put the home's shims on PATH
       shell: bash
@@ -65,7 +65,7 @@ runs:
     - name: Bootstrap mcpp via xlings
       shell: bash
       run: |
-        # Pinned to .xlings.json, shared implementation. A bare
+        # Pinned to xlings.toml, shared implementation. A bare
         # `xlings install mcpp` resolved 0.0.105 here on a cold cache — below
         # the index floor, which makes every descriptor read return nothing.
         MCPP=$(bash "$GITHUB_WORKSPACE/.github/tools/install_pinned_mcpp.sh" "$GITHUB_WORKSPACE")

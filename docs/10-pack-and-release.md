@@ -68,20 +68,27 @@ A pack is decided by three independent choices and a set of legs (2026.10.27.1+)
 |---|---|---|---|
 | linkage | `--linkage` | are the libraries inside the program or beside it | `static`, `shared` |
 | closure | `--mode` | what the machine that runs the package provides | `system`, `vendored` (default), `self-contained` |
-| container | `--pkg-format` | what is delivered | `tar`, `zip`, `dir`, `single-file`, `polyglot`, a format a package provides, or a list of containers of one tree (`tar,okb`); unstated: `zip` for a Windows program, `tar` elsewhere |
+| container | `--pkg-format` | what is delivered | `tar`, `zip`, `dir`, `single-file`, `polyglot`, a format a package provides, or a list of containers of one tree (`tar,okb`); unstated: what the suffix of the file named with `-o` says (2026.12.26.1+), else `zip` for a Windows program, `tar` elsewhere |
 | legs | `--target`, repeatable | which targets the pack covers | targets and target sets (`x86_64-openkal`, `openkal`, `linux-musl`) |
 | systems | `--systems` | which systems a self-contained package's runners, or single files, are for | `linux`, `linux-aarch64`, `all` |
 
 - **Linkage** is a property of the program. `--linkage static|shared` (or
   `[pack] linkage`) is the build's dependency linkage for the pack, over
   `[build] dependency_linkage` and the profile's; unstated, each library links as
-  it declares itself. On Linux `--linkage static` selects the `<arch>-linux-musl`
+  it declares itself. Of a library it states the package's forms, `static`,
+  `shared` or both ([12](12-binary-distribution.md), 2026.12.26.1+). On Linux
+  `--linkage static` of a program selects the `<arch>-linux-musl`
   row (a `-linux-gnu` target becomes its musl row) and packs the fully static
   program whole, whatever `--mode` says; `--target …-linux-musl` implies it. On
   an ok image it is one `.oke` with no `.okso`.
 - **Closure** is a property of the package: how much of the shared-library
   closure travels with the program. `--mode static` is shorthand for
-  `--linkage static --mode self-contained`.
+  `--linkage static --mode self-contained`. An openkal program that uses a
+  run-time a base package supplies built takes it from the machine under
+  `system`; `vendored` and `self-contained` carry one, linked again from its
+  static form with only the names the program's images import or replace, or
+  whole where the program can open another image or that link cannot be made,
+  which `pack` then says (mcpp 2026.12.26.1+).
 - **Container** is the shape of the delivery, described below.
 - **Legs** are the targets the command names (2026.10.30.1+): every `--target`,
   else `[pack] targets`, else the build's target. A target set (`openkal`,
@@ -91,7 +98,7 @@ A pack is decided by three independent choices and a set of legs (2026.10.27.1+)
 
   | Target | Several legs |
   |---|---|
-  | `lib`, `shared` | one library package ([12](12-binary-distribution.md)) |
+  | `lib`, `shared` | one library package, a build per target, toolchain and form ([12](12-binary-distribution.md)) |
   | a program of a platform that states a runner (openkal) | one tree named after the platform, `<name>-<version>-openkal` |
   | an Android application | one APK tree, `lib/<abi>/` per leg |
   | any other program | one package per leg, each named by its triple |
@@ -990,6 +997,16 @@ path with two digests, naming the path, both digests and both inputs. The
 container is `--pkg-format`, else the extension of `-o`, else the first
 input's.
 
+Library packages merge as well (2026.12.26.1+): each input states its own legs
+in `mcpp.toml`, and the result states all of them, as one pack of those legs
+does. A leg comes from the input that holds it, with its own dependencies; the
+interface and the source are the same in every input. What cannot be united is refused by
+name: two different interfaces, one leg twice with different bytes, two
+versions, or a leg stated with different facts. The order of the inputs changes
+nothing. This joins, for example, a system's library with openkal images built
+on another machine into the one archive per system and architecture that
+`mcpp emit xpkg --package` describes.
+
 **A list of containers.** `--pkg-format tar,okb` (or `[pack] format = ["tar",
 "okb"]`) builds once, stages one tree and writes each container from it, in the
 order named. A list holds the containers of one tree — `tar`, `zip` and a
@@ -1108,14 +1125,18 @@ shared leg its run-time lower bounds (`deps`); its entry is described in
 
 `mcpp emit xpkg --package <archive> [--package …] --url <prefix> [-o <file>]`
 writes the xim-pkgindex entry (spec 2) of packages this command wrote, from
-their `mcpp-package.json`. A tree is one asset; each system's block names the
+their `mcpp-package.json`. `--name <name>` states the entry's `package.name`
+where the index knows the package by another one than its own, such as
+`zlib-dev` for `compat.zlib`; a word that is not a package name is refused
+(`package-name-form`). A tree is one asset; each system's block names the
 architectures its `runs_on` covers, and a tree whose `runs_on` is empty is
 refused. A tree registers its image by its file and format, `xvm.add("<name>",
 { file = "lib/${arch}/<name>.oke", format = "ok" })` (xpkg 0.0.70, design
 openxlings/xlings 2026-12-11 §7): the host's format table starts it
 (2026.12.12.1+; before, the entry registered the launcher under `bin/`). Where
 the package says which release of its runner the images need (`launch.needs`,
-`xim:okrun@>=0.9.0`, read from the images when they were packed; 2026.12.24.1+),
+`xim:okrun@>=0.9.0`, read from the images when they were packed, 2026.12.24.1+, and
+from the run-time that the machine provides under `--mode system`, 2026.12.26.1+),
 the entry requires it as a dependency and as the program's `runner`, so a host
 whose own runner is older starts the images through the one it installs. An
 index that publishes such entries raises its `requires.xlings.min` to the first
@@ -1159,7 +1180,9 @@ common fields are:
 ```toml
 [pack]
 default_mode  = "static"            # override the normal vendored default for bare `mcpp pack`
-linkage       = "shared"            # the default of --linkage
+linkage       = "shared"            # the default of --linkage; a library's: "static", "shared" or both
+toolchains    = ["gcc@16.1.0"]      # a library's legs; the default of --toolchain
+features      = ["tls"]             # the default of --features
 format        = "tar"               # the default of --pkg-format; a list: ["tar", "okb"]
 targets       = ["openkal"]         # the default of --target: targets and target sets
 systems       = ["linux", "macos"]  # the default of --systems

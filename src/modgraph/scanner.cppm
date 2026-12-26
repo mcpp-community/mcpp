@@ -213,6 +213,9 @@ struct PackageRoot {
     // clang with the MSVC STL.
     bool                            selectedMember = false;
     std::string                     memberProducts;
+    // Its height in the graph: greater than that of every package it depends on. The libraries packages
+    // name are given to the linker from the highest down, as static ones need.
+    std::size_t                     linkHeight = 0;
 };
 
 // A unit's include directories by attribute (D17): `-I` for the package's own
@@ -584,14 +587,13 @@ std::vector<std::filesystem::path> expand_glob_one(const std::filesystem::path& 
     std::error_code startEc;
     if (!fs::exists(start, startEc)) return out;
 
-    // Every match ends with the text after the glob's last `*`, which the
+    // Every match ends with the text after the glob's last wildcard, which the
     // matcher reads literally: a cheap test that turns most entries away. A
     // `**/` also matches no directory at all (`**/main.cpp` matches a root
     // `main.cpp`), so the `/` after a `**` is not part of the tail.
-    const auto star = glob.find_last_of('*');
-    std::string_view tail = star == std::string_view::npos ? glob : glob.substr(star + 1);
-    if (star != std::string_view::npos && star > 0 && glob[star - 1] == '*'
-        && tail.starts_with('/'))
+    const auto last = glob.find_last_of("*?");
+    std::string_view tail = last == std::string_view::npos ? glob : glob.substr(last + 1);
+    if (glob.substr(0, glob.size() - tail.size()).ends_with("**") && tail.starts_with('/'))
         tail.remove_prefix(1);
     auto listing = tree_listing(root, start, Way(glob));
     for (auto const& f : listing->files) {
@@ -646,7 +648,7 @@ std::vector<std::filesystem::path> expand_dir_glob(const std::filesystem::path& 
     // alternation `{a,b}` is intentionally NOT desugared here (unlike
     // expand_glob) — include_dirs entries are meant to name one literal
     // directory each; a caller wanting alternatives lists multiple entries.
-    if (glob.find('*') == std::string_view::npos) {
+    if (!has_wildcard(glob)) {
         // Native spelling (see native_path_from_generic — a raw `a/b` would
         // come back mixed from .string() on MSVC).
         auto p = root / native_path_from_generic(glob);
@@ -764,7 +766,8 @@ std::expected<SourceUnit, ScanError> scan_file(const std::filesystem::path& file
     // The module this TU belongs to (base name, no `:partition`). Set by the
     // `module`/`export module` declaration and used to resolve `import :part;`.
     std::string owningModule;
-    // The names imported so far, and whether the reading is past `module :private;`.
+    // The names imported above the private module fragment under no condition, and
+    // whether the reading is past `module :private;`.
     std::set<std::string, std::less<>> imported;
     bool inFragment = false;
     u.path         = file;
@@ -869,11 +872,20 @@ std::expected<SourceUnit, ScanError> scan_file(const std::filesystem::path& file
 
         // module name [: partition] ;
         if (r.starts_with("module") &&
-            (r.size() == 6 || r[6] == ' ' || r[6] == '\t' || r[6] == ';')) {
+            (r.size() == 6 || r[6] == ' ' || r[6] == '\t' || r[6] == ';' || r[6] == ':')) {
             r = trim(r.substr(6));
             if (r.empty() || r == ";") {
                 continue;  // global module fragment marker (`module;`)
             }
+            // `module` IS A NAME WHERE NO NAME, `;` OR `:` FOLLOWS IT
+            // ([cpp.module]): `module = x;`, `module * p;` and `module::f();`
+            // are statements of a file that calls something of its own by the
+            // word (mcpp#1131). A byte past ASCII is of an identifier, which
+            // the reading below refuses by name.
+            const auto next = static_cast<unsigned char>(r.front());
+            const bool names = std::isalpha(next) || next == '_' || next >= 0x80;
+            const bool parts = next == ':' && !r.starts_with("::");
+            if (!is_export && !names && !parts && next != ';') continue;
             // A declaration inside a condition is the unit's only under the
             // compile that takes the branch: the compiler's scan says which
             // (mcpp#1026).
@@ -1034,10 +1046,11 @@ std::expected<SourceUnit, ScanError> scan_file(const std::filesystem::path& file
             if (name.starts_with(":") && !owningModule.empty()) {
                 name = owningModule + name;
             }
-            // First named in the private module fragment: the fragment's alone,
-            // whichever branch a condition around it takes.
-            if (imported.insert(name).second && inFragment)
-                u.fragmentImports.push_back(ModuleId{name});
+            // What the private module fragment names, whichever branch a condition
+            // around it takes, is the fragment's alone unless it is imported above
+            // it without one: a branch above that is not taken imports nothing.
+            if (inFragment && !imported.contains(name)) u.fragmentImports.push_back(ModuleId{name});
+            if (!inFragment && if_depth == 0) imported.insert(name);
             // AN IMPORT INSIDE A PREPROCESSOR CONDITION (mcpp#1026) is the
             // unit's under the compile that takes the branch, and which branch
             // that is depends on the toolchain's predefined macros, the target,

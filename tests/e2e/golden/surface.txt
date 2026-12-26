@@ -134,6 +134,7 @@ flag emit build-database --toolchain
 flag emit build-database --workspace
 flag emit sbom --output
 flag emit surface --output
+flag emit xpkg --name
 flag emit xpkg --namespace
 flag emit xpkg --output
 flag emit xpkg --package
@@ -164,6 +165,7 @@ flag pack --dev
 flag pack --exclude
 flag pack --features
 flag pack --format
+flag pack --from
 flag pack --host-platform
 flag pack --linkage
 flag pack --list-formats
@@ -285,6 +287,7 @@ flag why --features
 flag why --format
 flag why --host-platform
 flag why --platform
+flag why --profile
 flag why --sysroot
 flag why --target
 flag why --toolchain
@@ -429,6 +432,7 @@ reason os-mismatch
 reason other
 reason package-built-outside-the-ecosystem
 reason package-cycle
+reason package-name-form
 reason package-without-description
 reason payload-override
 reason payload-request
@@ -444,6 +448,7 @@ reason provider-not-owned
 reason provider-payload-unusable
 reason provider-unavailable
 reason runtime-closure
+reason runtime-form-absent
 reason self-update-no-xlings
 reason self-update-other-channel
 reason shared-library-cxx-runtime

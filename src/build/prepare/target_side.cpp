@@ -14,6 +14,7 @@ import mcpp.build.version_floor;
 import mcpp.build.command_line;
 import mcpp.home;
 import mcpp.toolchain.platform;
+import mcpp.toolchain.base;
 import nlohmann.json;
 import mcpp.log;
 import mcpp.manifest;
@@ -304,6 +305,11 @@ step9_gather_target_side_candidates(PrepareState& state) {
                     ;
                 else if (auto const* ovr = base_statement_text(state, *tt); ovr && ovr->empty())
                     in.sysrootDeclaredEmpty = true;
+                // A base that is a package of the graph is a supplier like any
+                // other, and `provides` already said what it supplies.
+                else if (mcpp::toolchain::base::row_base(*tt).address
+                         == mcpp::toolchain::base::Address::Graph)
+                    ;
                 // A LOCATED Apple SDK is the platform's, not a C library
                 // package: the layers it supplies are reported as they were.
                 else if (tt->is_apple() && ovr
@@ -814,6 +820,8 @@ step9_target_side_include_broadcast(PrepareState& state, TargetSideGather& gathe
                     layerProviderIndices.insert(it->second.front().index);
                     if (which == tsd::CapLayer::CxxAbi)
                         state.cxxLayerProviderIndex = it->second.front().index;
+                    if (which == tsd::CapLayer::CAbi)
+                        state.cLayerProviderIndex = it->second.front().index;
                 }
             };
             note_layer(tsd::CapLayer::CompilerRuntime, state.resolvedTargetSide.compilerRuntime);
@@ -824,6 +832,7 @@ step9_target_side_include_broadcast(PrepareState& state, TargetSideGather& gathe
                 for_tests(state, state.packages[it->second.front().index].publicUsage);
             note_layer(tsd::CapLayer::CAbi,            state.resolvedTargetSide.cAbi);
             note_layer(tsd::CapLayer::CxxAbi,          state.resolvedTargetSide.cxx);
+            state.layerProviderIndices.assign(layerProviderIndices.begin(), layerProviderIndices.end());
 
             for (auto idx : layerProviderIndices) {
                 if (idx >= state.packages.size()) continue;
@@ -1149,7 +1158,10 @@ step9_layering_and_requirement_checks(PrepareState& state, TargetSideGather& gat
                 || b.form == mcpp::toolchain::base::Form::Locator
                 || b.form == mcpp::toolchain::base::Form::Package)
             && b.address != mcpp::toolchain::base::Address::MsvcRoots
-            && b.address != mcpp::toolchain::base::Address::AppleIsysroot) {
+            && b.address != mcpp::toolchain::base::Address::AppleIsysroot
+            // The base IS the graph's supplier there, or gave way to it
+            // (`take_graph_base`).
+            && b.address != mcpp::toolchain::base::Address::Graph) {
             refusal::record(refusal::Code::TargetBase);
             return std::unexpected(std::format(
                 "the C library is supplied twice: sysroot {}{} ← {} and graph {} ← {}@{}.\n"
@@ -1597,19 +1609,20 @@ static std::expected<void, std::string> step9_layer_conditional_config(PrepareSt
         // contribution reaching the snapshots but not `*m` would reach some of
         // the root's commands and not others.
         merge_layer_conditional_config(*state.m, layerCtx);
-        for (auto& pkg : state.packages) {
+        for (std::size_t p = 0; p < state.packages.size(); ++p) {
+            auto& pkg        = state.packages[p];
             const auto mark  = state.markDirectiveTail(pkg.manifest);
             const auto ldN   = pkg.manifest.buildConfig.ldflags.size();
             const auto privN = pkg.manifest.buildConfig.privateIncludeDirs.size();
             if (!merge_layer_conditional_config(pkg.manifest, layerCtx)) continue;
             // cflags / cxxflags / include_dirs / include_dirs_after.
             state.foldDirectiveTailIntoPrivateBuild(pkg, pkg.manifest, mark);
-            // ldflags: the link reads linkUsage.
-            pkg.linkUsage.ldflags.insert(
-                pkg.linkUsage.ldflags.end(),
-                pkg.manifest.buildConfig.ldflags.begin()
-                    + static_cast<std::ptrdiff_t>(ldN),
+            // ldflags: the link reads linkUsage, and the root's link line.
+            const std::vector<std::string> tail(
+                pkg.manifest.buildConfig.ldflags.begin() + static_cast<std::ptrdiff_t>(ldN),
                 pkg.manifest.buildConfig.ldflags.end());
+            pkg.linkUsage.ldflags.insert(pkg.linkUsage.ldflags.end(), tail.begin(), tail.end());
+            if (p != 0 && !pkg.buildTimeOnly) add_link_flags(state, p, tail);
             // private_include_dirs: expanded at makePackageRoot and folded into
             // privateBuild.includeDirs, which is what keeps them OUT of
             // publicUsage. A conditional entry has to take the same route or a
@@ -1664,6 +1677,8 @@ static std::expected<void, std::string> step9_dependency_link_forms(PrepareState
         if (auto parsed = lf::parse(state.m->buildConfig.dependencyLinkage))
             request.whole = *parsed;
         request.wholeIsExplicit = !state.m->buildConfig.dependencyLinkage.empty();
+        // Of a library that is packed; where the project states a form, that one holds.
+        const auto apart = request.wholeIsExplicit ? std::set<std::size_t>{} : libraries_apart(state);
         // ONLY THE PROJECT'S EDGES. See DependencySpec::linkage — a package
         // deep in the graph imposing a whole-image layout on its consumer is a
         // supply-chain property, not a convenience. The project is the root
@@ -1778,6 +1793,8 @@ static std::expected<void, std::string> step9_dependency_link_forms(PrepareState
                 }
             }
             auto allowed = lf::admissible(facts, targetFacts);
+            if (!request.wholeIsExplicit)
+                request.whole = apart.contains(i) ? lf::DepLinkage::Shared : lf::DepLinkage::Static;
             DependencyLinkForm form;
             form.answer   = lf::resolve(facts, allowed, request);
             // Recorded for a package that has a library to link; a package of
@@ -1866,6 +1883,26 @@ static void step9_define_graph_package_entry_closure(PrepareState& state) {
                 entry["features"] = std::move(active);
                 entry["feature_list"] = mcpp::pm::feature_list_json(mcpp::manifest::feature_catalog(pm));
             }
+            // A library used by the interface of its images (SPEC-014 §4.10): which they
+            // are, where, and the base package their run-time is of.
+            if (auto used = state.usedImages.find(i); used != state.usedImages.end()) {
+                nlohmann::json files = nlohmann::json::array();
+                for (auto const& f : used->second.files) files.push_back(f.filename().generic_string());
+                entry["images"] = {
+                    {"target", used->second.target.str()}, {"files", std::move(files)},
+                    {"placement", used->second.beside ? "beside" : "program"},
+                };
+                if (auto run = state.imageRunTimes.find(used->second.target.str());
+                    run != state.imageRunTimes.end() && !run->second.package.empty())
+                    entry["images"]["run_time"] = run->second.package;
+            }
+            // A dependency asked prebuilt (SPEC-004 `try-prebuilt`): what was taken, or why not.
+            if (auto choice = state.prebuilt.find(i); choice != state.prebuilt.end()) {
+                auto& note = entry["prebuilt"];
+                note = {{"form", choice->second.taken ? choice->second.form : std::string("source")}};
+                if (!choice->second.ref.empty()) note["package"] = choice->second.ref;
+                if (!choice->second.reason.empty()) note["reason"] = choice->second.reason;
+            }
             // The package's root as the build reads it (its patches applied):
             // the tree a patch of it is written from (docs/05).
             std::error_code ec;
@@ -1904,11 +1941,10 @@ static void step9_define_graph_package_entry_closure(PrepareState& state) {
             targets.push_back({{"name", t.name}, {"kind", std::string(kind)}});
         }
         entry["targets"] = std::move(targets);
-        entry["metadata"] = pm.packageMetadataJson.empty()
-            ? nlohmann::json::object()
-            : nlohmann::json::parse(pm.packageMetadataJson, nullptr,
-                                    /*allow_exceptions=*/false);
-        if (entry["metadata"].is_discarded()) entry["metadata"] = nlohmann::json::object();
+        entry["metadata"] = nlohmann::json::object();
+        for (auto const& [name, text] : pm.packageMetadata)
+            if (auto value = nlohmann::json::parse(text, nullptr, /*allow_exceptions=*/false); !value.is_discarded())
+                entry["metadata"][name] = std::move(value);
         return entry;
     };
 

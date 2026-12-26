@@ -1098,7 +1098,8 @@ mcpp 会写出 `<暂存树>.stage-manifest` —— 一个兄弟文件，永不�
   这份文档以及程序的重跑键都相同。成员的程序按依赖在前的顺序运行。
 - **`[package.metadata.<tool>]` 是包对自身的陈述。** 引擎不解释这张表。其中的路径由读取方
   相对于该条目的 `manifest_dir` 解析，因为只有读取方知道哪些值是路径。旧引擎忽略这张表，
-  所以已发布的包可以在其使用方升级之前就写上它。
+  所以已发布的包可以在其使用方升级之前就写上它。文档中是对本次构建的目标而言的表：写给该目标的表
+  （`[target.<selector>.package.metadata.<名字>]`，2026.12.26.1+）取代同名的通用表。
 - **文档内容属于重跑键。** 修改某个依赖的 `[package.metadata]` 会让根包的程序重跑；修改该
   依赖的源码不会。
 - 这些条目就是 `resolution.json` 的 `graph` 一节再加四项（`manifest_dir`、`features`、
@@ -1280,7 +1281,7 @@ mcpp 会把它自己构建时用的**同一份** std 模块暂存过来，缓存
 
 | 变量 | 类型化读取 | 值 |
 |---|---|---|
-| `MCPP_TARGET` | `mcpp::target()` | 解析后的 canonical 三元组（交叉构建下是 `--target` 三元组，原生构建是宿主） |
+| `MCPP_TARGET` | `mcpp::target()` | 解析后的 canonical 三元组（交叉构建下是 `--target` 三元组；否则是工具链自己的目标，如 Windows 上 GCC 的 `x86_64-windows-gnu`，或宿主三元组；[21](21-the-target-triple.md)） |
 | `MCPP_TARGET_OS` *(0.0.100+)* | `mcpp::target_os()` | 目标的 OS 段（`linux`/`macos`/`windows`）——不必再手撕 `MCPP_TARGET` |
 | `MCPP_TARGET_ARCH` *(0.0.100+)* | `mcpp::target_arch()` | 目标的 arch 段（GNU 拼写：`x86_64`、`aarch64`…） |
 | `MCPP_TARGET_ENV` *(0.0.100+)* | `mcpp::target_env()` | 目标的 env 段（`gnu`/`musl`/`msvc`）；三元组无 env 段（macOS）时为空串 |

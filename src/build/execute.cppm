@@ -22,7 +22,8 @@ import mcpp.build.test_schedule;   // the order, division and shards of a run (d
 import mcpp.diag;
 import mcpp.build.plan;
 import mcpp.toolchain.triple;
-import mcpp.build.refusal;         // a set member its platform does not serve
+import mcpp.build.refusal;         // a set member its platform does not serve; the circle of a joint plan
+import mcpp.libs.path_identity;
 import mcpp.freestanding.runner;
 import mcpp.platform;
 import nlohmann.json;   // the plan event's platform objects
@@ -39,6 +40,7 @@ import mcpp.build.ninja;
 import mcpp.buildopt.keep;
 import mcpp.build.dirlock;     // the build directory's lock (mcpp#839)
 import mcpp.build.graph_engine; // the engine a graph names (2026-11-12 §17)
+import mcpp.build.stopped;      // a machine that stopped during a build (mcpp#1132)
 import mcpplibs.os.process;      // the identity of this invocation (its protocol directory)
 import mcpplibs.os.fs;           // the budget's slot locks (SPEC-017 O11)
 import mcpplibs.os.machine;      // the machine a run records (SPEC-017 P12.4)
@@ -2283,11 +2285,10 @@ export int run_build_plan(BuildContext& ctx, bool no_cache,
         // reads to tell that the compiler or the base changed, and without them
         // it would reuse what another compiler built in this directory.
         std::error_code ec;
-        const std::string lock(mcpp::build::dirlock::kLockName);
         for (auto const& e : std::filesystem::directory_iterator(ctx.outputDir, ec)) {
             const auto name = e.path().filename().string();
-            if (name == "lineage" || name == "toolchain" || name == "fingerprint" || name == "uses.list"
-                || name == lock || name == lock + ".owner")
+            if (name == "lineage" || name == "toolchain" || name == "fingerprint" || name == "payloads" || name == "uses.list"
+                || mcpp::build::dirlock::of_holds(name))
                 continue;
             std::error_code rec;
             std::filesystem::remove_all(e.path(), rec);
@@ -3162,10 +3163,25 @@ bool xlings_payloads_present(const BuildCacheEntry& e) {
     });
 }
 
+// The payloads the entry's build read hold the files they held: none was
+// packaged again (mcpp#1140). A build whose list names none was made before
+// the list did.
+bool payloads_unchanged(const BuildCacheEntry& e) {
+    std::ifstream in(std::filesystem::path(e.outputDir) / e.planState / "uses.list", std::ios::binary);
+    for (std::string line; std::getline(in, line);) {
+        const auto tab = line.rfind('\t');
+        if (!line.starts_with("payload ") || tab == std::string::npos) continue;
+        const std::filesystem::path dir(line.substr(8, tab - 8));
+        if (line.substr(tab + 1) != std::format("{}", std::max(0, mcpp::provider::revision_of(dir).value_or(0)))) return false;
+    }
+    return true;
+}
+
 // A toolchain named by path (mcpp#755) is unchanged since the entry's build:
 // each of its programs has the size and modification time prepare recorded
-// beside the build. A managed toolchain never changes in place, and a build
-// without the record used none.
+// beside the build. A managed toolchain changes in place only when it is
+// packaged again (`payloads_unchanged`), and a build without the record used
+// none.
 bool local_toolchain_unchanged(const std::filesystem::path& outputDir) {
     std::ifstream in(outputDir / "local-toolchain.stamp", std::ios::binary);
     if (!in) return true;
@@ -3293,6 +3309,11 @@ admit_recorded_build(const BuildCacheEntry& e, const ReplayAsk& ask) {
     if (!e.fingerprint.empty() && outputDir.filename().string() != e.fingerprint)
         return std::unexpected("the recorded build directory is not the one for this fingerprint");
 
+    // What a machine that stopped during a build leaves is taken for up to date by the graph
+    // (mcpp#1132); the full path empties the directory.
+    if (mcpp::build::stopped::under(outputDir))
+        return std::unexpected("the machine stopped during the last build of this directory");
+
     std::error_code ec;
     const bool testGraph = ask.graphFile != "build.ninja";
     // A plan of its own replays the graph in its directory (§3.7.1); a test
@@ -3366,6 +3387,7 @@ admit_recorded_build(const BuildCacheEntry& e, const ReplayAsk& ask) {
     if (dep_sources_newer_than(e.depSourceRoots, ninjaTime))
         return std::unexpected(std::format("{} manifest or source is newer than {}", ask.treesName, ask.graphFile));
     if (!xlings_payloads_present(e)) return std::unexpected("a recorded xlings payload is missing");
+    if (!payloads_unchanged(e)) return std::unexpected("a payload the recorded build read was packaged again");
     if (!local_toolchain_unchanged(e.outputDir))
         return std::unexpected("a program of the toolchain named by path changed");
 
@@ -7887,13 +7909,7 @@ export int run_tests(std::span<const std::string> passthrough,
     // does to `mcpp run` — `[xlings.workspace]` has no separate `test` tier
     // because there is no separate need.
     overrides.will_run = true;
-    // The leg an archive records: the target as its canonical name, the host's
-    // when none was asked for.
-    const std::string legTriple = [&] {
-        if (overrides.target_triple.empty()) return mcpp::toolchain::triple::host_triple().str();
-        auto t = mcpp::toolchain::triple::parse(overrides.target_triple);
-        return t ? t->str() : overrides.target_triple;
-    }();
+    const std::string requested = overrides.target_triple;
     // THE TEST FAST PATH (T7): an unchanged project's tests, from the record
     // the last full path wrote, without planning.
     if (fastPossible) {
@@ -7905,7 +7921,7 @@ export int run_tests(std::span<const std::string> passthrough,
             tb.ctx.emplace(std::move(fastCtx));
             // The record serves the host only and no runner: the target a
             // refusal to execute names is the host's.
-            tb.runnerChoice.tripleKey = legTriple;
+            tb.runnerChoice.tripleKey = mcpp::toolchain::triple::host_triple().str();
             tb.archived = std::move(*runs);
             tb.bulkBuiltEverything = true;
             tb.programEnv = programEnv;
@@ -7994,7 +8010,9 @@ export int run_tests(std::span<const std::string> passthrough,
                                    member_ms(), summary);
     if (fastPossible && tb.affected == std::nullopt && testOpts.archive.empty()) write_test_plan(tb, "");
     if (rc != 0 || testOpts.archive.empty()) return rc;
-    const ArchiveLeg leg{legTriple, ctx, &tb.programEnv};
+    // The leg an archive records: the requested target by its canonical name, else what the build is for.
+    const auto asked = mcpp::toolchain::triple::parse(requested);
+    const ArchiveLeg leg{asked ? asked->str() : requested.empty() ? target_name(*ctx) : requested, ctx, &tb.programEnv};
     return write_test_archive(testOpts, std::span<const ArchiveLeg>(&leg, 1));
 }
 
@@ -8369,15 +8387,49 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
         sessions.push_back(std::move(tb));
     };
 
-    for (auto const& g : groups) {
-        std::vector<std::size_t> who;
-        for (auto const& mp : g)
-            if (auto it = indexOf.find(mp); it != indexOf.end() && planned[it->second])
-                who.push_back(it->second);
-        if (who.empty()) continue;
+    // The member whose tests close the circle a joint plan was refused for,
+    // taken out of `who`.
+    auto leave_out = [&](std::vector<std::size_t>& who) -> std::optional<std::size_t> {
+        for (auto const& root : mcpp::build::refusal::take_cycle()) {
+            const auto it = std::ranges::find_if(who, [&](std::size_t i) {
+                return mcpp::libs::path_identity::same(wsRoot / members[i].path, root); });
+            if (it == who.end()) continue;
+            const auto out = *it;
+            who.erase(it);
+            return out;
+        }
+        return std::nullopt;
+    };
+    auto names_of = [&](const std::vector<std::size_t>& who) {
+        std::string out;
+        for (auto i : who) out += (out.empty() ? "" : ", ") + members[i].path;
+        return out;
+    };
+    // Plans `who` together; returns the members left to a plan after it.
+    auto plan_group = [&](std::vector<std::size_t> who) -> std::vector<std::size_t> {
+        // A CIRCLE THAT THE MEMBERS' [dev-dependencies] CLOSE TOGETHER is in no
+        // member's own plan: the tests of a dependency are not built. One member
+        // of it is left to the next plan, and the others share this one. Each
+        // member was planned alone, and nothing said so (mcpp#1129: 45 members
+        // took 21 minutes to plan for a circle of four).
+        std::vector<std::size_t> apart;
+        std::string circles;
         auto tb = plan_session(who);
-        if (tb) { attach(std::move(*tb), who); continue; }
-        if (who.size() == 1) { slots[who.front()].error = tb.error(); continue; }
+        while (!tb && who.size() > 1) {
+            const auto out = leave_out(who);
+            if (!out) break;
+            apart.push_back(*out);
+            circles += (circles.empty() ? "" : "\n") + tb.error().substr(0, tb.error().find('\n'));
+            tb = plan_session(who);
+        }
+        if (!apart.empty())
+            mcpp::diag::degraded("workspace/plan", std::format(
+                "the members' tests do not plan together: {}", circles),
+                std::format("{} {} planned after the others, and what they share is compiled for each plan",
+                            names_of(apart), apart.size() == 1 ? "is" : "are"),
+                "remove a [dev-dependencies] edge of the circle, or move the tests that need it to a member of their own");
+        if (tb) { attach(std::move(*tb), who); return apart; }
+        if (who.size() == 1) { slots[who.front()].error = tb.error(); return apart; }
         // The group did not plan, and the message does not say which member is
         // to blame. Each member is planned alone to find out: the ones that
         // plan are planned together again without the others, and the ones
@@ -8390,13 +8442,25 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
             else slots[i].error = one.error();
         }
         if (survivors.size() > 1) {
-            if (auto together = plan_session(survivors)) {
+            auto together = survivors.size() < who.size() ? plan_session(survivors) : std::move(tb);
+            if (together) {
                 attach(std::move(*together), survivors);
-                continue;
+                return apart;
             }
+            mcpp::diag::degraded("workspace/plan", std::format(
+                "{} do not plan together, and each plans alone: {}", names_of(survivors), together.error()),
+                "each is planned and built alone, and what they share is compiled for each plan");
         }
         for (std::size_t k = 0; k < survivors.size(); ++k)
             attach(std::move(alone[k]), {survivors[k]});
+        return apart;
+    };
+    for (auto const& g : groups) {
+        std::vector<std::size_t> who;
+        for (auto const& mp : g)
+            if (auto it = indexOf.find(mp); it != indexOf.end() && planned[it->second])
+                who.push_back(it->second);
+        while (!who.empty()) who = plan_group(std::move(who));
     }
     // The groups' compile databases are published once, as the union, below:
     // a group's own build must not publish the root's as if it were the only

@@ -193,4 +193,78 @@ void joinFeatureIncludeDirs(PrepareState& state, mcpp::modgraph::PackageRoot& pk
                     ? m.package.name : m.package.namespace_ + "." + m.package.name);
 }
 
+// The place in the graph `source` states for itself: its features, what it provides, claims and requires, and the
+// tools it names for a run. The tools of its build have nothing to do for a library that is built.
+static void keep_place(mcpp::manifest::Manifest& into, const mcpp::manifest::Manifest& source) {
+    into.featuresMap = source.featuresMap;
+    into.featureDescriptions = source.featureDescriptions;
+    into.featureMutexGroups = source.featureMutexGroups;
+    into.featureMutexGroupOwnerErrors = source.featureMutexGroupOwnerErrors;
+    into.featureProvides = source.featureProvides;
+    into.featureRequires = source.featureRequires;
+    into.buildConfig.featureDefines = source.buildConfig.featureDefines;
+
+    into.provides = source.provides;
+    into.exclusive = source.exclusive;
+    into.requires_ = source.requires_;
+    into.privateRequires = source.privateRequires;
+    into.capabilityDefaults = source.capabilityDefaults;
+
+    into.xlings = source.xlings;
+    const auto of_its_build = [&](const std::string& tool) {
+        return source.xlings.when_of(tool) == mcpp::manifest::ToolWhen::Build; };
+    std::erase_if(into.xlings.deps, of_its_build);
+    for (auto& [_, tools] : into.xlings.featureDeps) std::erase_if(tools, of_its_build);
+}
+
+// What `source` says its code asks of the target it is linked for, and of the machine it runs on.
+static void keep_code_requirements(mcpp::manifest::Manifest& into, const mcpp::manifest::Manifest& source) {
+    into.kernelAbiRequiresInterfaces = source.kernelAbiRequiresInterfaces;
+    into.featureRequiresAbiThreads = source.featureRequiresAbiThreads;
+    into.featureRequiresAbiExceptions = source.featureRequiresAbiExceptions;
+    into.targetFeatureRequiresAbiThreads = source.targetFeatureRequiresAbiThreads;
+    into.targetFeatureRequiresAbiExceptions = source.targetFeatureRequiresAbiExceptions;
+    into.requiresAbiThreads = source.requiresAbiThreads;
+    into.requiresAbiExceptions = source.requiresAbiExceptions;
+    into.targetRequiresAbiThreads = source.targetRequiresAbiThreads;
+    into.targetRequiresAbiExceptions = source.targetRequiresAbiExceptions;
+
+    auto& runtime = into.runtimeConfig;
+    runtime.dlopenLibs = source.runtimeConfig.dlopenLibs;
+    runtime.capabilities = source.runtimeConfig.capabilities;
+    runtime.provides = source.runtimeConfig.provides;
+    runtime.providerOverrides = source.runtimeConfig.providerOverrides;
+    runtime.requirements = source.runtimeConfig.requirements;
+}
+
+// Images were made for a target of their own and have met there what their code asks of one: its layers (`mcpp:`)
+// and its ABI. A program of a system that calls them supplies neither.
+static void drop_code_requirements(mcpp::manifest::Manifest& into) {
+    mcpp::manifest::Manifest none;
+    none.runtimeConfig.provides = into.runtimeConfig.provides;
+    none.runtimeConfig.providerOverrides = into.runtimeConfig.providerOverrides;
+    keep_code_requirements(into, none);
+    const auto layer = [](const std::string& name) { return name.starts_with("mcpp:"); };
+    std::erase_if(into.requires_, layer);
+    for (auto& [_, names] : into.featureRequires) std::erase_if(names, layer);
+    into.privateRequires.clear();
+}
+
+std::expected<void, std::string> replace_package(PrepareState& state, std::size_t i,
+                                                 const std::filesystem::path& root,
+                                                 mcpp::manifest::Manifest manifest, PackageCode code) {
+    keep_place(manifest, state.packages[i].manifest);
+    if (code == PackageCode::Linked) keep_code_requirements(manifest, state.packages[i].manifest);
+    else drop_code_requirements(manifest);
+    withdraw_link_flags(state, i);
+    for (auto& [_, record] : state.resolved)
+        if (record.depIndex + 1 == i) record.linkFlagsAdded.clear();
+    auto& slot = *state.dep_manifests[i - 1];
+    slot = std::move(manifest);
+    auto pkg = makePackageRoot(state, root, slot);
+    if (!pkg) return std::unexpected(pkg.error());
+    state.packages[i] = std::move(*pkg);
+    return {};
+}
+
 } // namespace mcpp::build

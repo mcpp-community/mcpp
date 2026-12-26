@@ -141,6 +141,31 @@ gives it an `emscripten` block; one that builds for bare metal gives it a
 a target read the build machine's block, so the same project took different
 flags on a Linux and on a Windows machine.
 
+A key of the `mcpp` table holds for every target; the same key in a platform's
+block holds where the target is that platform. The platform is the target's, not
+what the build stands on: a program cross-built over openkal for macOS
+(`aarch64-macos-musl`) reads `macosx`, and an ok image (`x86_64-openkal`) reads
+`openkal`. `metadata` (2026.12.26.1+), which a manifest writes as
+`[package.metadata]`, is such a key: what any target may use stands at the top,
+what one platform alone uses in its block, where a table takes the place of the
+general one of its name.
+
+```lua
+mcpp = {
+    sources = { "*/sqlite3.c" },
+    linux   = { cflags = { "-D_GNU_SOURCE" } },
+    openkal = {
+        cflags   = { "-D_GNU_SOURCE" },
+        metadata = { interface = { headers = { "sqlite3.h" }, words = { sqlite3_config = 3 } } },
+    },
+}
+```
+
+A platform that has a block of its own no longer reads the one it borrowed, so the
+block states what it needs of it, or the key with an empty value (`ldflags = {}`).
+`mcpp xpkg parse` names the keys a block leaves out (`xpkg/platform-block`), and with
+`--all-os` reads every block the segment has.
+
 ## 4. Wait for the artifact
 
 **The index is an artifact, not a git clone.** Merging to `main` is not

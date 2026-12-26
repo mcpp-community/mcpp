@@ -12,6 +12,7 @@
 //   mcpp.manifest.xpkg   xpkg .lua `mcpp = {}` segment (index descriptors)
 //   mcpp.manifest.flag_words  the words an element of a compile-flag list stands for
 //   mcpp.manifest.platform    what a platform states (SPEC-013), and its TOML reader
+//   mcpp.manifest.distribution  what `mcpp pack` states of a library package (SPEC-014 §4.9)
 //   mcpp.pm.compat.workspace_position  COMPAT(workspace-position): a workspace
 //                        root's own tables given to members by position
 
@@ -27,5 +28,7 @@ export import mcpp.manifest.platform_toml;
 export import mcpp.manifest.platform_providers;
 export import mcpp.manifest.key_registry;
 export import mcpp.manifest.dependency_tables;
+export import mcpp.manifest.distribution;
+export import mcpp.manifest.xlings_tools;
 export import mcpp.pm.compat.workspace_position;
 export import mcpp.pm.compat.registry;

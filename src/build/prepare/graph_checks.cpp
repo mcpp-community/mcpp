@@ -64,14 +64,29 @@ std::expected<void, std::string> step4b_cycle_check(PrepareState& state) {
             if (e.dependencyPackageIndex >= state.packages.size()) continue;
             deps[e.consumerPackageIndex].push_back(e.dependencyPackageIndex);
         }
-        if (auto order = mcpp::graph::topological_order(deps); !order) {
-            std::string path;
-            for (auto p : order.error().cycle) {
-                if (!path.empty()) path += " -> ";
-                path += std::format("'{}'",
-                    mcpp::build::qualified_package_name(state.packages[p].manifest));
+        // An edge of a selected member's `[dev-dependencies]` alone is in this
+        // graph because the member's tests are.
+        auto of_tests_only = [&](std::size_t from, std::size_t to) {
+            bool any = false;
+            for (auto const& e : state.dependencyEdges) {
+                if (e.consumerPackageIndex != from || e.dependencyPackageIndex != to) continue;
+                if (!e.devTable) return false;
+                any = true;
             }
-            refusal::record(refusal::Code::PackageCycle);
+            return any;
+        };
+        if (auto order = mcpp::graph::topological_order(deps); !order) {
+            auto const& ring = order.error().cycle;
+            std::string path;
+            std::vector<std::filesystem::path> closing;
+            for (std::size_t i = 0; i < ring.size(); ++i) {
+                path += std::format("{}'{}'", i > 0 ? " -> " : "",
+                    mcpp::build::qualified_package_name(state.packages[ring[i]].manifest));
+                if (i + 1 == ring.size() || !of_tests_only(ring[i], ring[i + 1])) continue;
+                path += " [dev-dependencies]";
+                closing.push_back(state.packages[ring[i]].root);
+            }
+            refusal::record_cycle(std::move(closing));
             return std::unexpected(std::format(
                 "dependency cycle: {}.\n"
                 "       A package cannot reach itself through its own dependencies.\n"

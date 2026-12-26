@@ -38,6 +38,7 @@ export module mcpp.pack;
 
 import std;
 import mcpp.config;
+import mcpp.manifest.types;
 import mcpp.pack.binfmt;
 import mcpp.pack.host_requirements;
 import mcpp.pack.stage_tree;
@@ -94,6 +95,17 @@ struct LoadedLeg {
     std::filesystem::path artifact;
 };
 
+// An image this build sealed for its platform (SPEC-013 §4.6). A package that
+// strips takes the link's own output, strips it and seals what is left, with
+// the same steps and the same needed images: a sealed image cannot be stripped.
+struct SealedImage {
+    std::filesystem::path                 built;     // the path the build published
+    std::filesystem::path                 unsealed;
+    std::vector<std::vector<std::string>> steps;
+    std::vector<std::string>              needed;    // absolute
+    std::string                           leg;       // empty for the pack's own leg
+};
+
 // What happens when a FORMAT's dependency closure cannot be resolved on this
 // host, as a function of the format alone — never of the reason (a Mach-O
 // program whose loader ignores `LD_TRACE_LOADED_OBJECTS`, or a Windows host
@@ -110,13 +122,33 @@ enum class ClosureUnavailableOutcome { CommandFails, StageWithoutClosure };
 
 ClosureUnavailableOutcome closure_unavailable_outcome(Format format);
 
+// The package `mcpp pack --from` writes (SPEC-014 §4.9): read from an index and
+// built with its own manifest, for the project the command runs in.
+struct PackSubject {
+    std::filesystem::path root;      // the package's own directory, which nothing is written into
+    std::filesystem::path base;      // the project: its indices, and `target/dist`
+    std::filesystem::path workDir;   // where the builds write
+    std::shared_ptr<const mcpp::manifest::Manifest> manifest;
+    std::string source;              // <namespace>.<name>@<version>
+    std::string sha256;              // of the index entry; empty where it states none
+    std::string target;              // the triple `manifest` describes it for; empty: this machine's
+};
+
 struct Options {
+    std::optional<PackSubject> subject;
     Mode                            mode         = Mode::BundleProject;
     // The three axes (SPEC-014 §1) beyond `mode` and `format`: the linkage
     // the pack builds with, whether the format was stated (a format left to
     // the target is a zip for a Windows program and a tar elsewhere), and the
     // container's compression.
     Linkage                         linkage      = Linkage::Unstated;
+    // A LIBRARY'S legs (SPEC-014 §1.4): its forms (`--linkage static,shared`,
+    // `[pack] linkage`; empty: the target's kind) and the toolchains, one leg
+    // per target and toolchain (`--toolchain`, repeatable, else `[pack]
+    // toolchains`; empty: the build's).
+    std::vector<Linkage>            libraryForms;
+    std::vector<std::string>        toolchains;
+    bool                            toolchainsFromFlag = false;
     bool                            formatStated = false;
     mcpp::pack::compress::Choice    compression;
     bool                            compressionFromFlag = false;   // --compress, not [pack]
@@ -292,6 +324,7 @@ struct Plan {
     std::vector<LoadedLeg>               loadedLegs;
     std::string                          packageName;
     std::string                          packageVersion;
+    mcpp::manifest::PackageAbout         about;             // what the package says of itself
     std::string                          triple;            // e.g. "x86_64-linux-musl"
     // From manifest [pack]
     std::vector<std::string>             includeGlobs;
@@ -321,6 +354,17 @@ struct Plan {
     // the triple, as for wasm: the file is an ELF shared object that no loader
     // of this machine runs, and its closure is the images it names.
     bool                                 targetIsLoaded = false;
+    // The run-time a base package supplies built (`BuildPlan::builtRuntime`):
+    // its soname and package, and per leg's build directory the reduced image a
+    // package carries instead of the built one (SPEC-014 §1.2).
+    std::string                          runtimeName;
+    std::string                          runtimePackage;
+    std::map<std::filesystem::path, std::filesystem::path> carriedRuntimes;
+    // Per leg, the package that has the run-time where the machine provides it
+    // (`xim:libokrt@>=1.2`): `--mode system`. And the run-times the images were
+    // built with, which are not in the package.
+    std::map<std::string, std::vector<std::string>> runtimeNeeds;
+    std::vector<std::filesystem::path>   machineRuntimes;
     // The target's platform (SPEC-013): the carrier a self-contained pack of
     // a loaded artifact is built over (§4.7).
     mcpp::platform::Resolved             platform;
@@ -363,6 +407,8 @@ struct Plan {
     // them: they were compiled from source by this build. Set after
     // `make_plan`, by the caller that holds the build plan.
     std::vector<std::filesystem::path>   graphSharedLibraries;
+    // The sealed images of every leg.
+    std::vector<SealedImage>             sealedImages;
 };
 
 // Does packing `plan` strip anything? The strip decision, AND a format whose
@@ -647,11 +693,26 @@ std::optional<Mode> parse_mode(std::string_view s);
 std::vector<std::string> shared_library_floors(const std::filesystem::path& artifact,
                                                std::string_view cxxRuntimeDep);
 
+// WHAT A LIBRARY LEG'S `requires` SAYS OF THE C LIBRARY (SPEC-014 §4.9): for each
+// prefix of the version nodes the image takes from a library that is neither the
+// compiler's run-time nor one of `supplied` (a dependency's library),
+// `<prefix> >=<highest version>`, and `<major+1` where that major is the major of
+// the soname (`libx.so.1`, `libx-1.okso`) that carries it.
+std::expected<std::vector<std::string>, std::string>
+version_ranges(const std::filesystem::path& image, const std::vector<std::string>& supplied);
+
+// WHAT THE PLATFORM SAYS OF AN ARTIFACT, by the tool it names for that (SPEC-013
+// §10 `floor`): the release of its runner the artifact needs, and the interfaces
+// it offers to a program that opens it. Empty where the platform names none.
+std::expected<std::string, std::string>
+said_of_artifact(const mcpp::platform::Resolved& platform, const std::filesystem::path& artifact);
+
 } // namespace mcpp::pack
 
 module :private;
 
 import mcpp.build.loader_contract;
+import mcpp.build.seal;       // a stripped image is sealed again
 import mcpp.build.stage;      // place_runtime_dlls publishes through the staging primitive
 import mcpp.build.runtime_placement;   // and decides the C++ runtime's names by the plan's rule
 import mcpp.pack.relocate;
@@ -671,6 +732,7 @@ import mcpp.build.prepare_inputs;  // cfgpred: the target's conditional tables
 import mcpp.toolchain.triple;
 import mcpp.toolchain.target_schema;
 import mcpp.toolchain.base;
+import mcpp.toolchain.base_probe;
 import mcpp.diag;
 import mcpp.runtime.elf;
 import mcpplibs.os.fs;            // a path as text for a tool
@@ -688,6 +750,55 @@ ClosureUnavailableOutcome closure_unavailable_outcome(Format format) {
 } // namespace mcpp::pack
 
 namespace mcpp::pack {
+
+namespace {
+
+// `6` of `libc.so.6`; empty where the soname states none (`libokrt.okso`).
+std::string soname_major(std::string_view soname) {
+    const auto at = soname.find(".so.");
+    if (at == soname.npos) return {};
+    auto major = soname.substr(at + 4);
+    major = major.substr(0, major.find('.'));
+    const bool digits = !major.empty() && std::ranges::all_of(major, [](char c) { return c >= '0' && c <= '9'; });
+    return digits ? std::string(major) : std::string{};
+}
+
+} // namespace
+
+std::expected<std::vector<std::string>, std::string>
+version_ranges(const std::filesystem::path& image, const std::vector<std::string>& supplied) {
+    auto imports = mcpp::runtime::elf::versioned_dynamic_imports(image);
+    if (!imports) return std::unexpected(imports.error());
+    struct Range { std::string version; bool bounded = true; };
+    std::map<std::string, Range> ranges;
+    for (auto const& symbol : *imports) {
+        const std::string_view node = symbol.version;
+        const auto cut = node.rfind('_');
+        if (cut == node.npos || cut + 1 == node.size() || node[cut + 1] < '0' || node[cut + 1] > '9') continue;
+        if (node.ends_with("_PRIVATE")
+            || std::ranges::contains(mcpp::toolchain::base::kCompilerRuntimeSonames, std::string_view(symbol.library))
+            || std::ranges::contains(supplied, symbol.library))
+            continue;
+        std::string name(node.substr(0, cut));
+        std::ranges::transform(name, name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        const std::string version(node.substr(cut + 1));
+        auto [at, added] = ranges.try_emplace(std::move(name), Range{version});
+        auto& range = at->second;
+        if (!added && mcpp::toolchain::base::compare_versions(version, range.version) > 0) range.version = version;
+        // Bounded only where every library of the prefix says so: one whose file
+        // serves every image before it (`libc.so.6` names GLIBC_2.x, `libokrt.okso`
+        // no version at all) states none.
+        if (version.substr(0, version.find('.')) != soname_major(symbol.library)) range.bounded = false;
+    }
+    std::vector<std::string> out;
+    for (auto const& [name, range] : ranges) {
+        auto text = std::format("{} >={}", name, range.version);
+        if (range.bounded)
+            text += std::format(" <{}", std::stoul(range.version.substr(0, range.version.find('.'))) + 1);
+        out.push_back(std::move(text));
+    }
+    return out;
+}
 
 std::vector<std::string> shared_library_floors(const std::filesystem::path& artifact,
                                                std::string_view cxxRuntimeDep) {
@@ -832,6 +943,7 @@ make_plan(const mcpp::manifest::Manifest& manifest,
     p.programIsSharedObject = programIsSharedObject;
     p.packageName     = manifest.package.name;
     p.packageVersion  = manifest.package.version;
+    p.about           = manifest.package.about();
     p.triple          = std::string(triple);
     // Resolved graph first; the manifest's own declarations are the fallback
     // for callers that have no plan (and remain covered by the legacy vector).
@@ -1152,6 +1264,15 @@ ldd_parse(const std::filesystem::path& binary,
         deps.found.push_back(std::move(d));
     }
     return deps;
+}
+
+// AN IMAGE OF OPENKAL, marked by "OPENKAL" in the padding of its `e_ident`: the system's loader refuses
+// it ("nonzero padding in e_ident"), and its bytes follow openkal's own format.
+bool is_openkal_image(const std::filesystem::path& file) {
+    std::array<char, 16> ident{};
+    std::ifstream in(file, std::ios::binary);
+    return in.read(ident.data(), ident.size()) && std::string_view(ident.data(), 4) == "\x7f""ELF"
+        && std::string_view(ident.data() + 9, 7) == "OPENKAL";
 }
 
 // THE LOADER'S CLOSURE OF A PROGRAM AND OF WHAT THE BUILD DEPLOYED BESIDE IT
@@ -1546,10 +1667,50 @@ void copy_if_exists(const std::filesystem::path& src,
     ec = mcpp::libs::copy::file(src, dstDir / src.filename());
 }
 
+// What a package holds for `built`: itself, but for the run-time of a base
+// package, which `system` leaves to the machine and the other modes carry
+// reduced where the leg has a reduced one.
+std::optional<std::filesystem::path> carried(const Plan& plan, const std::filesystem::path& built) {
+    if (plan.runtimeName.empty() || built.filename() != plan.runtimeName) return built;
+    if (plan.opts.mode == Mode::None) return std::nullopt;
+    const auto reduced = plan.carriedRuntimes.find(built.parent_path());
+    return reduced == plan.carriedRuntimes.end() ? built : reduced->second;
+}
+
 // The runtime files the build placed relative to the executable (#615), copied
 // to the same relative path beside the staged executable. The build produced
 // every one of them, so a missing file is an error naming it rather than a
 // bundle that silently lacks it.
+// The file a package takes for the image the build published at `built`:
+// that file, or for a sealed image of a package that strips, a copy of the
+// link's output stripped and then sealed. Never the build's own file.
+std::expected<std::filesystem::path, Error>
+loaded_image(const Plan& plan, const std::filesystem::path& built)
+{
+    const auto it = std::ranges::find(plan.sealedImages, built.lexically_normal(),
+                                      &SealedImage::built);
+    if (!plan.strip || it == plan.sealedImages.end()) return built;
+    const auto& image = *it;
+    const auto dir = image.leg.empty() ? plan.projectRoot / "target" / "sealed-pack"
+                                       : plan.projectRoot / "target" / "sealed-pack" / image.leg;
+    const auto out = dir / built.filename();
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    ec = mcpp::libs::copy::file(image.unsealed, out);
+    if (ec) return std::unexpected(Error{std::format("copy {} failed: {}",
+                                                     image.unsealed.string(), ec.message())});
+    const auto debugDir = plan.debugDir.empty() || image.leg.empty() ? plan.debugDir
+                                                                     : plan.debugDir / image.leg;
+    // A shared image too: the link's output holds relocation records the seal
+    // discards, and `--strip-unneeded` keeps every symbol they name.
+    auto stripped = mcpp::pack::strip_artifact(out, mcpp::pack::ArtifactShape::Executable,
+                                               plan.stripTools, debugDir);
+    if (!stripped) return std::unexpected(Error{stripped.error()});
+    if (auto r = mcpp::build::apply_seal(image.steps, out, out, image.needed); !r)
+        return std::unexpected(Error{r.error()});
+    return out;
+}
+
 std::expected<void, Error>
 stage_runtime_files(const Plan& plan, const std::filesystem::path& stagedExeDir,
                     const std::filesystem::path& builtExeDir = {})
@@ -1558,9 +1719,13 @@ stage_runtime_files(const Plan& plan, const std::filesystem::path& stagedExeDir,
     // own files beside its own artifact.
     const auto builtDir = builtExeDir.empty() ? plan.builtBinary.parent_path() : builtExeDir;
     for (auto const& rel : plan.opts.runtimeFiles) {
-        const auto src = builtDir / rel;
+        const auto held = carried(plan, builtDir / rel);
+        if (!held) continue;
+        auto src = *held;
         const auto dst = stagedExeDir / rel;
         std::error_code ec;
+        if (auto image = loaded_image(plan, src); image) src = std::move(*image);
+        else return std::unexpected(image.error());
         if (!std::filesystem::is_regular_file(src, ec))
             return std::unexpected(Error{std::format(
                 "runtime file '{}' is not beside the built executable (looked at '{}')",
@@ -1603,6 +1768,10 @@ deployed_objects(const Plan& plan, const std::filesystem::path& program,
         } else if (id.arch != own.arch) {
             continue;
         }
+        // An image beside a program of this system is opened by the program's carrier, not by the system's
+        // loader. It is no root of the closure, and no step edits it: a rewritten search path moves its
+        // segments away from what its placement note describes, and it is then refused (SPEC 12.4).
+        if (is_openkal_image(dir / rel) && !is_openkal_image(program)) continue;
         out.push_back(rel);
     }
     return out;
@@ -1850,24 +2019,25 @@ bool is_image(const Plan& plan, const std::filesystem::path& file) {
 // WHICH RELEASE OF ITS RUNNER THE IMAGES UNDER `lib/<arch>/` NEED, as a dependency on the runner's package (SPEC-013 §10
 // `package`, `floor`; SPEC-014 §4.5 `launch.needs`): the platform's tool is asked of each, and the highest stands. A
 // machine of an earlier release refuses the image before any of it runs, so the package says which one it is for.
+//
+// A run-time the machine provides is asked too: an image over it names nothing of the system or the loader itself,
+// and is run by any runner, while its run-time is not. A later release of the run-time asks no more of a runner than
+// the one the program was built with.
 std::string runner_needed(const Plan& plan) {
     namespace fs = std::filesystem;
     namespace d = mcpp::pack::distribution;
     auto const& runner = plan.platform.fields.runner;
     if (runner.package.empty() || runner.floor.empty() || runner.cmd.empty()) return {};
     const auto name = fs::path(runner.cmd.front()).stem().string();
-    const auto tool = plan.platform.tools.find(runner.floor.front());
-    std::string highest, why;
-    if (tool == plan.platform.tools.end()) why = std::format("`{}` is no tool of the platform", runner.floor.front());
+    auto images = plan.machineRuntimes;
     std::error_code ec;
-    for (auto it = fs::recursive_directory_iterator(plan.stagingRoot / "lib", ec); why.empty() && !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-        if (!it->is_regular_file(ec) || !is_image(plan, it->path())) continue;
-        std::vector<std::string> argv{tool->second};
-        for (auto const& word : runner.floor | std::views::drop(1))
-            argv.push_back(word == "{}" ? mcpplibs::os::fs::generic_utf8(it->path()) : word);
-        auto answer = detail::run_capture(argv);
-        if (!answer) why = answer.error();
-        else if (auto version = d::floor_stated(*answer, name); !version.empty())
+    for (auto const& e : fs::recursive_directory_iterator(plan.stagingRoot / "lib", ec))
+        if (e.is_regular_file(ec) && is_image(plan, e.path())) images.push_back(e.path());
+    std::string highest, why;
+    for (auto const& image : images) {
+        auto answer = said_of_artifact(plan.platform, image);
+        if (!answer) { why = answer.error(); break; }
+        if (auto version = d::floor_stated(*answer, name); !version.empty())
             highest = d::stricter(std::move(highest), std::format("{}@>={}", runner.package, version));
     }
     if (why.empty()) return highest;
@@ -1894,12 +2064,15 @@ std::expected<void, Error> finalize_tree(const Plan& plan) {
     d::Package pkg;
     pkg.name     = plan.packageName;
     pkg.version  = plan.packageVersion;
+    pkg.about    = plan.about;
     if (plan.platform.active) pkg.platform = std::format("{}@{}", plan.platform.package, plan.platform.version);
     pkg.linkage  = plan.linkageName;
     pkg.mode     = std::string(mode_cli_name(plan.opts.mode == Mode::Static && plan.targetIsLoaded
                                              ? Mode::BundleAll : plan.opts.mode));
     pkg.legs.push_back(canonical(plan.triple));
     for (auto const& l : plan.loadedLegs) pkg.legs.push_back(l.triple);
+    if (plan.targetIsLoaded && plan.opts.mode != Mode::None) pkg.runtime = plan.runtimePackage;
+    pkg.legDeps = plan.runtimeNeeds;
     for (auto const& l : plan.extraSharedLegs) pkg.legs.push_back(l.triple);
     d::Stated stated;
     if (plan.opts.tree) {
@@ -2002,6 +2175,19 @@ std::expected<void, Error> write_container(const Plan& plan) {
 }
 
 } // namespace detail
+
+std::expected<std::string, std::string>
+said_of_artifact(const mcpp::platform::Resolved& platform, const std::filesystem::path& artifact) {
+    auto const& asked = platform.fields.runner.floor;
+    if (asked.empty()) return std::string{};
+    const auto tool = platform.tools.find(asked.front());
+    if (tool == platform.tools.end())
+        return std::unexpected(std::format("`{}` is no tool of the platform", asked.front()));
+    std::vector<std::string> argv{tool->second};
+    for (auto const& word : asked | std::views::drop(1))
+        argv.push_back(word == "{}" ? mcpplibs::os::fs::generic_utf8(artifact) : word);
+    return detail::run_capture(argv);
+}
 
 std::expected<RuntimeDllPlacement, Error>
 place_runtime_dlls(const std::filesystem::path& program,
@@ -2579,21 +2765,6 @@ run_wasm(const Plan& plan)
 // static` is `--linkage static --mode self-contained`.
 namespace {
 
-// A reference as a dependency entry of the generated manifest.
-std::string dependency_entry(const mcpp::manifest::platform::PackageRef& r) {
-    auto const& sp = r.spec;
-    const std::string ns = sp.namespace_.empty() ? std::string("mcpplibs") : sp.namespace_;
-    std::string value;
-    if (!sp.path.empty())
-        value = std::format("{{ path = \"{}\" }}", sp.path);
-    else if (!sp.git.empty())
-        value = std::format("{{ git = \"{}\", {} = \"{}\" }}", sp.git,
-                            sp.gitRefKind.empty() ? "rev" : sp.gitRefKind, sp.gitRev);
-    else
-        value = std::format("\"{}\"", sp.version);
-    return std::format("[dependencies.{}]\n{} = {}\n", ns, sp.shortName, value);
-}
-
 // The system names a package speaks of, and this machine's.
 constexpr std::string_view host_system() { return mcpp::toolchain::platform::name(); }
 
@@ -2606,6 +2777,15 @@ constexpr std::string_view host_system() { return mcpp::toolchain::platform::nam
 // `served`: false for a system whose row nothing states -- neither the engine's
 // conventions nor the platform -- which no program is built for.
 struct ProgramRow { std::string triple; std::string mode; std::string platform; bool served = true; };
+
+// A platform as `--platform` names it to a build of its own: the release the index holds, or the directory it was
+// read from where the project names a directory or a git revision. By its version a revision that no index has yet was
+// asked of the index, and a pack over it ended there.
+std::string platform_ref_of(const mcpp::platform::Resolved& P) {
+    const auto& source = P.selection.ref.spec;
+    if (!source.path.empty() || !source.git.empty()) return "path:" + P.root.generic_string();
+    return std::format("{}@{}", P.package, P.version);
+}
 
 // The platform a generated program of `triple` is built over, as `--platform`
 // names it: the target's platform where its hosted arrangement serves the
@@ -2622,15 +2802,7 @@ std::string hosted_platform_for(const mcpp::platform::Resolved* P, std::string_v
         auto h = mcpp::toolchain::triple::parse(x);
         return h && h->str() == t->str();
     });
-    if (!listed) return {};
-    if (!P->selection.ref.spec.path.empty()) return "path:" + P->root.generic_string();
-    return std::format("{}@{}", P->package, P->version);
-}
-
-// The platform a row a platform defines is built over, as `--platform` names it.
-std::string platform_ref_of(const mcpp::platform::Resolved& P) {
-    if (!P.selection.ref.spec.path.empty()) return "path:" + P.root.generic_string();
-    return std::format("{}@{}", P.package, P.version);
+    return listed ? platform_ref_of(*P) : std::string();
 }
 
 ProgramRow program_row(std::string_view system, std::string_view arch, bool single,
@@ -2766,18 +2938,21 @@ pack_generated_program(const std::filesystem::path& dir, const ProgramRow& row) 
     std::error_code ec;
     const auto out = packed_tree(dir);
     fs::remove_all(out, ec);
-    // This mcpp again: its program, or the runner and the image (design 2026-12-18 D9).
-    std::vector<std::string> argv;
-    for (const auto& word : mcpp::invocation::self_command()) argv.push_back(word.string());
+    auto argv = mcpp::invocation::self_command("mcpp");
     argv.insert(argv.end(), { "pack", "--pkg-format", "dir", "-o", "packed",
                               "--platform", row.platform.empty() ? std::string("none") : row.platform,
                               "--mode", row.mode });
     if (!row.triple.empty()) argv.insert(argv.end(), { "--target", row.triple });
+    // THE PROGRAM IS OF A ROW OF ITS OWN: the compiler and the base this command states (`--toolchain',
+    // `--sysroot') are its target's, and a started mcpp would read them. Measured: `mcpp run --target
+    // i686-openkal --sysroot source' was refused for the runner's i686-linux-musl.
+    const mcpp::run::Env own{ {"MCPP_TOOLCHAIN", ""}, {"MCPP_SYSROOT", ""} };
     int spawnError = 0;
-    auto built = mcpp::run::capture_exec(argv, {}, dir.string(), &spawnError);
+    auto built = mcpp::run::capture_exec(argv, own, dir.string(), &spawnError);
     if (spawnError != 0 || built.exit_code != 0)
         return std::unexpected(Error{std::format(
-            "packing the program under {} failed:\n{}", dir.string(), built.output)});
+            "packing the program under {} failed: `mcpp pack` {}\n{}", dir.string(),
+            mcpp::run::ended_how(built.exit_code), built.output)});
     if (fs::is_directory(out / "bin", ec)) return out / "bin";
     // A flat tree (PE) holds the generated program's own description beside
     // it; what is placed from here is the program, and the package it is
@@ -2938,7 +3113,7 @@ carrier_build(const Plan& plan, const CarrierBuild& b)
         plan.platform.display(), b.stem,
         plan.packageVersion.empty() ? "0.0.0" : plan.packageVersion,
         mcpp::libs::toml::escape_string(b.stem),
-        dependency_entry(c.package),
+        mcpp::manifest::platform::dependency_entry(c.package),
         static_row_pin(row, plan.platform.fields.toolchain.set ? plan.platform.fields.toolchain.value
                                                                : std::string()));
     std::string mainText;
@@ -3001,10 +3176,12 @@ run_loaded(const Plan& plan)
     fs::create_directories(plan.stagingRoot / "bin", ec);
     if (ec) return std::unexpected(Error{std::format(
         "cannot create staging '{}': {}", plan.stagingRoot.string(), ec.message())});
-    auto copy = [&](const fs::path& from, const fs::path& to) -> std::expected<void, Error> {
+    auto copy = [&](const fs::path& built, const fs::path& to) -> std::expected<void, Error> {
+        auto from = loaded_image(plan, built);
+        if (!from) return std::unexpected(from.error());
         fs::create_directories(to.parent_path(), ec);
-        ec = mcpp::libs::copy::file(from, to);
-        if (ec) return std::unexpected(Error{std::format("copy {} failed: {}", from.string(), ec.message())});
+        ec = mcpp::libs::copy::file(*from, to);
+        if (ec) return std::unexpected(Error{std::format("copy {} failed: {}", from->string(), ec.message())});
         return {};
     };
     const bool bundles = plan.opts.mode != Mode::None;
@@ -3027,7 +3204,9 @@ run_loaded(const Plan& plan)
         // another (measured on 2026.10.28.1: an x86-64 program carrying an
         // aarch64 image, runnable on no machine).
         if (plan.opts.mode == Mode::BundleAll && plan.opts.format != Format::SingleFile) {
-            auto packed = carrier_build(plan, { plan.builtBinary, plan.binaryName,
+            auto image = loaded_image(plan, plan.builtBinary);
+            if (!image) return std::unexpected(image.error());
+            auto packed = carrier_build(plan, { *image, plan.binaryName,
                 fs::path(plan.binaryName).stem().string(), std::string(host_system()),
                 arch_of(plan.triple), false });
             if (!packed) return std::unexpected(packed.error());
@@ -3039,7 +3218,8 @@ run_loaded(const Plan& plan)
             if (auto r = copy(plan.builtBinary, staged); !r) return r;
         }
         for (auto const& n : needed)
-            if (auto r = copy(n, plan.stagingRoot / "bin" / n.filename()); !r) return r;
+            if (auto from = carried(plan, n))
+                if (auto r = copy(*from, plan.stagingRoot / "bin" / n.filename()); !r) return r;
         if (auto r = stage_runtime_files(plan, staged.parent_path()); !r) return r;
     } else {
         // THE TREE: a `lib/<arch>/` per leg, the launchers, and the runner's
@@ -3065,7 +3245,8 @@ run_loaded(const Plan& plan)
                 auto n = needed_images(leg.artifact, plan.binaryName);
                 if (!n) return std::unexpected(n.error());
                 for (auto const& f : *n)
-                    if (auto r = copy(f, dir / f.filename()); !r) return r;
+                    if (auto from = carried(plan, f))
+                        if (auto r = copy(*from, dir / f.filename()); !r) return r;
             }
             if (auto r = stage_runtime_files(plan, dir, leg.artifact.parent_path()); !r) return r;
         }
@@ -4059,6 +4240,12 @@ std::expected<std::vector<std::filesystem::path>, Error> single_file(const Plan&
             if (!n) return std::unexpected(n.error());
             Leg leg{ l.arch, { l.artifact }, {} };
             leg.images.insert(leg.images.end(), n->begin(), n->end());
+            for (auto& file : leg.images) {
+                if (auto from = detail::carried(plan, file)) file = std::move(*from);
+                auto image = detail::loaded_image(plan, file);
+                if (!image) return std::unexpected(image.error());
+                file = std::move(*image);
+            }
             legs.push_back(std::move(leg));
         }
         for (auto& leg : legs) {

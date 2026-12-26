@@ -93,10 +93,43 @@ include 路径上。若二进制包只发布其中一部分，同一个库的公
 公开，`src/` 不公开。一个私有头文件放在 `include/` 下，是工程布局的错误，不是
 一个打包选项。
 
+### 分发包给使用方的内容（mcpp 2026.12.26.1+）
+
+使用分发包的工程得到的与使用源码时相同：
+
+- 全部公开头文件目录：各目录中的文件名互不重复时合并为 `include/`，否则依次为 `include/`、`include-2/`……；排在系统目录
+  之后的目录为 `include-after/`。放有源码的目录（如工程根）只给出头文件与它们包含的文件，不给出编译单元。头文件以引号包含其目录以外的文件时（如转发头 `#include "../../lib/x.h"`），各文件按彼此的相对位置置于 `include/` 之下，清单写出各目录的所在；
+- 已发布的模块单元以引号从其所在目录及其下层包含的文件（`#include "detail/names.inc"`），按同一路径放在 `interface/`。
+  引号包含的路径超出单元所在目录时，须由包的某个头文件目录提供，否则打包被拒绝；
+- 库链接的系统库（`-l…`、`-pthread`）与 frameworks；
+- 接口宏（`[defines]`），取制作时的值。整数宏的其他取值被拒绝；
+- 库放在程序旁的文件（`[runtime] deploy`），例如它的许可证，位于 `deploy/`，连同放置它们的陈述；
+- 包对自己在依赖图中位置的陈述：`[package]` 的 `provides`、`exclusive` 与 `requires`，各腿都有的写入。
+
+库包没有位置容纳的内容由打包指明（`pack/statement-not-carried`）：`[runtime]` 中对机器的要求，运行时的
+工具（`[xlings.dependencies]` 的 `when = "run"`），以及某个 feature 所要求的能力。经 `try-prebuilt` 取用该包的工程从源码的
+索引条目得到它们。包的链接词中系统库与 framework 以外的词同样被指明；链接该包的程序不带这些词。
+
+清单的 `[distribution]` 另陈述包由什么制作、每条腿要求什么：从目标文件读出的 C 库版本（`glibc >=2.34`）、C++ 标准库与
+语言级别、MSVC 工具集与 CRT、macOS 部署目标。只打静态库的腿另链接一次不发布的共享库，以读取 C 库的版本。
+
+### 打包索引中的包（mcpp 2026.12.26.1+）
+
+```bash
+mcpp pack --from compat.zlib@1.3.2
+```
+
+`--from <包>@<版本>` 打包索引中的一个库，而不是当前工程自己的库。该包按当前工程的
+`[indices]` 解析，以它自己的目录构建，清单用它自带的，或索引描述为每条腿的目标给出的那一份；不向该
+目录写任何文件。`--features`、`[pack]` 与目标名按该包读取。产物写在当前工程的
+`target/dist/`，`[distribution]` 写明索引中的身份，索引条目给出摘要时一并写明源码摘要。
+预编译包的发布者因此不需要持有源码副本，也不需要自己写清单。
+
 ## 发布的接口单元
 
 **lib root 的模块闭包**——按约定是 `src/<包名尾段>.cppm`，或 `[lib].path` 所
-指的文件。该单元 purview 内传递地 import 到的一切，都会被发布；其余都不发布。
+指的文件；两者都没有时，是包的构建程序生成的、名为约定文件名的那个文件（mcpp 2026.12.26.1+）。
+该单元 purview 内传递地 import 到的一切，都会被发布；其余都不发布。
 
 ```
 src/mathkit.cppm    export module mathkit;  export import :api;   → published
@@ -194,6 +227,19 @@ error: acme.mathkit@0.1.0: no prebuilt artifact matches this toolchain.
 诊断里列出它**确实拥有**哪些 tag 是刻意的：一句「没找到」会让读者去找一个
 已经在自己磁盘上的包。
 
+受检查的是本次构建实际链接的产物（mcpp 2026.12.26.1+）：包的链接陈述所指名的
+文件与其产物逐一比对，被链接的产物的 tag 不接受本次工具链时拒绝并指名该文件，
+即使包内另有产物适合。
+
+陈述了 `[distribution]` 的包按本次链接的那条腿的范围判断（C++ 标准库及其不低于制作时的主版本、glibc、CRT、部署目标），
+不按制作时的编译器判断：GCC 以 libstdc++ 构建的库链接进使用 libstdc++ 的 Clang 构建。
+要求 C++ 标准库的腿有两种：接口为 C++ 的，即发布模块单元，或库含 C++ 目标文件且有公开头文件包含标准库的头文件；以及含
+C++ 目标文件的静态库，不论其接口，因为它所用的标准库由程序的链接供给。只含 C 的库与接口为 C 的共享库不作此要求。
+未写明 `cxx_runtime` 的程序或测试，链接了带 C++ 接口且自身需要共享 C++ 运行时（`libstdc++.so.6`、`libc++.so.1`）的
+共享库包时，与链接本次构建自己的共享库时相同，以共享库形式取 C++ 运行时：一个进程只有一份 C++ 运行时。此时运行
+该程序的地方需要有该运行时；`[build] cxx_runtime = "self-contained"` 使程序自带一份。自带一份运行时的库，或接口为
+C 的库，不改变任何东西。
+
 ## 消费方式
 
 三种写法，同一条代码路径：
@@ -256,6 +302,7 @@ mcpp emit xpkg --package target/dist/mathkit-0.1.0-<tag>.tar.gz --url https://ex
 | 归档不是 `mcpp pack` 写出的 | `not-a-package-of-mcpp-pack` |
 | 早先的 mcpp 写出的库包，不带 `mcpp-package.json` | `package-without-description` |
 | 在库包目录中运行不带 `--package` 的 `emit xpkg` | `emit-inside-a-package` |
+| `--name` 给出的词不是包名 | `package-name-form` |
 | 包由以路径点名的工具链构建 | `package-built-outside-the-ecosystem` |
 
 由以路径点名的工具链构建的包只对使用同一套工具链的消费者成立；`mcpp pack` 说明这一点，它以 `path` 或 `git` 交付。
@@ -278,10 +325,18 @@ Libs.private: -lm
 Requires.private: <包的依赖，以其身份为名>
 ```
 
-`Libs.private` 为包的 `ldflags` 中的 `-l` 词。`prefix` 相对该文件给出，以路径使用库包的消费者原样读取它。条目经索引
-自带的两个函数（`xim.pkgindex.sysroot` 的 `relocate_pkgconfig`、`declare_pkgconfig`）把 `.pc` 放进环境的
-pkg-config 视图；索引中没有这两个函数时，安装写出 `.pc` 所在的目录并成功。同一系统与架构有两条腿（两个 C 库）
-的包不向环境给出 `.pc` 与 `.cps`，`emit xpkg` 说明这一点（`emit/two-legs-for-one-system`）。
+`Libs.private` 为包的 `ldflags` 中的 `-l` 词。`prefix` 相对该文件给出，以路径使用库包的消费者原样读取它。
+
+`mcpp emit xpkg --package` 写出的条目经索引的 `xim.pkgindex.library` 安装：条目指明每个系统的环境取用哪一条腿，该模块
+把包放到安装目录，把那条腿的 `.pc` 与 `.cps` 写为绝对路径并声明进环境。条目的 `deps` 列出 C 库的下限，以及索引条目带
+`mcpp_prebuilt` 的各依赖所指的包：依赖编译 C++ 时写确切版本，只编译 C 时写该版本及以上。没有预构建包的依赖由
+`emit/no-prebuilt-dependency` 列出。同一系统与架构有两条腿（两个 C 库，或两个 C++ 标准库）的包不向环境给出 `.pc` 与
+`.cps`，`emit xpkg` 说明这一点（`emit/two-legs-for-one-system`）。
+
+镜像在各系统上是同一个文件，因此一个含镜像的归档适用于其运行器存在的每个系统，条目为各系统写出它（2026.12.26.1 起）。
+包中有某个系统自己的库时，该系统取用含有它的归档；把该系统的腿与镜像打在同一个包中（`mcpp pack --target
+x86_64-linux-gnu --target x86_64-openkal`）。向打开它的程序提供接口的镜像，即插件，登记在环境的
+`lib/openkal/plugins/<接口>/<包>/` 之下，每个接口一处。
 
 暂存树的形状是重装该树的发行版格式提供者读取的契约（SPEC-014 §6、§8.1）：树的目录为 `interface/`、`include/`、
 `lib/<三元组>/`（含 `pkgconfig/` 与 `cps/`）、`share/licenses/<包>/`、树根的发布文件、`mcpp.toml` 与
@@ -327,6 +382,46 @@ ldflags = ["-Llib/x86_64-linux-musl", "-lmathkit"]
 因为这次选择发生在**消费方的构建期**——那时解析出的 target 已知——一个
 多 target 包的交叉编译天然正确，不需要索引侧或安装侧提供任何支持。
 
+### 多种 C++ 标准库（2026.12.26.1+）
+
+`--toolchain` 可重复，`[pack] toolchains` 陈述发布者的一组；每个 target 由每个工具链
+构建一次。同一三元组的各次构建使用不同的 C++ 标准库时，各在 `lib/<三元组>/<库>/`，
+以层上的条件选择：
+
+```toml
+[pack]
+toolchains = ["gcc@16.1.0", "llvm@23.1.3"]
+```
+
+```
+lib/x86_64-linux-gnu/libstdcxx/libmathkit.a
+lib/x86_64-linux-gnu/libcxx/libmathkit.a
+```
+
+```toml
+[target.'cfg(all(arch = "x86_64", os = "linux", env = "gnu", c++-abi = "libc++"))'.build]
+ldflags = ["-Llib/x86_64-linux-gnu/libcxx", "-lmathkit"]
+```
+
+两者的共享形式文件名相同，因此每条腿在 `[target.<selector>.runtime] runtime_search_dirs` 写出自己的目录，
+它排在最前搜索：链接共享库的程序载入它自己那种 C++ 标准库的一份。2026.12.26.1 之前的 mcpp 只读顶层列表，找到的是第一份。
+
+同一 C++ 标准库的两个工具链被拒绝：消费方的构建无法在两者之间选择。标准库较旧的
+那个工具链的构建能被更多消费方接受。
+
+### 两种形式（2026.12.26.1+）
+
+`--linkage static,shared`，或 `[pack] linkage = ["static", "shared"]`，一次打包写出库的
+两种形式。静态库在腿的目录，共享库（PE 上连同导入库）在腿的 `shared/`。消费方链接静态
+库；对该依赖写 `linkage = "shared"`，或整图写 `[build] dependency_linkage = "shared"`，
+链接共享库。只写 `--linkage shared` 时只写出共享库，`kind = "lib"` 的目标亦然。
+
+`kind = "lib"` 的目标写出的共享库，以及 `--from` 由索引中的包制作的共享库，与依赖该包的构建为它取的名字
+相同（[04](04-mcpp-toml.md)）：`mathkit` 写出 `shared/libmathkit.so`，命名空间 `acme` 的 `mathkit` 写出
+`shared/libacme_mathkit.so`。以 `acme.mathkit` 打包的另一个库链接的就是这个名字的文件，同时使用两个包的程序中有它。
+工程自己陈述的 `kind = "shared"` 目标保持自己的名字 `lib<目标>.so`；无论哪一种，`soname` 都是它被加载的名字。静态库保持
+目标名。
+
 > 这些条件块一律是 `cfg(...)`，从不是裸的 `[target.'<三元组>']` 键。在 mcpp
 > 2026.8.18.1 之前，裸三元组形式在没有显式 `--target` 时是失效的，于是用它的
 > 包会在 CI 里正常工作，却在开发者的机器上静默丢掉这些 flag。mcpp 生成的是
@@ -342,9 +437,81 @@ ldflags = ["-Llib/x86_64-linux-musl", "-lmathkit"]
 "compat.zlib" = "1.3.2"
 ```
 
-`path` 与 `git` 依赖会被丢弃：它们指向发布者自己的磁盘，原样重新发布出去，
-等于把一个在消费方机器上含义完全不同的地址交给了对方。一个依赖这类来源的库，
-要么把那个依赖也一并发布，要么在打包前把它 vendor 进来。
+每条腿都有的依赖写在这里。只有部分腿有的依赖（例如源码写了 `[target.'cfg(env = "musl")'.dependencies]`
+时的 musl 腿）写在这些腿的目标的 `[target.<selector>.dependencies]`，只有某条腿制作时用到的版本写在它的
+`[distribution.legs]` 表。两条腿中要求或 feature 不同的同一依赖分别写出。要求了 feature 或
+`default-features = false` 的依赖以带这些键的表写出（mcpp 2026.12.26.1+）。
+
+`path` 与 `git` 的来源不被记录：它们指向发布者自己的磁盘或一个提交，原样重新发布出去，
+等于把一个在消费方机器上含义完全不同的地址交给了对方。这样的依赖在旁边写出版本时，以该版本
+记录，与 `mcpp publish` 相同（mcpp 2026.12.26.1+）：
+
+```toml
+acme.net = { path = "../net", version = "0.3.0" }    # 记录为 "acme.net" = "0.3.0"
+```
+
+没有写出版本的依赖不进入包；消费方因此缺少它的模块或代码时，`mcpp pack` 会指明
+（`pack/dependency-not-named`）。库所展示的它的头文件在包内。
+
+共享库与其构建相同，含有它所链接的依赖的代码；只有依赖是单独的库时才另需要它：工程陈述了
+`linkage = "shared"`，或该平台的库也供其他系统的程序使用（见下）。
+
+为某些平台构建的库（例如映像平台），其平台为 C 库与 C++ 运行时加入的包不写入
+依赖：消费方的平台加入它自己的（mcpp 2026.12.26.1+）。
+
+## 映像平台的库（2026.12.26.1+）
+
+对 `x86_64-openkal` 一类目标，`mcpp pack` 写出的静态库包与共享库包，消费方不作
+任何修改即可链接并运行：
+
+- 共享库采用平台的名字（`lib<名>.okso`）；以 ELF 形式写的 `soname` 被报告且不使用；
+- 映像导出库自己的函数，尽管平台以 `-fvisibility=hidden` 编译（[35](35-platforms.md)）；
+- 共享映像先剥离后封装；
+- 清单以文件指名该映像，消费方的封装检查得到它，它被放置在消费方的程序旁。
+
+### Linux、macOS 与 Windows 的程序使用映像
+
+平台指明了相应的程序时（[35](35-platforms.md)，openkal-platform 即是），包另携带一个**接口**：
+与库同名的头文件或模块，以及把每次调用转给映像的源码。为这样的目标打包的库，在 `--linkage` 与
+`[pack] linkage` 都未陈述时写出两种形式，接口由共享的一种得出：
+
+```bash
+mcpp pack mathkit --target x86_64-openkal --target aarch64-openkal
+```
+
+```text
+  Generating the interface of mathkit's images for native programs
+      Native complete on linux, macos, windows
+```
+
+此时 `kind = "lib"` 目标的共享库以包所指名的每个依赖及其所用的库为单独的映像，一个进程因此每个库只有一份；
+包不能指名的依赖链接在库内。工程陈述为 `kind = "shared"` 的目标含有全部依赖，因为它用在没有依赖解析的地方：
+一个插件是只需要运行时的一个文件。
+
+一对映像服务于各系统的程序。消费方只写依赖：
+
+```toml
+[dependencies]
+mathkit = { path = "third_party/mathkit-0.1.0" }
+```
+
+```text
+    Prebuilt mathkit 0.1.0  openkal image, carried in the program
+```
+
+- **何时使用。** 包没有该目标的腿；接口在目标的系统上完整；本次的编译器能够编译它；包之下的每个库也能以同样
+  的方式使用，一个进程因此每个库只有一份。否则拒绝该包，并写出原因。
+- **编译的内容**是接口，使用工程自己的编译器与 C++ 标准库。工程不需要映像目标的工具链。
+- **映像的位置。** 与所需的运行时一起在程序之中，程序仍是一个文件。依赖写有 `linkage = "shared"` 时，它们是程序
+  旁的文件，`mcpp pack` 随程序携带。
+- **接口缺少的内容**由 `mcpp pack` 按系统报告，并连同位置与原因列在 `mcpp-package.json` 的 `interface.missing`。
+  有缺少的系统上不使用该包。
+- **头文件没有写出的内容**，例如可变参数的调用之后有几个参数，在库的元数据表 `interface` 中陈述：清单中为
+  `[package.metadata.interface]`，索引描述符中为映像平台的块中的 `metadata = { interface = { … } }`
+  （[11 —— 发布一个库](11-publishing-a-library.md)）。多数库不需要它：缺少什么由 `mcpp pack` 说明。其中的键由生成接口的
+  程序规定，除它以外没有读取者，从源码构建也不读。
+
+规则见 SPEC-014 §4.10 与 §6.1。
 
 ## 旧版本 mcpp 的行为
 

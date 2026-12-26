@@ -28,6 +28,8 @@ license_files_of(const std::filesystem::path& root,
                  const std::vector<std::string>& patterns);
 
 // Copy the source's license files under `stagingRoot/share/licenses/<package>/`.
+// The default set that selects nothing at the root is taken in the one
+// directory an index package's archive unpacked into.
 // A package with no declaration whose default selects nothing is appended to
 // `silent`; a package whose declared globs select nothing is warned about;
 // neither stops staging. Returns why a copy failed, or nothing.
@@ -52,6 +54,23 @@ import mcpp.libs.copy;
 
 namespace mcpp::pack {
 
+namespace {
+
+// The one directory of `root`, when what lies beside it is hidden or mcpp's own.
+std::optional<std::filesystem::path> archive_directory(const std::filesystem::path& root) {
+    std::optional<std::filesystem::path> only;
+    std::error_code ec;
+    for (auto const& e : std::filesystem::directory_iterator(root, ec)) {
+        const auto name = e.path().filename();
+        if (name.native().starts_with('.') || name == "mcpp.toml" || name == "mcpp_generated") continue;
+        if (only || !e.is_directory(ec)) return std::nullopt;
+        only = e.path();
+    }
+    return only;
+}
+
+} // namespace
+
 std::vector<std::pair<std::filesystem::path, std::filesystem::path>>
 license_files_of(const std::filesystem::path& root,
                  const std::vector<std::string>& patterns)
@@ -75,7 +94,9 @@ std::expected<void, std::string> stage_license_files(
     std::vector<std::string>& silent)
 {
     namespace fs = std::filesystem;
-    const auto files = license_files_of(source.root, source.patterns);
+    auto files = license_files_of(source.root, source.patterns);
+    if (files.empty() && !source.declared)
+        if (auto inner = archive_directory(source.root)) files = license_files_of(*inner, source.patterns);
     if (files.empty()) {
         if (source.declared)
             mcpp::diag::warning("pack", std::format(

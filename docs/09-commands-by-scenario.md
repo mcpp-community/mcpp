@@ -130,8 +130,9 @@ root made for every payload it holds, once. After the cache, `mcpp cache gc`
 asks the package provider to collect the store (`xlings self clean`): a payload
 nothing references -- no environment, no link of one, no dependency of a kept
 payload, no root -- is removed. With `--older-than`, the roots no build used
-for that long are released first. `--dry-run` says what would be collected and
-removes nothing.
+for that long are released first. A link that an interrupted build left beside
+the roots is released after an hour (2026.12.26.1+). `--dry-run` says what would
+be collected and removes nothing.
 
 ```bash
 mcpp cache gc --older-than 60d --dry-run   # what would go, cache and store
@@ -648,6 +649,11 @@ platforms that lack it, against a file that contains the version string.
 $ mcpp xpkg parse mcpp.plugins.lua --json
 {"namespace":"mcpp","name":"plugins","versions":{"linux":["0.1.1","0.1.0","latest"],"macosx":["0.1.1","0.1.0","latest"],"windows":["0.1.1","0.1.0","latest"]},"form":"A"}
 ```
+
+Without an option it reads the entry as this machine would; `--all-os` reads each
+platform's block of the `mcpp` table, those of `openkal`, `emscripten`, `ios` and bare
+metal included (2026.12.26.1+). A block that leaves out a key of the one its platform
+read before is named (`xpkg/platform-block`).
 
 `mcpp emit xpkg` generates the entry to submit. See
 [11 — Publishing a Library](11-publishing-a-library.md) for the full path.

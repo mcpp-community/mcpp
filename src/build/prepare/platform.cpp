@@ -20,6 +20,8 @@ import :state;
 import mcpp.libs.path_identity;
 
 import std;
+import mcpp.toolchain.payloads;   // what the package that serves a family builds for
+import mcpp.toolchain.registry;   // the words of a toolchain
 import mcpp.build.prepare_inputs;
 import mcpp.build.refusal;
 import mcpp.config;
@@ -31,6 +33,7 @@ import mcpp.pm.refresh_policy; // a miss of the platform column refreshes as a d
 import mcpp.pm.compat;
 import mcpp.project;
 import mcpp.targetside;
+import mcpp.toolchain.base;
 import mcpp.toolchain.triple;
 import mcpp.toolchain.platform;
 import mcpp.toolchain.target_schema;
@@ -50,13 +53,40 @@ namespace mcpp::build {
 namespace fs = std::filesystem;
 namespace mp = mcpp::manifest::platform;
 
-namespace {
+std::optional<mcpp::toolchain::triple::Triple> toolchain_target(const PrepareState& state) {
+    if (!state.overrides.target_triple.empty() || !state.tcSpec) return std::nullopt;
+    auto spec = mcpp::toolchain::parse_toolchain_spec(*state.tcSpec);
+    if (!spec) return std::nullopt;
+    if (!spec->is_host_target()) return spec->target;
+    // A compiler of this machine, or one named by path, is asked what it builds for when it is probed.
+    if (!spec->localRoot.empty() || spec->version == "system") return std::nullopt;
+    // What a family is on this machine is data (`builds-for'): GCC is MinGW's on Windows, and musl's on a Linux
+    // the glibc one is not published for.
+    auto payload = mcpp::toolchain::payloads::identify(mcpp::toolchain::to_xim_package(*spec).ximName);
+    if (!payload || payload->target.empty()) return std::nullopt;
+    return payload->target;
+}
 
 mcpp::toolchain::triple::Triple target_of(const PrepareState& state) {
     if (!state.overrides.target_triple.empty())
         if (auto t = mcpp::toolchain::triple::parse(state.overrides.target_triple)) return *t;
-    return mcpp::toolchain::triple::host_triple();
+    return toolchain_target(state).value_or(mcpp::toolchain::triple::host_triple());
 }
+
+std::string target_name(const BuildContext& ctx) {
+    if (ctx.tc.targetTriple.empty()) return mcpp::toolchain::triple::host_triple().str();
+    const auto t = mcpp::toolchain::triple::parse(ctx.tc.targetTriple);
+    return t ? t->str() : ctx.tc.targetTriple;
+}
+
+void tell_target(mcpp::build::BuildProgramEnv& env, const PrepareState& state) {
+    const auto asked = mcpp::toolchain::triple::parse(state.overrides.target_triple);
+    env.targetTriple = asked ? asked->str() : state.overrides.target_triple;
+    env.targetProvider = state.targetChoice.provider;
+    if (const auto own = toolchain_target(state)) env.impliedTriple = own->str();
+}
+
+namespace {
 
 // The package short name a reference names, before the package is fetched:
 // the reference's own name (a git reference always has one), or the
@@ -141,9 +171,10 @@ mcpp::platform::Matches matcher(cfgpred::Ctx c) {
 
 } // namespace
 
-std::expected<std::string, std::string>
-platform_selection_for(const mcpp::toolchain::triple::Triple& t, const BuildOverrides& overrides) {
-    const auto flag = !overrides.platform_choice.empty()
+std::expected<mcpp::platform::Selection, std::string>
+selection_for(const mcpp::toolchain::triple::Triple& t, const BuildOverrides& overrides, bool commanded) {
+    const auto flag = !commanded ? std::string{}
+        : !overrides.platform_choice.empty()
         ? overrides.platform_choice
         : mcpp::invocation::get("MCPP_PLATFORM").value_or("");
     const auto envKey = target_env_name(t, "PLATFORM");
@@ -172,10 +203,31 @@ platform_selection_for(const mcpp::toolchain::triple::Triple& t, const BuildOver
     mcpp::platform::ChoiceInputs in{ flag, env, envKey, project, config, column };
     if (overrides.platform_choice.empty() && !stated_on_command_line("MCPP_PLATFORM"))
         in.flagKey = "MCPP_PLATFORM";
-    auto sel = mcpp::platform::select_target(in, matcher(cfgpred::context_for(t.str())));
+    return mcpp::platform::select_target(in, matcher(cfgpred::context_for(t.str())));
+}
+
+std::expected<std::string, std::string>
+platform_selection_for(const mcpp::toolchain::triple::Triple& t, const BuildOverrides& overrides) {
+    auto sel = selection_for(t, overrides, /*commanded=*/true);
     if (!sel) return std::unexpected(sel.error());
     if (!sel->builtin.empty()) return "builtin:" + sel->builtin;
     return sel->none ? std::string{} : mp::display(sel->ref);
+}
+
+WorkItem work_item_of(const mp::PackageRef& ref) {
+    WorkItem item;
+    item.name = item_key(ref);
+    item.spec = ref.spec;
+    if (item.spec.shortName.empty()) item.spec.shortName = known_short_name(ref);
+    if (item.spec.namespace_.empty()) {
+        item.spec.namespace_ = std::string(mcpp::pm::kDefaultNamespace);
+        item.spec.namespaceOmitted = true;
+    }
+    if (item.spec.candidates.empty())
+        item.spec.candidates = {{ .namespace_ = item.spec.namespace_, .shortName = item.spec.shortName }};
+    item.originalConstraint = item.spec.version;
+    item.consumerDepIndex = kMainConsumer;
+    return item;
 }
 
 // THE PLATFORM'S DEFINITIONS (SPEC-016 §2, §3): its rows, its providers, and
@@ -815,20 +867,9 @@ std::expected<void, std::string> step1_select_platform(PrepareState& state) {
 
 void step4b_seed_platform(PrepareState& state) {
     if (state.platform.selection.none) return;
-    auto const& ref = state.platform.selection.ref;
-    WorkItem item;
-    item.name = item_key(ref);
-    item.spec = ref.spec;
-    if (item.spec.shortName.empty()) item.spec.shortName = state.platformPackageShortName;
-    if (item.spec.namespace_.empty()) {
-        item.spec.namespace_ = std::string(mcpp::pm::kDefaultNamespace);
-        item.spec.namespaceOmitted = true;
-    }
-    if (item.spec.candidates.empty())
-        item.spec.candidates = {{ .namespace_ = item.spec.namespace_, .shortName = item.spec.shortName }};
+    auto item = work_item_of(state.platform.selection.ref);
     item.spec.declaredIn = "the platform";
     item.requestedBy = state.m->package.name + " (platform)";
-    item.originalConstraint = item.spec.version;
     // A SERIES TAKES THE RELEASE THE LOCK RECORDS (SPEC-013 §14): a platform
     // selected as `^0.24` resolves to the newest release of the series once,
     // and mcpp.lock keeps it there until `mcpp update` drops the entry; a
@@ -857,7 +898,6 @@ void step4b_seed_platform(PrepareState& state) {
                     }
                 }
     }
-    item.consumerDepIndex = kMainConsumer;
     state.worklist.push_front(std::move(item));
 }
 
@@ -872,6 +912,109 @@ thread_local std::optional<std::pair<std::string, std::string>> g_platformSeries
 void refuse_series_release(const PrepareState& state, std::string why) {
     if (!state.platformSeriesTook.empty())
         g_platformSeriesRestart = std::pair{state.platformSeriesTook, std::move(why)};
+}
+// A BASE PACKAGE THAT IS A PACKAGE OF THE GRAPH (SPEC-002 §2.5), on a row whose
+// loader supplies the system: no driver there knows a sysroot, so what the
+// statement of `sysroot` names is read as any package that supplies layers is.
+//
+// IT IS TAKEN WHOLE OR NOT AT ALL. It is one library: an archive that holds the
+// C library, the C++ run-time and the compiler's, compiled over one another.
+// Where a package of the graph supplies one of its layers, or the project or
+// this machine names another supplier for one, a base the platform names gives
+// way, and the platform's own packages supply the others, as `sysroot =
+// "source"` asks of all of them. One the project or this run names does not:
+// the layer has two suppliers then, and both statements are named (§3.1).
+struct GraphBase {
+    std::string           package;   // `libokrt-dev@1.0.0`
+    std::set<std::string> layers;    // those it supplies
+};
+
+std::expected<std::optional<GraphBase>, std::string>
+take_graph_base(PrepareState& state, const mcpp::toolchain::triple::Triple& t,
+                const std::map<std::string, std::string>& provided) {
+    namespace tb = mcpp::toolchain::base;
+    if (tb::row_base(t).address != tb::Address::Graph || state.graphBaseDecided) return std::nullopt;
+    state.graphBaseDecided = true;
+    auto stmt = base_statement(state, t);
+    if (!stmt) return std::unexpected(stmt.error());
+    if (stmt->form != tb::Form::Package && stmt->form != tb::Form::Path) return std::nullopt;
+
+    const auto stated = std::format("{} = \"{}\"", stmt->originKey, stmt->text);
+    fs::path dir = stmt->path;
+    if (stmt->form == tb::Form::Package) {
+        auto p = package_dir(state, stmt->text, true);
+        if (!p) return std::unexpected(std::format("{}: {}", stated, p.error()));
+        dir = *p;
+    }
+    auto m = mcpp::manifest::load(dir / "mcpp.toml");
+    if (!m) {
+        refusal::record(refusal::Code::TargetBase);
+        return std::unexpected(std::format(
+            "{}: {} is not a base package: its mcpp.toml, which states the layers it supplies "
+            "(`provides`), cannot be read ({})", stated, dir.string(), m.error().message));
+    }
+    GraphBase base{ std::format("{}@{}", m->package.name, m->package.version), {} };
+    const bool gives_way = stmt->originKind == "platform" || stmt->originKind == "provider"
+                        || stmt->originKind == "config";
+    auto give_way = [&](std::string_view layer, std::string_view supplier)
+        -> std::expected<std::optional<GraphBase>, std::string> {
+        if (!gives_way) {
+            refusal::record(refusal::Code::TargetBase);
+            return std::unexpected(std::format(
+                "{} is supplied twice: by '{}' ({}) and by {}.\n"
+                "       A base package is one library and supplies all of its layers. Drop the "
+                "sysroot statement, or the other supplier.",
+                layer, base.package, stated, supplier));
+        }
+        // What `mcpp why sysroot` says of a base that was not used, which is no
+        // source of this build and no part of its identity.
+        state.graphBaseNotTaken = std::format("(not taken: {} is {})", layer, supplier);
+        for (auto& d : state.sources)
+            if (d.subject == "sysroot") {
+                d.detail = state.graphBaseNotTaken;
+                d.cls = SourceClass::Managed;
+            }
+        if (state.tc) {   // a query of the environment resolves no toolchain
+            state.tc->base.form = tb::Form::Default;
+            state.tc->base.text.clear();
+        }
+        return std::nullopt;
+    };
+    for (auto const& entry : m->provides)
+        if (auto cap = mcpp::targetside::parse_capability(entry); cap && *cap)
+            if (std::string layer(mcpp::targetside::cap_layer_name((*cap)->layer)); mp::is_layer(layer))
+                base.layers.insert(std::move(layer));
+    for (auto const& layer : base.layers) {
+        if (auto p = provided.find(layer); p != provided.end())
+            return give_way(layer, std::format("'{}'", p->second));
+        if (auto e = state.platform.fields.layers.find(layer);
+            e != state.platform.fields.layers.end() && e->second.origin.tier != mp::Tier::Platform)
+            return give_way(layer, std::format("the {}'s `layers`", mp::tier_name(e->second.origin.tier)));
+    }
+
+    const auto id = mcpp::pm::compat::resolve_package_name(m->package.name, m->package.namespace_);
+    WorkItem item;
+    item.name = id.shortName;
+    item.spec.path = dir.generic_string();
+    item.spec.shortName = id.shortName;
+    item.spec.namespace_ = id.namespace_.empty() ? std::string(mcpp::pm::kDefaultNamespace) : id.namespace_;
+    item.spec.namespaceOmitted = id.namespace_.empty();
+    item.spec.candidates = {{ .namespace_ = item.spec.namespace_, .shortName = item.spec.shortName }};
+    item.spec.declaredIn = stated;
+    item.spec.platformSupplied = true;
+    item.requestedBy = std::format("{} (sysroot)", state.m->package.name);
+    item.consumerDepIndex = kMainConsumer;
+    state.m->dependencies[item.name] = item.spec;
+    state.platformLayerSpecs[item.name] = item.spec;
+    state.platformInjected.insert(injected_name(item.spec));
+    state.worklist.push_back(std::move(item));
+    auto of_base = [](const SourceDecision& d) { return d.subject == "sysroot"; };
+    if (auto d = std::ranges::find_if(state.sources, of_base); d != state.sources.end()) {
+        auto taken = *d;
+        taken.announce = true;
+        record_source(state, std::move(taken));
+    }
+    return base;
 }
 } // namespace
 
@@ -979,6 +1122,9 @@ std::expected<bool, std::string> step4b_apply_platform(PrepareState& state) {
         state.platformData = mcpp::platform::view_of(found->manifest.platform, t.str(), *hosted);
         P.fields = state.platformData;
         merge_override_tables(state, P.fields);
+        // What makes a library's interface is a tool of the pack that writes one
+        // (SPEC-013 §7.3), and no part of any other build.
+        if (!state.overrides.library_package) mcpp::platform::drop_interface_program(P.fields);
         P.active = true;
         state.platformInjected.insert(P.package);
         // A base, or descriptor keys, the platform states, which this pass
@@ -992,8 +1138,10 @@ std::expected<bool, std::string> step4b_apply_platform(PrepareState& state) {
     }
 
     // ── The layers the graph lacks (§4.3) ─────────────────────────────────
-    bool pushed = false;
     const auto provided = provided_layers(state);
+    auto base = take_graph_base(state, t, provided);
+    if (!base) return std::unexpected(base.error());
+    bool pushed = base->has_value();
     std::map<std::string, std::vector<std::string>> byKey;   // item key -> layers
     std::map<std::string, const mp::LayerEntry*> entryOf;
     for (auto layer : mp::kLayers) {
@@ -1002,6 +1150,11 @@ std::expected<bool, std::string> step4b_apply_platform(PrepareState& state) {
         auto const& e = it->second;
         if (e.ref.off) {
             P.layers[std::string(layer)] = { "none", e.origin.tier };
+            continue;
+        }
+        // The base walked in this round supplies it.
+        if (*base && (*base)->layers.contains(std::string(layer))) {
+            P.layers[std::string(layer)] = { (*base)->package, e.origin.tier };
             continue;
         }
         // A prebuilt supplier is no package of the graph: the target side
@@ -1032,24 +1185,12 @@ std::expected<bool, std::string> step4b_apply_platform(PrepareState& state) {
         entryOf[key] = &e;
     }
     for (auto const& [key, layers] : byKey) {
-        auto const& e = *entryOf.at(key);
-        WorkItem item;
-        item.name = key;
-        item.spec = e.ref.spec;
-        if (item.spec.shortName.empty()) item.spec.shortName = known_short_name(e.ref);
-        if (item.spec.namespace_.empty()) {
-            item.spec.namespace_ = std::string(mcpp::pm::kDefaultNamespace);
-            item.spec.namespaceOmitted = true;
-        }
-        if (item.spec.candidates.empty())
-            item.spec.candidates = {{ .namespace_ = item.spec.namespace_,
-                                      .shortName = item.spec.shortName }};
+        auto item = work_item_of(entryOf.at(key)->ref);
         std::string names;
         for (auto const& l : layers) { if (!names.empty()) names += ", "; names += l; }
         item.spec.declaredIn = std::format("the platform's {}", names);
+        item.spec.platformSupplied = true;
         item.requestedBy = std::format("{} (platform: {})", state.m->package.name, names);
-        item.originalConstraint = item.spec.version;
-        item.consumerDepIndex = kMainConsumer;
         // The root declares it, as it would by hand: every reader of the
         // root's edges (the link's closure among them) sees it.
         state.m->dependencies[key] = item.spec;
@@ -1079,25 +1220,12 @@ std::expected<bool, std::string> step4b_apply_platform(PrepareState& state) {
         toolEntryOf[key] = &e;
     }
     for (auto const& [key, tools] : toolsByKey) {
-        auto const& e = *toolEntryOf.at(key);
-        WorkItem item;
-        item.name = key;
-        item.spec = e.ref.spec;
-        if (item.spec.shortName.empty()) item.spec.shortName = known_short_name(e.ref);
-        if (item.spec.namespace_.empty()) {
-            item.spec.namespace_ = std::string(mcpp::pm::kDefaultNamespace);
-            item.spec.namespaceOmitted = true;
-        }
-        if (item.spec.candidates.empty())
-            item.spec.candidates = {{ .namespace_ = item.spec.namespace_,
-                                      .shortName = item.spec.shortName }};
+        auto item = work_item_of(toolEntryOf.at(key)->ref);
         item.spec.tools = tools;
         std::string names;
         for (auto const& n : tools) { if (!names.empty()) names += ", "; names += n; }
         item.spec.declaredIn = std::format("the platform's tools ({})", names);
         item.requestedBy = std::format("{} (platform tools: {})", state.m->package.name, names);
-        item.originalConstraint = item.spec.version;
-        item.consumerDepIndex = kMainConsumer;
         item.buildOnly = true;
         item.fromBuildTable = true;
         item.scope = root_program_scope(state);
@@ -1144,21 +1272,10 @@ std::expected<bool, std::string> step4b_capability_defaults(PrepareState& state)
             const auto key = item_key(d.ref);
             const auto mark = std::format("default:{}:{}", pm.package.name, d.capability);
             if (key.empty() || state.platformInjected.contains(mark)) continue;
-            WorkItem item;
-            item.name = key;
-            item.spec = d.ref.spec;
-            if (item.spec.shortName.empty()) item.spec.shortName = known_short_name(d.ref);
-            if (item.spec.namespace_.empty()) {
-                item.spec.namespace_ = std::string(mcpp::pm::kDefaultNamespace);
-                item.spec.namespaceOmitted = true;
-            }
-            if (item.spec.candidates.empty())
-                item.spec.candidates = {{ .namespace_ = item.spec.namespace_,
-                                          .shortName = item.spec.shortName }};
+            auto item = work_item_of(d.ref);
             item.spec.declaredIn = std::format("{}'s default for {} ({})", pm.package.name,
                                                d.capability, d.selector);
             item.requestedBy = std::format("{} (default for {})", pm.package.name, d.capability);
-            item.originalConstraint = item.spec.version;
             item.consumerDepIndex = i == 0 ? kMainConsumer : i - 1;
             item.resolveRoot = i == 0 ? std::filesystem::path{} : state.packages[i].root;
             // The package declares it, as it would by hand: the readers of its
@@ -1607,6 +1724,7 @@ void step13_platform_statement(PrepareState& state) {
     auto& P = state.platform;
     std::vector<std::string> conflicts;
     P.fields = platform_statement(state, &conflicts);
+    if (!state.overrides.library_package) mcpp::platform::drop_interface_program(P.fields);
     for (auto const& c : conflicts) mcpp::diag::warning("platform/artifact-name", c);
     P.flags = mcpp::platform::evaluate_flags(P.fields, matcher(platform_cfg_context(state)));
 }
@@ -1745,36 +1863,35 @@ std::expected<void, std::string> step13_finish_platform(PrepareState& state, Bui
 
 namespace mcpp::build {
 
+// A PLATFORM THAT IS NO PACKAGE OF THE GRAPH: its directory and its manifest, fetched as any dependency is.
+// `role` is what the messages call it.
+std::expected<std::pair<fs::path, mcpp::manifest::Manifest>, std::string>
+load_platform_package(PrepareState& state, const mcpp::platform::Selection& sel, std::string_view role) {
+    const auto& ref = sel.ref;
+    const auto stated = std::format("{}: {} {}", mcpp::platform::origin_text(sel.origin), role, mp::display(ref));
+    if (!ref.spec.path.empty()) {
+        auto m = mcpp::manifest::load(fs::path(ref.spec.path) / "mcpp.toml");
+        if (!m) return std::unexpected(std::format("{}: {}", stated, m.error().format()));
+        return std::pair{ fs::path(ref.spec.path), std::move(*m) };
+    }
+    if (ref.spec.version.empty()) return std::unexpected(stated + " is named by a version or a directory");
+    if (!state.loadVersionDep) return std::unexpected(std::format("{} is read once the graph's loader exists", role));
+    auto r = state.loadVersionDep(ref.name, ref.spec.namespace_, ref.spec.shortName, ref.spec.version);
+    if (!r) return std::unexpected(std::format("{}: {}", stated, r.error()));
+    return std::pair{ std::move(r->first), std::move(r->second) };
+}
+
 // THE HOST GRAPH'S PLATFORM, LOADED (SPEC-013 §6): the package, and the
 // target among its own that has this machine's architecture -- what the build
-// programs are compiled for and run as. Read when the build programs are
-// built; the package is fetched as any dependency is.
+// programs are compiled for and run as. Read when the build programs are built.
 std::expected<void, std::string> load_host_platform(PrepareState& state) {
     auto& H = state.hostPlatform;
     auto const& sel = state.hostPlatformSel;
     if (sel.none || H.active) return {};
-    const auto& ref = sel.ref;
-    fs::path root;
-    std::optional<mcpp::manifest::Manifest> m;
-    if (!ref.spec.path.empty()) {
-        root = ref.spec.path;
-        auto r = mcpp::manifest::load(root / "mcpp.toml");
-        if (!r) return std::unexpected(std::format("{}: the host platform {}: {}",
-            mcpp::platform::origin_text(sel.origin), mp::display(ref), r.error().format()));
-        m = std::move(*r);
-    } else if (!ref.spec.version.empty()) {
-        if (!state.loadVersionDep)
-            return std::unexpected("the host platform is read once the graph's loader exists");
-        auto r = state.loadVersionDep(ref.name, ref.spec.namespace_, ref.spec.shortName, ref.spec.version);
-        if (!r) return std::unexpected(std::format("{}: the host platform {}: {}",
-            mcpp::platform::origin_text(sel.origin), mp::display(ref), r.error()));
-        root = r->first;
-        m = std::move(r->second);
-    } else {
-        return std::unexpected(std::format(
-            "{}: the host platform {} is named by a version or a directory",
-            mcpp::platform::origin_text(sel.origin), mp::display(ref)));
-    }
+    auto loaded = load_platform_package(state, sel, "the host platform");
+    if (!loaded) return std::unexpected(loaded.error());
+    auto& [root, package] = *loaded;
+    auto const* m = &package;
     if (!m->platformDeclared) {
         refusal::record(refusal::Code::PlatformNotAPlatform);
         return std::unexpected(std::format(

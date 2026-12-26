@@ -94,8 +94,7 @@ std::expected<void, std::string> step9_root_build_program(PrepareState& state) {
         auto host = state.host_tc_for_build_program();
         if (!host) return std::unexpected(host.error());
         mcpp::build::BuildProgramEnv bpEnv;
-        bpEnv.targetTriple = state.resolvedTargetCanonical;
-        bpEnv.targetProvider = state.targetChoice.provider;
+        tell_target(bpEnv, state);
         {
             auto kernelAbi = kernel_abi_for(state, 0);
             bpEnv.kernelAbi = std::move(kernelAbi.implementation);
@@ -521,8 +520,7 @@ std::expected<void, std::string> step9_member_build_programs(PrepareState& state
         -> std::expected<mcpp::build::BuildProgramEnv, std::string> {
         auto& pkg = state.packages[i];
         mcpp::build::BuildProgramEnv bpEnv;
-        bpEnv.targetTriple = state.resolvedTargetCanonical;
-        bpEnv.targetProvider = state.targetChoice.provider;
+        tell_target(bpEnv, state);
         {
             auto kernelAbi = kernel_abi_for(state, i);
             bpEnv.kernelAbi = std::move(kernelAbi.implementation);

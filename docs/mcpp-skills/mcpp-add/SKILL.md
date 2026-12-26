@@ -34,6 +34,9 @@ compat.gtest = "1.15.2"
   `Added mcpplibs.cmdline 0.3.0 to [dependencies]`.
 - `--dev`: `[dev-dependencies]`, compiled for tests only. `--build`:
   `[build-dependencies]`, for the build program (a plugin, a host tool).
+- `{ version = "1.83.0", try-prebuilt = true }`, written by hand, takes the
+  library and what it needs built where the index names a package that serves
+  the build, else from source; the build says which (docs/05).
 - A table written as `[dependencies.<namespace>]` keeps its form. A package
   beside another of its namespace (`a.b` and `a.b.c`) is written with the
   shorter key quoted: `"a.b" = "1.0"` (docs/05).

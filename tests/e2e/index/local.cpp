@@ -56,7 +56,94 @@ std::string c_lib_segment(std::string_view source, std::string_view target) {
     }},)", source, target);
 }
 
+// `demo.dep` of a path index: no archive, its install hook writes the source of `dep_value()`.
+std::string hooked_package(std::string_view version, int value) {
+    return std::format(R"(package = {{
+    spec = "1", namespace = "demo", name = "dep", description = "a package of a path index", licenses = {{"MIT"}}, type = "package",
+    xpm = {{ linux = {{ ["{0}"] = {{}} }}, macosx = {{ ["{0}"] = {{}} }}, windows = {{ ["{0}"] = {{}} }} }},
+    mcpp = {{ language = "c++23", import_std = false, sources = {{ "src/*.c" }}, targets = {{ ["dep"] = {{ kind = "lib" }} }}, deps = {{}} }},
+}}
+import("xim.libxpkg.pkginfo")
+function install()
+    local dir = path.join(pkginfo.install_dir(), "src")
+    os.mkdir(dir)
+    io.writefile(path.join(dir, "value.c"), "int dep_value(void) {{ return {1}; }}\n")
+    return true
+end
+)", version, value);
+}
+
+// A package that uses `demo.dep` of the index at `path`, relative to its manifest, and prints the value.
+std::string uses_dep(std::string_view name, std::string_view path, std::string_view version) {
+    return std::format("[package]\nname = \"{0}\"\nversion = \"0.1.0\"\n\n[targets.{0}]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n\n"
+                       "[indices]\ndemo = {{ path = \"{1}\" }}\n\n[dependencies.demo]\ndep = \"{2}\"\n", name, path, version);
+}
+constexpr std::string_view prints_dep = "#include <cstdio>\nextern \"C\" int dep_value(void);\n"
+                                        "int main() { std::printf(\"dep=%d\\n\", dep_value()); }\n";
+
 E2E local{"local", s::home_fixture, [] {
+    "a host tool finds a dependency in the index its manifest places relative to itself"_test[s::gcc][s::fresh_sandbox] = [] {
+        // A host tool's sub-build writes into a directory of its own. It registered the index there,
+        // with `../idx` relative to that directory, and opened the provider for the package's
+        // directory, so the tool's dependency was looked for in the published index.
+        const auto tmp = s::case_dir();
+        s::project index(tmp / "idx", {{"pkgs/d/demo.dep.lua", hooked_package("1.0.0", 7)}});
+        s::project tool(tmp / "tool", {
+            {"mcpp.toml", uses_dep("tool", "../idx", "1.0.0")},
+            {"src/main.cpp", "#include <cstdio>\nextern \"C\" int dep_value(void);\n"
+                             "int main(int, char** v) {\n    FILE* f = std::fopen(v[1], \"w\");\n"
+                             "    std::fprintf(f, \"int generated() { return %d; }\\n\", dep_value());\n    return std::fclose(f);\n}\n"}});
+        s::project app(tmp / "app", {
+            {"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[indices]\ndemo = { path = \"../idx\" }\n\n"
+                          "[build-dependencies]\ntool = { path = \"../tool\", tools = [\"tool\"] }\n"},
+            {"build.mcpp", "#include <cstdlib>\n#include <string>\nimport mcpp;\nint main() {\n"
+                           "    const std::string out = std::string(mcpp::out_dir()) + \"/gen.cpp\";\n"
+                           "    const std::string cmd = std::string(\"\\\"\") + mcpp::dep_bin(\"tool\", \"tool\") + \"\\\" \\\"\" + out + \"\\\"\";\n"
+                           "    if (std::system(cmd.c_str()) != 0) return 1;\n    mcpp::generated(out.c_str());\n}\n"},
+            {"src/main.cpp", "#include <cstdio>\nint generated();\nint main() { std::printf(\"tool=%d\\n\", generated()); }\n"}});
+        auto r = app.mcpp({"run"}, inherited());
+        expect(fatal(e2e::succeeded(r))) << "the host tool was not built\n" << s::text(r);
+        expect(e2e::contains(r.out, "tool=7")) << s::text(r);
+        // The tool package's directory is not written (for a version dependency it is the store's
+        // copy), and what the tool was built from stays beside its sub-build's `.mcpp/`.
+        expect(!fs::exists(tool.at(".mcpp"))) << "the tool package's directory was written";
+        std::error_code ec;
+        bool kept = false;
+        const auto builds = s::case_home(s::home::inherited) / "build-cache/v1/tool/.build";
+        for (auto const& entry : fs::recursive_directory_iterator(builds, ec)) kept |= entry.path().filename() == "value.c";
+        expect(kept) << "the package the tool was built from was removed with its sub-build";
+    };
+
+    "an index whose path changed is read where it is now"_test[s::gcc][s::fresh_sandbox] = [] {
+        // The project's link to the index stayed on the first directory, whose `pkgs/` satisfied the
+        // check, and the provider answered from it.
+        const auto tmp = s::case_dir();
+        s::project first(tmp / "a", {{"pkgs/d/demo.dep.lua", hooked_package("1.0.0", 1)}});
+        s::project second(tmp / "b", {{"pkgs/d/demo.dep.lua", hooked_package("2.0.0", 2)}});
+        s::project app(tmp / "app", {{"mcpp.toml", uses_dep("app", "../a", "1.0.0")}, {"src/main.cpp", prints_dep}});
+        auto r = app.mcpp({"run"}, inherited());
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(r.out, "dep=1")) << s::text(r);
+        app.write("mcpp.toml", uses_dep("app", "../b", "2.0.0"));
+        r = app.mcpp({"run"}, inherited());
+        expect(fatal(e2e::succeeded(r))) << "the index was not read where the manifest places it now\n" << s::text(r);
+        expect(e2e::contains(r.out, "dep=2")) << s::text(r);
+        expect(fs::is_regular_file(first.at("pkgs/d/demo.dep.lua"))) << "what the old link led to was removed";
+    };
+
+    "a tool entry that names its index leaves the project's declaration readable"_test[s::gcc][s::fresh_sandbox] = [] {
+        // The generated xlings.toml stated the index on the version (`= "xim:1.0.0"`), which makes the
+        // whole file unreadable: the provider knew none of the project's indexes, and answered that no
+        // index has demo.dep. The entry is provided on request, so the case installs nothing by it.
+        const auto tmp = s::case_dir();
+        s::project index(tmp / "idx", {{"pkgs/d/demo.dep.lua", hooked_package("1.0.0", 7)}});
+        const auto tool = "\n[xlings.workspace]\n\"xim:mcpp-e2e-absent\" = { version = \"1.0.0\", provision = \"on-request\" }\n";
+        s::project app(tmp / "app", {{"mcpp.toml", uses_dep("app", "../idx", "1.0.0") + tool}, {"src/main.cpp", prints_dep}});
+        auto r = app.mcpp({"run"}, inherited());
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(r.out, "dep=7")) << s::text(r);
+    };
+
     "52 local path namespaced index"_test[s::gcc][s::fresh_sandbox] = [] {
         // A local path index finds pkgs/c/compat.cfg.lua; the project builds and runs. A clean
         // project installs it through the NDJSON interface with the qualified name

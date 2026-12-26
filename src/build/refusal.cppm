@@ -51,7 +51,7 @@ enum class Code {
     CompilerRequirementConflict,
     TierPlanned,           // the row exists in the vocabulary, nothing is wired
     HostCannotServe,       // no payload here, and no graph supplied the system
-    CapabilityPin,         // the row's toolchain is a capability, not a preference
+    CapabilityPin,         // the row's toolchain is a capability, not a preference; or cl.exe for another ABI
     ConventionUnreplaced,  // the convention was overridden and nothing replaced it
     OsMismatch,            // requested and resolved triples name different systems
     LayerRequirement,      // a package requires a layer the resolution did not give it
@@ -135,6 +135,10 @@ enum class Code {
     // from SharedLibraryCxxRuntime, where the library has none: here both
     // images have one and they are different copies.
     ProgramCxxRuntimeSplit,
+    // `cxx_runtime` states a run-time that the process holds once, and the
+    // target's run-time has no such form here (SPEC-002 §2.5): its package
+    // states the static form alone, or the layers are compiled here.
+    RuntimeFormAbsent,
     // A static package is reachable from two images of one build (two shared
     // libraries, or a shared library and the program) on a format whose link
     // or load cannot share one copy between them (#646 F1). Distinct from
@@ -274,6 +278,7 @@ enum class Code {
     NotAPackageOfMcppPack,
     PackageWithoutDescription,
     EmitInsideAPackage,
+    PackageNameForm,
     PackageBuiltOutsideTheEcosystem,
     // A build program's `mcpp::cps_package` (design 2026-11-27 §3.12.2 two):
     // no description of the package in the prefixes matches the build; the
@@ -352,6 +357,7 @@ constexpr std::string_view name(Code c) {
         case Code::PackageCycle:         return "package-cycle";
         case Code::ProgramCxxRuntimeSplit:
                                          return "program-cxx-runtime-split";
+        case Code::RuntimeFormAbsent:    return "runtime-form-absent";
         case Code::StaticPackageInTwoImages:
                                          return "static-package-in-two-images";
         case Code::CEnvUnrealisable:     return "c-env-unrealisable";
@@ -398,6 +404,7 @@ constexpr std::string_view name(Code c) {
         case Code::NotAPackageOfMcppPack: return "not-a-package-of-mcpp-pack";
         case Code::PackageWithoutDescription: return "package-without-description";
         case Code::EmitInsideAPackage:   return "emit-inside-a-package";
+        case Code::PackageNameForm:      return "package-name-form";
         case Code::PackageBuiltOutsideTheEcosystem: return "package-built-outside-the-ecosystem";
         case Code::CpsNoMatchingPackage: return "cps-no-matching-package";
         case Code::CpsComponentsUnstated: return "cps-components-unstated";
@@ -430,6 +437,11 @@ constexpr std::string_view name(Code c) {
 // so a later successful run cannot inherit an earlier run's reason.
 void record(Code c);
 Code take();
+// The packages, by their roots, whose own `[dev-dependencies]` close a circle
+// the plan refused (`package-cycle`). A plan without one of them does not have
+// that circle: the tests of a package are built only where it is selected.
+void record_cycle(std::vector<std::filesystem::path> closing);
+std::vector<std::filesystem::path> take_cycle();
 // The reason of a refusal that happened: the code its site recorded, else `other`, a refusal
 // whose branch has no token yet -- never `none` beside a refusal. Taken as `take` is, and
 // `other` is recorded as used, as a site's own code is.
@@ -456,6 +468,7 @@ namespace {
 // shared deliberately; the outer refusal is recorded last and wins, which is
 // the one the user was asking about.
 thread_local Code g_last = Code::None;
+thread_local std::vector<std::filesystem::path> g_closing;
 } // namespace
 
 void record(Code c) {
@@ -469,6 +482,13 @@ void record(Code c) {
 }
 
 Code take() { Code c = g_last; g_last = Code::None; return c; }
+
+void record_cycle(std::vector<std::filesystem::path> closing) {
+    record(Code::PackageCycle);
+    g_closing = std::move(closing);
+}
+
+std::vector<std::filesystem::path> take_cycle() { return std::exchange(g_closing, {}); }
 
 Code take_refused() {
     if (const Code c = take(); c != Code::None) return c;

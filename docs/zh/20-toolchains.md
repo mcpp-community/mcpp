@@ -732,6 +732,19 @@ staging 成 `.ifc` BMI，用 `/interface /TP /ifcOutput` 编译 `.cppm` 模块
 装有英文资源时 `VSLANG=1033` 得到英文诊断。控制台代码页不能表示的字符由 cl.exe 自己写成 `?`；UTF-8 控制台
 （`chcp 65001`）保留全部字符。
 
+**GNU 驱动的词** *（2026.12.26.1+）*。包的编译参数按书写原样到达编译器；cl.exe 与 link.exe 忽略它们不认识的词，
+并在缺少该词所指的头文件或库的情况下继续。mcpp 对这样的词给出警告（`build/msvc-foreign-word`），指出陈述它的包
+与同义的写法：`-l<name>` 是 `[runtime] libraries`，`-L<dir>` 是 `[runtime] link_library_dirs`，二者对每个
+链接器成立；`-include <file>` 是 cl.exe 的 `/FI<file>`，只对该编译器陈述：
+
+```toml
+[target.'cfg(compiler = "msvc")'.build]
+cxxflags = ["/FIcstdlib"]
+
+[target.'cfg(not(compiler = "msvc"))'.build]
+cxxflags = ["-include", "cstdlib"]
+```
+
 **Windows SDK 跟随来源走**，因为两种来源回答的是不同的问题，SDK 的选定
 也必须如此：
 
@@ -759,7 +772,8 @@ staging 成 `.ifc` BMI，用 `/interface /TP /ifcOutput` 编译 `.cppm` 模块
 它是一条**兼容性下限声明**，而不是 Linux 上 `glibc@2.39` 那种载荷绑定——
 `ucrtbase.dll` 是 Windows 组件，mcpp 既不分发也不替换它。
 
-**CRT 模型。** 默认是 `/MD`(host-coupled)；下面两者中任意一个都会选中
+**CRT 模型。** 默认是 `/MD`，工具集自己的可再发行组件放在产物旁边（`toolchain-coupled`——完整的模型见下文
+[在 MSVC 运行时上](#在-msvc-运行时上)，对 `cl` 与此 ABI 上的 clang++ 同样适用）；下面两者中任意一个都会选中
 `/MT`：
 
 ```toml
@@ -812,7 +826,7 @@ SDK 版本都进入构建缓存键，SDK 版本也是这一行的运行时身份
 `msvc@<toolset>` 拒绝整份清单，报「is not an xpkg reference」。它们接受
 `xim:msvc@<toolset>`，但不按它行事：什么都不安装，clang 针对机器上的 toolset
 编译，构建输出却把这个值列为 c-abi 层。依赖所写 toolset 的项目应把 mcpp 固定在
-2026.9.24.1 或更高，例如写在 `.xlings.json` 的 workspace pin 里。
+2026.9.24.1 或更高，例如写在 `xlings.toml` 的 `[dependencies]` 里。
 
 ## SDK 工具链（`emsdk`、`android-ndk`）
 
@@ -1044,6 +1058,27 @@ error: [target.x86_64-linux-gnu].sysroot (mcpp.toml:7): gcc 16.1.0's runtime req
 
 `mcpp why sysroot` 打印完整的解析结果;`resolution.json` 以 `base` 记录。mcpp 从不写入一个
 不是它创建的 sysroot。
+
+### `*-openkal` 行的基座（2026.12.26.1+）
+
+ok 镜像由 `ld.lld` 直接链接，没有认得 sysroot 的驱动。这些行的基座是一个包，mcpp 把它作为依赖图的
+一个包读取：它的头文件、`[c-abi]` 表与 `std` 模块的含义与层的任何其他供给者相同
+（[22](22-target-side.md)）。它由平台指名，没有其他陈述时，构建的各层取自它：
+
+| 陈述 | C 库、C++ 运行时与编译器运行时的来源 |
+|---|---|
+| 不写 | 平台所指名的基座包，已经构建好 |
+| `sysroot = "source"` | 平台自己为三个层指名的包，由本次构建编译 |
+| 某个依赖或 `[target.'cfg(os = "openkal")'.layers]` 供给其中一层 | 该供给者；其余各层取自平台的包 |
+
+```toml
+[target.'cfg(os = "openkal")']
+sysroot = "source"
+```
+
+基座是一个库，因此整体取用或不取用：平台的基座让位于其中一层的另一个供给者；工程自己指名基座、又有另一个
+供给者时，构建被拒绝（reason `target-base`）。两种来源的头文件与约定相同，以其中一种制作的归档可以在另一种之上链接。
+`sysroot` 在每一行上都可以写在 `cfg(...)` 选择器下 *（2026.12.26.1+）*；以三元组写出的表优先于它。
 
 ## 每个工具的来源（2026.10.1.3+）
 
@@ -1673,6 +1708,28 @@ cxx_runtime = { shared = "self-contained" }
 隐藏可见性编译，使得运行时的实例化永远不会与系统的 libc++ 合并；那里的共享
 库因此只导出源码中标注了 `[[gnu::visibility("default")]]` 的声明，别无
 其他。
+
+**在 `*-openkal` 行上，契约同时覆盖 C 库**（mcpp 2026.12.26.1+）。那里的 C 库与
+C++ 运行时是一个库，有两种形式；不含 C++ 的目标同样适用。
+
+| 产物 | 默认值 | 链接的内容 |
+|---|---|---|
+| 不加载共享库的程序 | `self-contained` | 归档：镜像自己持有运行时 |
+| 共享库（`.okso`） | `toolchain-coupled` | 共享形式，进程中只有一份 |
+| 加载共享库（本次构建的，或包携带的）的程序与测试 | 该共享库的契约 | 共享形式 |
+
+构建把共享形式放在使用它的产物旁边。一个进程中的两个 C 库不共用内存与流，因此这里任何共享库都计入，
+不只是含 C++ 的。自己打开镜像（`dlopen`、插件）并向其传递 C++ 对象的程序，写明
+`cxx_runtime = "toolchain-coupled"`。
+
+由索引安装的程序可以使用机器上的运行时。`cxx_runtime = "host-coupled"` 使它链接共享形式，`mcpp pack --mode system`
+不携带该形式，`mcpp emit xpkg` 写出机器需要具备的包：运行时与它所需的运行器（`xim:libokrt@>=1.0`、
+`xim:okrun@>=0.10.0`）。一份运行时供全部这样的程序使用，它的更新对它们全部生效（[10](10-pack-and-release.md)）。
+
+共享形式只由基座包提供，架构为 `x86_64` 与 `aarch64`。目标没有它时——`i686-openkal`，或写有
+`sysroot = "source"` 的构建——写明的 `toolchain-coupled` 在编译前被拒绝（reason
+`runtime-form-absent`，见 [50](50-machine-output.md)）；依赖的共享库在那里需要写明私有副本，与以对象
+链接的任何运行时相同。
 
 `static_stdlib` 是较旧的拼写，仍然有效：`true` 等价于
 `self-contained`，`false` 等价于 `host-coupled`。显式写了 `cxx_runtime`

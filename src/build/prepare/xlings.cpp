@@ -299,11 +299,10 @@ step3_define_host_tc_closures(PrepareState& state) {
                 "builds for {}\n  help: name the toolchain of the build programs: [toolchain] bootstrap = \"<toolchain>\"",
                 here.str(), state.tcSpec->substr(5), state.tc->targetTriple));
         }
-        if (!state.tcSpec || *state.tcSpec == "system" || state.tcSpecIsMsvc) {
+        if (!state.tcSpec || *state.tcSpec == "system") {
             // A READABLE REFUSAL THAT HAD NO CODE, so the target matrix
             // recorded four identical `other` cells for it. The sentence was
-            // right; the classification was missing. Measured on windows-2022
-            // with `msvc@system` declared and any cross target.
+            // right; the classification was missing.
             refusal::record(refusal::Code::HostToolToolchain);
             return std::unexpected(std::string(
                 "build.mcpp under a cross --target needs a resolvable host "
@@ -339,23 +338,28 @@ step3_define_host_tc_closures(PrepareState& state) {
         // two cannot silently drift apart.
         const std::string hostSpecText = state.host_spec_for_build_program();
         auto spec = mcpp::toolchain::parse_toolchain_spec(hostSpecText);
-        if (!spec || spec->version.empty()) {
+        // `msvc` alone is the machine's own toolset, and has no version to state.
+        const bool system = spec && mcpp::toolchain::origin_of(*spec) == mcpp::toolchain::Origin::SystemMsvc;
+        if (!spec || (spec->version.empty() && !system)) {
             return std::unexpected(std::format(
                 "toolchain spec '{}' is invalid for the build.mcpp host resolve", hostSpecText));
         }
-        // `<family>@system` NAMES THIS MACHINE'S INSTALLATION, AND IS LOCATED,
-        // NEVER INSTALLED (2026.11.7.1). A Windows machine whose default is
-        // `msvc@system`, building for a bare cross target, handed that spec to
-        // the package resolver below, which looked for `msvc@system` in the
-        // index (design 2026-11-07 §4.1.3). The build program is located the
-        // way a native build locates the same spec.
-        if (mcpp::toolchain::origin_of(*spec) == mcpp::toolchain::Origin::SystemMsvc) {
-            if (mcpplibs::os::host() != mcpplibs::os::platform::windows) {
-                return std::unexpected(std::format(
-                    "host toolchain for build.mcpp ('{}') is only available on Windows hosts", hostSpecText));
-            }
-            auto inst = mcpp::toolchain::msvc::detect_installation();
-            if (!inst) return std::unexpected(mcpp::toolchain::msvc::install_guidance());
+        // A TOOLSET OF THIS MACHINE IS LOCATED, NEVER INSTALLED (2026.11.7.1): the one `<family>@system`
+        // names, and a pinned version the machine has, as the build's own resolution takes them
+        // (step2_parse_toolchain_spec). The package resolver below looked for `msvc@system` in the index
+        // (design 2026-11-07 §4.1.3), and for the version of an installed toolset, which the index need
+        // not have; and a build by `msvc` for this machine's own triple was refused here as a cross build
+        // without a host toolchain (mcpp#1138).
+        const bool windows = mcpplibs::os::host() == mcpplibs::os::platform::windows;
+        if (system && !windows)
+            return std::unexpected(std::format(
+                "host toolchain for build.mcpp ('{}') is only available on Windows hosts", hostSpecText));
+        std::optional<mcpp::toolchain::msvc::MsvcInstallation> inst;
+        if (system) inst = mcpp::toolchain::msvc::detect_installation();
+        else if (windows && spec->family == mcpp::toolchain::Family::Msvc && !spec->ecosystemOnly)
+            inst = mcpp::toolchain::msvc::system_installation_matching(spec->version, mcpp::toolchain::msvc::ToolsetNeeds{});
+        if (system && !inst) return std::unexpected(mcpp::toolchain::msvc::install_guidance());
+        if (inst) {
             auto htc = mcpp::toolchain::detect(
                 inst->clPath, state.runtimePayload, state.runtimeBindingSnapshot.contractHash);
             if (!htc) return std::unexpected(htc.error().message);
@@ -482,7 +486,7 @@ std::expected<void, std::string> phase3_xlings_before_graph(PrepareState& state)
     std::string targetSysroot;
     {
         auto tt = state.overrides.target_triple.empty()
-            ? std::optional{mcpp::toolchain::triple::host_triple()}
+            ? std::optional{target_of(state)}
             : mcpp::toolchain::triple::parse(state.overrides.target_triple);
         // Not on an MSVC-ABI row: there the key names an MSVC toolset, which
         // `bind_msvc_sysroot` locates or installs itself -- an installed

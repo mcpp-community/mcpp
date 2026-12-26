@@ -238,7 +238,7 @@ def short_name(engine, newest, lang="en"):
     # engine key — it is the version that binary reported about ITSELF — so a
     # header that hides it is throwing away the one fact that makes the column
     # checkable. A guard used to enforce this from outside, by requiring
-    # `matrix.json`'s `reference_mcpp` to equal the `.xlings.json` bootstrap
+    # `matrix.json`'s `reference_mcpp` to equal the `xlings.toml` bootstrap
     # pin; that coupled a bench knob to the release pipeline and turned `main`
     # red when the pin moved. Printing what was measured removes the drift
     # instead of policing it.

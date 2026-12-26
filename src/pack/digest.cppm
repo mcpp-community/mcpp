@@ -27,7 +27,10 @@ export namespace mcpp::pack {
 std::string file_digest(const std::filesystem::path& p);
 
 // The digest of an ordered interface set: each file's NAME and then its
-// content hash, sorted by name.
+// content hash, sorted by name and, between files of one name, by content hash.
+// The order is therefore the files' own and not that of the walk that found
+// them: a published interface and its extracted copy are walked differently,
+// and two headers of one name in two directories are ordinary.
 //
 // The name is folded in deliberately. Renaming a published interface unit
 // changes what a consumer compiles — the `sources` list, and therefore the
@@ -76,15 +79,16 @@ std::string name_utf8_(const std::filesystem::path& p) {
 }  // namespace
 
 std::string interface_set_digest(const std::vector<std::filesystem::path>& files) {
-    std::vector<std::pair<std::string, std::filesystem::path>> byName;
-    for (auto const& f : files) byName.emplace_back(name_utf8_(f), f);
-    std::ranges::sort(byName, {}, &std::pair<std::string, std::filesystem::path>::first);
+    std::vector<std::pair<std::string, std::string>> entries;
+    entries.reserve(files.size());
+    for (auto const& f : files) entries.emplace_back(name_utf8_(f), mcpp::toolchain::hash_file(f));
+    std::ranges::sort(entries);
 
     std::string acc;
-    for (auto const& [name, path] : byName) {
+    for (auto const& [name, hash] : entries) {
         acc += name;
         acc += '\x1f';
-        acc += mcpp::toolchain::hash_file(path);
+        acc += hash;
         acc += '\x1e';
     }
     return "fnv1a:" + mcpp::toolchain::hash_string(acc);

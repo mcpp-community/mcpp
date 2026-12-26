@@ -14,6 +14,7 @@
 export module mcpp.pack.route;
 
 import std;
+import mcpp.manifest.types;
 
 export namespace mcpp::pack {
 
@@ -36,6 +37,12 @@ struct PackRoute {
 // packing the wrong one produces a plausible-looking archive of the wrong
 // shape, which is worse than an error.
 std::expected<PackRoute, std::string> route_pack_target(std::string_view requested);
+// The same question of a manifest already read: the package `--from` names.
+// `libraryOnly` is a pack that writes a library (`--from`): with no name given,
+// a package's programs (a tool it can build) do not take its library's place.
+std::expected<PackRoute, std::string> route_pack_target(const mcpp::manifest::Manifest& manifest,
+                                                        std::string_view requested,
+                                                        bool libraryOnly = false);
 
 // #630 A9: does a several-`--target` pack request suit `route`? The route is
 // chosen by the ARTIFACT'S FORM, not by the target's kind: a program route
@@ -69,7 +76,13 @@ std::expected<PackRoute, std::string> route_pack_target(std::string_view request
     // question is asked.
     auto eff = mcpp::project::load_effective_manifest(*root);
     if (!eff) return std::unexpected(eff.error());
-    auto m = std::optional<mcpp::manifest::Manifest>(std::move(eff->manifest));
+    return route_pack_target(eff->manifest, requested);
+}
+
+std::expected<PackRoute, std::string> route_pack_target(const mcpp::manifest::Manifest& manifest,
+                                                        std::string_view requested,
+                                                        bool libraryOnly) {
+    auto const* m = &manifest;
 
     auto is_library = [](const mcpp::manifest::Target& t) {
         return t.kind == mcpp::manifest::Target::Library
@@ -152,6 +165,7 @@ std::expected<PackRoute, std::string> route_pack_target(std::string_view request
         }
         if (is_library(t)) { onlyLib = &t; ++libCount; }
     }
+    if (libraryOnly && libCount > 0) programCount = 0;
     if (programCount == 1)
         return PackRoute{ firstProgram->name, false,
                           firstProgram->kind == mcpp::manifest::Target::Application };

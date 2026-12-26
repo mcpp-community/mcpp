@@ -55,6 +55,12 @@ not name it.
 Ownership follows the index. An index mcpp serves keeps its data and its
 payloads in mcpp's home; the provider's own indexes (`xim` and the ones it adds)
 stay under `registry/`. A local path index (`path = "…"`) is read where it is.
+A relative `path` is relative to the manifest that states it (in
+`[workspace.indices]`, to the workspace root). A host tool reads the index its
+own package's manifest states, and a changed `path` is followed by the next
+build *(2026.12.26.1+; before, a host tool did not find a dependency that such
+an index alone holds, and a changed `path` kept the directory of the first
+build)*.
 
 A project's `[indices] <namespace> = { url = "…" }` names a repository, at a
 `rev`, a `tag` or a `branch`, or at the remote's default branch without one:
@@ -340,6 +346,23 @@ reason and a remedy: waiting would not end. A standard library module that is
 complete is read without its lock. The contract is
 [SPEC-011](specs/concurrency.md).
 
+### After the machine stopped during a build (2026.12.26.1+)
+
+A power cut or a crash of the system leaves the files written in the last
+seconds empty under their names. A build states in its configuration's directory
+the boot of the machine it runs in, and the next build tells the two ends apart:
+a process that was ended wrote whole files, and its directory is continued; a
+machine that stopped did not, and the directory is emptied and built again, which
+one line says:
+
+```
+Replaced target/x86_64-linux-gnu/d1c5a2f07b3e4c68 (41.2 MiB): the machine stopped during its last build, and nothing compiled there is reused
+```
+
+Dependencies and unchanged units come back from the caches of the home. An entry
+of a cache states the size of its files, and one whose files are missing or cut
+short is made again. No `mcpp clean` is needed.
+
 ## 2. Refreshing an index
 
 An index mcpp owns is fetched into a staging directory beside it, checked there
@@ -441,8 +464,9 @@ run_under = ["remote-run", "macvm", "--"]   # only this machine reaches a Mac th
 sysroot = { path = "/opt/acme/sysroot" }    # the team's agreed path, on a machine without it in the repo
 ```
 
-The table takes `sysroot` and `run_under` and nothing else: everything else
-about a target belongs to the project. See [20 — Toolchains](20-toolchains.md)
+The table takes `sysroot`, `run_under` and the keys a machine states of a
+[platform](35-platforms.md): `platform`, `layers`, `tools`, `carrier`, `link`,
+`runner` and `runners`. Everything else about a target belongs to the project. See [20 — Toolchains](20-toolchains.md)
 and [04 — mcpp.toml](04-mcpp-toml.md).
 
 ## 5. The provider

@@ -99,6 +99,15 @@ struct DependencySpec {
     // (`kind = "shared"`), which is a constraint rather than a request.
     std::string                 linkage;
     std::vector<std::string>    features;       // requested feature set (long-form dep spec)
+    // WHICH FEATURES OF THE CONSUMER ASK FOR IT, where not every graph of the
+    // consumer does: written by no manifest, by the resolution as it merges
+    // `[feature-deps.<f>]` and forwards (`f = ["dep/feature"]`) into the
+    // consumer's one table (mcpp#1134). `askedBy`: a requested feature and the
+    // consumer's features that request it; one that the entry itself requests
+    // is absent. `broughtBy`: the features that bring the entry; empty for one
+    // that `[dependencies]` holds.
+    std::map<std::string, std::vector<std::string>> askedBy;
+    std::vector<std::string>    broughtBy;
     // Assignable macros this edge writes (design 2026-12-08). A table of
     // macro name to one integer or one string. An edge of the root, of a
     // selected member, or of `[workspace.dependencies]` is a decision; any
@@ -169,6 +178,10 @@ struct DependencySpec {
     // into publicUsage unconditionally. Only build.mcpp-INJECTED include dirs
     // are private-only.)
     bool                        reexport = false;
+    // Written by no manifest: the platform added this edge for a layer the
+    // graph lacked (SPEC-013 §7.2), so every build of the target adds its own,
+    // and a package `mcpp pack` writes does not carry it (SPEC-014 §4.8).
+    bool                        platformSupplied = false;
     // `override = true` (design 2026-11-10 supplement, T2): this declaration
     // answers every request for the package in the graph its table governs
     // ([dependencies]: the build's and the tests'; [dev-dependencies]: the
@@ -209,6 +222,9 @@ struct DependencySpec {
     std::vector<std::string>    exclude;
     bool                        defaultFeatures = true; // consumer opt-out: `default-features = false`
     bool                        defaultFeaturesDeclared = false;
+    // `try-prebuilt` (SPEC-004): take the package, and those it needs, prebuilt where the index
+    // names one that serves this build. Unstated: what the package it is reached from says.
+    std::optional<bool>         tryPrebuilt;
     // A member edge (workspace design 2026-09-29 §15): the edge from a
     // workspace plan's root to a selected member. It puts the member in the
     // graph and links nothing into the root, as an `artifacts` edge does.

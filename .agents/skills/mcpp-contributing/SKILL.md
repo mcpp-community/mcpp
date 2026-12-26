@@ -21,7 +21,7 @@ mcpp 项目的贡献流程：先创建 Issue → 切分支 → 实现改动 → 
 **所有改动必须通过 PR 合入 main**，无论改动大小。这包括：
 - 代码改动（feat / fix / refactor）
 - 文档改动（docs / skills / .agents/）
-- 配置改动（mcpp.toml / .xlings.json / CI workflow）
+- 配置改动（mcpp.toml / xlings.toml / CI workflow）
 - 版本号 bump（必须通过 PR，不能直接 push）
 
 **唯一例外**：紧急 hotfix 需要 `--admin` 合入，但也必须先创建 PR。
@@ -217,7 +217,7 @@ gh run view <run-id> --log-failed  # 查看失败日志
 | `e2e-coverage` | 每个 e2e 测试都在某个宿主上运行、由专门 job 运行，或在 `tests/e2e/coverage-exceptions.tsv` 中写明原因 |
 
 `ci-aarch64-fresh-install`、`measure-windows-tool-crt` 与 `pypi-publish` 仍是按路径触发的独立工作流。每周的 `ci-weekly.yml`
-运行从零构建的线（bootstrap、Windows 上 mcpp 的交叉构建）；改动 `.xlings.json` 的钉版时手动运行一次：
+运行从零构建的线（bootstrap、Windows 上 mcpp 的交叉构建）；改动 `xlings.toml` 的钉版时手动运行一次：
 `gh workflow run ci-weekly.yml -R speak-agent/mcpp-mirror`。
 
 **缓存。** 沙箱（工具链与索引）只由 main 保存；编译的结果（`.github/actions/compile-cache`）由 main 与完整集合保存，按内容寻址，

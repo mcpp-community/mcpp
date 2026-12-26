@@ -338,8 +338,8 @@ mcpp self env --format json
   "homeSource":  "user",
   "homeLocator": "",
   "registry":    "/home/u/.mcpp/registry",
-  "xlingsHome":  "/home/u/.mcpp/registry",
-  "xlingsBinary":"/home/u/.mcpp/registry/bin/xlings",
+  "xlingsHome":  "/home/u/.mcpp/registry",   // or the home of the machine's xlings, where it is reused (25 §5)
+  "xlingsBinary":"",                         // that xlings' program; empty for mcpp's own registry
   "config":      "/home/u/.mcpp/config.toml",
   "buildCache":  "/home/u/.mcpp/build-cache/v1",
   "mcppVersion": "2026.8.8.3",
@@ -356,6 +356,9 @@ mcpp self env --format json
 `homeSource` 表示实际目录的选择来源（重定向时为 `locator`，否则为
 `environment`、`portable`、`user` 或 `system`），未重定向时 `homeLocator` 为空。
 这些新增字段不会创建文件。
+提供者在 home 初始化时决定：此前 `xlingsHome` 为 mcpp 自己的 registry。配置无法读取，或其提供者
+不可用（`provider-unavailable`）时，`xlingsHome`、`xlingsBinary` 与 `configuredToolchain` 为空，
+诊断 `MCPP_CONFIGURATION_FAILED` 给出原因（2026.12.26.1+）。
 
 这也是这个 kind 存在的理由：没有它，客户端就得自己重新实现一遍 mcpp 的 home
 解析逻辑 —— 包括「PATH 上的 `mcpp` 可能是一个 xlings shim 而不是真正的
@@ -537,6 +540,8 @@ mcpp why compat --format json
 mcpp why features --format json      # 2026.11.21.1+
 ```
 
+`mcpp why` 的每个主题（文本与 JSON 两种输出）回答提问所陈述的那次构建：`--target`、`--profile`
+*(2026.12.26.1+)*、`--features`、`--toolchain`、`--sysroot` 与 `--platform`。
 三者都像 `mcpp why` 一样准备构建并报告它记录的内容；`data` 带 `status`（`ok` 或 `refused`），以及：
 
 | kind | 字段 | 内容 |
@@ -576,7 +581,7 @@ mcpp toolchain list --format json
 的形状是 `{target, note, toolchain, pin, status, default}`，`status` 取
 `installed` / `available` / `via dependency graph` / `planned` 之一。
 目标行另有 `platform`（2026.10.27.1+）：目标表为该目标选择的平台包
-（`mcpplibs.openkal-platform@0.33.14`），或 `null`。
+（`mcpplibs.openkal-platform@0.34.1`），或 `null`。
 
 **`toolchain` 与 `pin` 不是把同一个字段写了两遍。** `toolchain` 表示这一行
 关联到什么 —— 已装的行是装好的载荷，词表行是它自己的约定。`pin` 只承载目标
@@ -652,7 +657,7 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `compiler-requirement-conflict` | 图所要求的编译器在这里不可用 |
 | `tier-planned` | 词表里存在这一行，但还没有任何东西接线 |
 | `host-cannot-serve` | 本机没有载荷，也没有依赖供给这个系统 |
-| `capability-pin` | 这一行的工具链是一项能力陈述，不是一个偏好 |
+| `capability-pin` | 这一行的工具链是一项能力陈述，不是一个偏好；也用于为 Windows MSVC 以外的 ABI 指定 cl.exe 的情形 *(2026.12.26.1+)* |
 | `managed-only` | `--managed-only` 遇到了不属于生态的来源：消息逐条点名它与陈述它的位置 *(2026.10.1.3+)* |
 | `payload-override` | 一条 `[xlings.overrides]` 点名的路径不存在、版本被某条要求拒绝，或它由依赖写出 *(2026.10.1.3+)* |
 | `payload-request` | 构建程序请求了本次构建中没有任何清单声明 `provision = "on-request"` 的载荷，或连续三次运行都在请求 *(2026.10.1.3+)* |
@@ -685,6 +690,7 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `environment-declaration` | `[xlings] subos = { path }` 点名的 xlings 工程文件不存在、读不了，或它的锁不满足它；mcpp 读该文件与它的锁，两者都不写 *(2026.12.20.1 起)* |
 | `package-cycle` | 依赖图中存在一个包的环；消息列出环上的边 *(2026.9.16.1+)* |
 | `program-cxx-runtime-split` | 一个声明了自含 C++ 运行时的程序或测试，加载了本次构建中耦合到共享运行时的 C++ 共享库 *(2026.9.16.1+)* |
+| `runtime-form-absent` | `cxx_runtime` 声明了由进程共用一份的运行时，而该目标的运行时只有静态形式 *(2026.12.26.1+)* |
 | `static-package-in-two-images` | 一个静态包被本次构建的多个映像到达，而在该目标上一个映像不能使用另一个映像里的副本 *(2026.9.16.1+)* |
 | `c-env-unrealisable` | 解析出的 C 库的 `[c-abi]` 声明在这个目标上没有已知的实现方式，或者解析出的编译器做不到这一点 *(2026.9.18.1+)* |
 | `c-env-verification-mismatch` | 用已实现出的 `[c-abi]` 配置编译出的探针，其结果与声明不符 *(2026.9.18.1+)* |
@@ -710,6 +716,7 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `not-a-package-of-mcpp-pack` | `mcpp emit xpkg --package` 收到的归档不是 `mcpp pack` 写出的 *(2026.12.4.1+)* |
 | `package-without-description` | 早先的 mcpp 写出的库包不带 mcpp-package.json，而条目由它写出 *(2026.12.4.1+)* |
 | `emit-inside-a-package` | `mcpp emit xpkg` 在库包的目录中运行，那不是源码树 *(2026.12.4.1+)* |
+| `package-name-form` | `mcpp emit xpkg --name` 收到的词在索引中不能作为包名 *(2026.12.26.1+)* |
 | `package-built-outside-the-ecosystem` | 包由以路径点名的工具链构建，它的环境不是条目能供给的 *(2026.12.4.1+)* |
 | `cps-no-matching-package` | 构建程序的 `mcpp::cps_package` 所指的包在其前缀中没有相符的描述：没有，或没有一个是为这次构建的平台或所要求的版本 *(2026.12.4.1+)* |
 | `cps-components-unstated` | 构建程序的 `mcpp::cps_package` 没有指定组件，包也没有陈述默认组件 *(2026.12.4.1+)* |

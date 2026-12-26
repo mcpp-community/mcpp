@@ -61,12 +61,12 @@ E2E machine{"machine", s::home_fixture, resource{"machine"}, [] {
         // The source is the target table's column, or the variable a run before the platform's
         // release selects it with.
         expect(fatal(s::has_line(out, R"(Platform +openkal-platform [0-9.]+ \((built-in|MCPP_TARGET_[A-Z0-9_]+_PLATFORM)\))"))) << "B: no Platform line naming the source: " << out;
-        expect(fatal(s::has_line(out, R"(c-abi +musl +\(openkal-musl@[0-9.]+, platform\))"))) << "B: the C library is not reported as the platform's: " << out;
-        expect(fatal(s::has_line(out, R"(c\+\+-abi +libc\+\+ +\(openkal-llvm-runtime@[0-9.]+, platform\))"))) << "B: the C++ run-time is not the platform's: " << out;
+        expect(fatal(s::has_line(out, R"(c-abi +musl +\(libokrt-dev@[0-9.]+, platform\))"))) << "B: the C library is not reported as the platform's: " << out;
+        expect(fatal(s::has_line(out, R"(c\+\+-abi +libc\+\+ +\(libokrt-dev@[0-9.]+, platform\))"))) << "B: the C++ run-time is not the platform's: " << out;
         expect(fatal(s::has_line(out, R"(tools +okld, okprof, okrun \(openkal-tools@)"))) << "B: the tools are not reported: " << out;
         // C
         const auto lock = app.read("mcpp.lock");
-        for (std::string_view name : {"openkal-musl", "openkal-llvm-runtime", "openkal-tools"})
+        for (std::string_view name : {"openkal-platform", "openkal", "openkal-tools"})
             expect(fatal(locked_as_platforms(lock, name))) << "C: " << name << " is not locked as the platform's: " << lock;
         r = app.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << "C: the build for this machine: " << s::text(r);

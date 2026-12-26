@@ -5,10 +5,10 @@
 | **规范编号** | SPEC-004 |
 | **标题** | `mcpp.toml` 的平面划分、条件化形状、解析轴与命名规约 |
 | **状态** | **草案(Draft)** |
-| **版本** | 1.42 |
-| **最后修改** | 2026-12-24 |
+| **版本** | 1.43 |
+| **最后修改** | 2026-12-25 |
 | **最低实现版本** | 条件化形状:mcpp **2026.8.29.1**(`[target.<selector>.build-dependencies]` 起齐备);目标轴:mcpp **2026.9.6.4** |
-| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38 至 v1.40 条款 mcpp >= 2026.12.22.1;v1.41 条款 mcpp >= 2026.12.22.3;v1.42 条款 mcpp >= 2026.12.24.1 |
+| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38 至 v1.40 条款 mcpp >= 2026.12.22.1;v1.41 条款 mcpp >= 2026.12.22.3;v1.42 条款 mcpp >= 2026.12.24.1;v1.43 条款 mcpp >= 2026.12.26.1 |
 | **作者/维护** | mcpp-community |
 | **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24)<br>`.agents/docs/2026-12-06-cli-surface-people-and-agents-design.md`(§4.6、§4.8)<br>`.agents/docs/2026-12-08-package-identity-defines-and-program-env-design.md`(§8.2、§9 第 18 条) |
 | **相关使用文档** | [docs/04 —— mcpp.toml 字段参考](../04-mcpp-toml.md) |
@@ -90,10 +90,22 @@
 `<selector>` 是目标三元组或 `cfg(...)` 谓词。**禁止**把条件写成尾部键
 (`[xlings.workspace.linux]`)或值的兄弟键。
 
+**条件针对的目标。** 一次构建的全部条件针对同一个目标判断,依次取第一个:`--target`、`[build] target`、
+配置的默认目标、所选工具链自己的目标、本机。工具链自己的目标由它的名称或载荷陈述:`musl-gcc` 与交叉 GCC
+以名称陈述,Windows 上的 GCC 是 MinGW-w64,目标为 `windows-gnu`(载荷的 `builds-for`)。以路径给出的工具链与
+本机已有的编译器在探测之前不陈述目标,条件依赖它时**必须**写出 `--target`。`[target.<三元组>]` 的行、
+构建程序的 `mcpp::target_*()`、安装钩子的 `MCPP_TARGET*` 与包的腿名取同一个目标;工具链自己的目标不算请求,
+`MCPP_TARGET_REQUESTED` 为空,该行的 `toolchain` 不生效。没有请求目标时本机的行所写的 `toolchain` 最先取用,与请求该
+目标时一样代替 `[toolchain]` 与配置的默认,`--toolchain` 除外;目标由这样选定的工具链决定。它指名一个有自己目标的工具链时
+(`[target.x86_64-linux-gnu] toolchain = "gcc@16.1.0-musl"`),工程以这一行陈述本机的构建属于那个目标:该行的其他键与
+写在它之下的条件表(`[target.x86_64-linux-gnu.build]`)仍属于本次构建,那个目标自己的行在其后生效。
+
+**状态:已实现(mcpp 2026.12.26.1+)。** 此前未写 `--target` 时条件一律按本机判断。
+
 今天接受 `<section>` 为:`build`、`dependencies`、`dev-dependencies`、
 `build-dependencies`、`feature-deps.<f>`、`runtime`、`xlings`、`feature-xlings.<f>`、
 `targets.<name>`(mcpp 2026.9.14.2+),以及 `abi`、`requires_abi`、`feature-requires-abi`、
-`runners`。实现不读取的 `<section>` **必须**报出,不得静默忽略(mcpp 2026.9.14.2+)。
+`runners` 与 `package.metadata.<名>`(mcpp 2026.12.26.1+,§22)。实现不读取的 `<section>` **必须**报出,不得静默忽略(mcpp 2026.9.14.2+)。
 
 **状态:已实现**(上列 section)。
 
@@ -141,15 +153,19 @@
 带入构建均属之;同一配置中工程对一个包的两条不同陈述**必须**被拒绝并点名双方;工程之外的包(索引、git、
 工作空间之外的路径依赖)依赖边上的 `linkage` **必须**被报告并忽略。与包默认值不同的显式陈述**必须**被遵从,
 且不得记为降级;实现**必须**输出一条同时点名两条陈述的信息。同一张表中 `kind = "shared"`
-与 `linkage` 并存、一行同时陈述 `kind` 与 `linkage`、`linkage` 写在程序目标上,均**必须**
+与 `linkage` 并存、一行同时陈述 `kind` 与 `linkage`,均**必须**
 被拒绝;按行合并时后命中的陈述替换先前的陈述,无论两者各是 `kind` 还是 `linkage`。
 
-**状态:已实现**(mcpp 2026.9.14.2;`linkage` 为 2026.9.15.2;多个命中的条件表按具体程度生效为 2026.9.28.2,mcpp#728;
+程序目标(`bin`、`app`)上的 `linkage = "static"` 陈述该程序**自己的链接**:C 库在程序之内,程序启动不需要系统的加载器与
+任何共享库。它不改变同一构建中的其他映像,也不受消费者的形态陈述影响;没有这个键的程序按构建的形态链接。程序目标上的
+其他取值、在 C 库归系统所有的目标(macOS、Windows)上的陈述、需要本次构建的共享库的程序,均**必须**被拒绝并点名该陈述。
+
+**状态:已实现**(mcpp 2026.9.14.2;`linkage` 为 2026.9.15.2,程序目标上的 `linkage` 为 2026.12.26.1;多个命中的条件表按具体程度生效为 2026.9.28.2,mcpp#728;
 被带入构建的工作空间成员的陈述为 2026.12.22.1,mcpp#1122,v1.40;此前只有根与被选中的成员陈述,同一工作空间的形态随
 选择而变)。
 
 按行形式也可以陈述程序目标或入口目标的起点(§14):`main`(文件或 `{ from }`)与
-`start`。一行要么陈述库的形态(`kind` 或 `linkage`),要么陈述起点,两者并存**必须**被拒绝;
+`start`。库的形态(`kind` 或库目标的 `linkage`)与起点并存**必须**被拒绝;
 起点写在库目标上**必须**被拒绝。命中的行替换无条件的 `main` 或 `start`;目标在任一行上
 命名为 `main` 的文件都是起点,**禁止**作为普通源文件链入任何映像。
 
@@ -214,9 +230,11 @@ feature-deps          feature-xlings         ← 限定词是门
 顶层平台键对象**不是**遗留拼法,它是宿主轴**正确**的写法:工具必须能在这台机器上
 执行。`[target.<triple>].sysroot` 是目标轴 xpkg 引用的既有先例。
 
-`sysroot` 的值**可以**是字符串(生态包、定位器或 `""`),也**可以**是表
+`sysroot` 的值**可以**是字符串(生态包、定位器、`source` 或 `""`),也**可以**是表
 `{ path = "<目录>", provides = ["mcpp:c-abi=<实现>"] }`;表只有这两个键,`path` 相对于写它的
 文件,`~` 展开为用户目录。各写法的语义与每行接受的写法见 SPEC-006 §3.9 与附录 A。
+`sysroot` 与该表的其他键一样**可以**写在条件选择器下(`[target.'cfg(os = "openkal")']`):以三元组写出的表优先,其次取目标
+满足的最具体的一个(§3.1.1);工程与机器默认同此(mcpp >= 2026.12.26.1,此前条件选择器下的 `sysroot` 不生效且没有提示)。
 `run_under` 是字符串数组,在 `runner` 之前组合(SPEC-002 §6)。两个键都是配置类键,从构建的根读取;
 宿主轴的子构建**禁止**读取它们。
 
@@ -908,6 +926,8 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 构建,作为消费方计划中的一个链接单元,输出到消费方的 `bin/`。
 
 - 只经 `artifacts` 边到达的包的代码不链接进消费方;同一个包另经普通边到达时照常链接。
+- 该程序以它自己的闭包链接:它的包、经依赖边与 `requires` 到达的包(供给者由谁选定不论),以及这些包的链接参数;
+  消费方的链接参数不进入它(§9.6)。
 - 构建程序的 action 以 `${mcpp.artifact:<x>/<bin>}` 引用该程序的路径,可用于命令与输入;
   名称不对应一个 `artifacts` 条目时,规划失败并点名该占位符。
 - `mcpp run` 不选择该程序;`mcpp pack` 把它放在消费方程序旁。
@@ -937,7 +957,8 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
    构建错误。
 8. **依赖包的共享库的名字。** 依赖包的共享库以包的限定名命名,规整方式与对象目录相同(`.` 与 `/` 换为 `_`):
    `compat.sdl3` 的目标 `sdl3` 是 `libcompat_sdl3.so`,名字与包不同的目标在包名之后加 `_<目标>`。缺省命名空间的包
-   以包名拼写,即它作为裸键的写法:与包同名的目标是 `libdepShared.so`,不同名的目标是 `libdep_depshared.so`。根包与被选中成员的共享库保持目标名。陈述的 `soname` 是它被加载的名字。一次构建中两个共享库以同一个名字加载时,规划**必须**拒绝
+   以包名拼写,即它作为裸键的写法:与包同名的目标是 `libdepShared.so`,不同名的目标是 `libdep_depshared.so`。根包与被选中成员的共享库保持目标名;`mcpp pack` 由 `lib` 目标写出的共享库与由索引
+   制作的包取依赖它的构建所取的名字(SPEC-014 §4.8,mcpp >= 2026.12.26.1)。陈述的 `soname` 是它被加载的名字。一次构建中两个共享库以同一个名字加载时,规划**必须**拒绝
    (`soname-collision`)。
 
 **状态:已实现(第 1 至 6 条 mcpp 2026.10.5.2,#770;第 7、8 条 mcpp 2026.11.27.1,mcpp#982、#975)。**
@@ -1071,7 +1092,12 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
    `name`、`description`)不输出。描述符在 `mcpp` 段写同名的键,路径相对载荷的根。`mcpp publish` **必须**拒绝陈述的
    文件不在包中或未被 HEAD 跟踪的发布(`agent-skill-doc-unpublished`),超过 300 行而未给出 `lines` 时给出警告。
 
-**状态:已实现**(mcpp 2026.11.17.1;第 8 条 mcpp 2026.12.6.1)。
+9. store 在版本目录中保存的记录——该版本的配方与安装的记录,名字以 `.xpkg` 或 `.xlings-` 开头、直接位于该目录中的项——不是
+   包的文件:任何通配符与 `mcpp pack` 都不取它们,写出其名字的模式除外。包自己的以点开头的名字与其他名字相同。目录的通配符
+   仍列出配方的目录 `.xpkg` 本身:`include_dirs = ["*"]` 的搜索目录中有它(其中没有头文件),该包与它的每个使用者的编译参数
+   因此与较早的 mcpp 相同,升级不使它们重新编译。
+
+**状态:已实现**(mcpp 2026.11.17.1;第 8 条 mcpp 2026.12.6.1;第 2 条的 `?` 与第 9 条 mcpp 2026.12.26.1)。
 
 ## 16. 特性的描述与读取
 
@@ -1173,6 +1199,33 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 `tests/e2e/toolchain/standard.cpp` 的 `1125 a package's own units have the standard it states`、
 `tests/e2e/696_a_cxx_layer_provider_keeps_its_own_standard.sh`、`tests/unit/test_cxx_layer_standard.cpp`。
 
+## 21. 依赖的预构建形式:`try-prebuilt`
+
+1. 依赖条目**可以**写 `try-prebuilt = true` 或 `false`。它只在根清单与被选中成员的清单中生效,其他清单中的值**必须**忽略;
+   `[workspace.dependencies]` 中的值由未写该键的成员条目继承。
+2. 写出 `true` 时,该依赖及它依赖的各包按预构建形式取用;对其中某个包直接写出的值对该包优先。
+3. 是否取用**禁止**改变依赖解析、版本、feature 与锁文件:它们由源码描述决定。
+4. 对覆盖到的每个包,索引版本条目以 `mcpp_prebuilt` 指明库包时,实现取得并核对它(SPEC-014 §4.11);核对不通过、取不到
+   或离线且存储中没有时从源码构建。一次规划内只作一次判断。
+5. 构建输出对每个尝试过的包写一行:采用的形式,或从源码构建的原因;随它一起取用的依赖计入该行。构建记录
+   (`resolution.json`)、`mcpp why` 与 `mcpp why features --format json` 给出同样的事实。`path` 与 `git` 依赖没有索引版本条目:
+   写了该键时,它的一行说明它是哪一种依赖,它所需的索引包仍按第 4 条处理;清单陈述了 `[distribution]` 的依赖本身是库包,
+   **禁止**为它写行。
+6. 没有该键的工程**禁止**为此取得或读取任何文件。早先的 mcpp 以一条警告忽略该键并从源码构建。
+
+**状态:已实现**(mcpp >= 2026.12.26.1)。
+
+## 22. 包的元数据:`[package.metadata]`
+
+1. `[package.metadata.<名>]` 是包对自身的陈述,名字指明它的读取者。实现保留它而**禁止**解读,原样交给读取者:根包的构建
+   程序(`mcpp::graph_file()`),与平台所指明的生成接口的程序(表 `interface`,SPEC-014 §6.1)。
+2. 任何目标的构建都可能读取的内容写在那里。只有一个目标读取的内容写在 `[target.<selector>.package.metadata.<名>]`,按
+   §3.1.1 的次序生效,整张表取代同名的通用表。`[target.<selector>.package]` 只有 `metadata`,其他键**必须**报出。
+3. 索引的描述符在 `mcpp` 表中写同名的键 `metadata`,只有一个平台读取的内容写在该平台的块中(SPEC-013 §14),关系同第 2 条。
+4. `[workspace.target.<selector>]` **禁止**含 `package`:它描述一个包。
+
+**状态:已实现**(mcpp 2026.9.16.1;第 2 条的条件形式与第 3 条 mcpp 2026.12.26.1)。
+
 ## 变更记录
 
 | 版本 | 日期 | 变更 |
@@ -1220,3 +1273,4 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 | 1.41 | 2026-12-23 | mcpp 2026.12.22.3:§9 第 12 条:以 `url` 指向仓库的索引按陈述的引用读取,副本陈述其来源(mcpp#1116、mcpp#1117、mcpp#1118)。新增 §20 包的 C++ 标准:既不提供也不导入模块的单元按包陈述的标准编译,此前只有供给 C++ 层的包如此(mcpp#1125)。 |
 | 1.31 | 2026-12-05 | mcpp 2026.12.4.1(设计 2026-11-27):§17 第 2 条 `mcpp add` 写完整身份的点号键(缺省命名空间亦然),按名字次序放置,路径冲突时写带引号的键;§12 第 5 条:既未列出 `tools` 也未列出 `artifacts` 的构建依赖条目省略 `host-module`。 |
 | 1.42 | 2026-12-24 | mcpp 2026.12.24.1(设计 2026-12-22 §13.5):§9 第 21 条:开启的 ninja 代替 mcpp 链接的 ninja 执行构建图,两者可以在同一个构建目录上交替使用。 |
+| 1.43 | 2026-12-25 | mcpp 2026.12.26.1(设计 2026-12-25):§3.1 未写 `--target` 时条件针对所选工具链自己的目标;§4.2 `sysroot` 接受 `source`,并在条件选择器下生效;新增 §21 依赖条目的 `try-prebuilt`;§3.1.1 程序目标上的 `linkage = "static"`;§10.3 被携带的程序以它自己的闭包链接,`requires` 到达的包在其中;§15 第 2 条的 `?` 与第 9 条:store 的记录不是包的文件;新增 §22 包的元数据:条件的形式与描述符的键 `metadata`。 |

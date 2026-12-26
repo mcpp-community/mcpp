@@ -104,11 +104,67 @@ it was delivered. "Which headers are public" is already answered by the layout:
 `include/` is public, `src/` is not. A private header under `include/` is a
 project-layout mistake, not a packaging option.
 
+### What a package gives its consumer (mcpp 2026.12.26.1+)
+
+A project that uses a package is given what one that uses the source is given:
+
+- every public header directory, merged into `include/` where their file names
+  are distinct and otherwise kept apart as `include/`, `include-2/`, …, and the
+  directories searched after the system's as `include-after/`. A directory that
+  holds sources, as the project root does, contributes its headers and the files
+  they include, never its translation units. Where a header includes with quotes
+  a file outside its directory, as a forwarding header does
+  (`#include "../../lib/x.h"`), the files keep their places relative to one
+  another below `include/`, and the package states each directory where it lies;
+- the files a published module unit includes with quotes from its own directory
+  or below (`#include "detail/names.inc"`), in `interface/` under the same path.
+  A quoted include that leads out of the unit's directory is served by a header
+  directory of the package, or the pack is refused;
+- the system libraries the library links (`-l…`, `-pthread`) and its frameworks;
+- the interface macros (`[defines]`), each with the value the package was built
+  with. Another value is refused where the macro is an integer;
+- the files the library places beside a program (`[runtime] deploy`), its licence
+  for example, in `deploy/`, and the statement that places them;
+- what the package states of its place in a graph: `provides`, `exclusive` and
+  `requires` of `[package]`, where every leg states the same.
+
+What a library package has no place for is named by the pack
+(`pack/statement-not-carried`): the requirements of the machine in `[runtime]`,
+the tools of a run (`when = "run"` in `[xlings.dependencies]`), and the
+capabilities a feature requires. A project that
+takes the package by `try-prebuilt` has them from the source's index entry.
+A word of the package's link other than a system library and a framework is named
+the same way; a program that links the package is linked without it.
+
+The manifest also states, in `[distribution]`, what the package was made from
+and what each leg requires: the C library's version as read from the objects
+(`glibc >=2.34`), the C++ standard library and level, the MSVC toolset and CRT,
+and the macOS deployment target. A leg packed only as a static library is
+linked once more as a shared library, which is not published, to read the C
+library's versions.
+
+### Packing a package of an index (mcpp 2026.12.26.1+)
+
+```bash
+mcpp pack --from compat.zlib@1.3.2
+```
+
+`--from <package>@<version>` packs a library of an index instead of the
+project's own. The package is resolved with the project's `[indices]` and built
+from its own directory, with the manifest it carries or the one its index
+descriptor states for the target of each leg; nothing is written into that
+directory. `--features`, `[pack]` and the target name are read for that package. The result is written to the
+project's `target/dist/`, and `[distribution]` states the index's identity and,
+where the index entry has one, the source digest. A publisher of prebuilt
+packages needs no copy of the source and no manifest of their own.
+
 ## Interface units included in the package
 
 The **module closure of the lib root** — `src/<package-tail>.cppm` by
-convention, or `[lib].path`. Whatever that unit's purview imports, transitively,
-is published; everything else is not.
+convention, or `[lib].path`; where neither is written, the file of the
+conventional name that the package's build program generated (mcpp 2026.12.26.1+).
+Whatever that unit's purview imports, transitively, is published; everything
+else is not.
 
 ```
 src/mathkit.cppm    export module mathkit;  export import :api;   → published
@@ -213,6 +269,24 @@ error: acme.mathkit@0.1.0: no prebuilt artifact matches this toolchain.
 The tags it *does* have are part of the message: "not found" would send the
 reader looking for a package that is already on disk.
 
+The artifact checked is the one this build links (mcpp 2026.12.26.1+): the files
+the package's link statement names are matched against its artifacts, and a
+linked one whose tag refuses the toolchain is refused and named, even when
+another artifact of the package would fit.
+
+A package that states `[distribution]` is held to the ranges of the leg this build links (the C++ standard
+library and its major version at least, glibc, the CRT, the deployment target), and not to the compiler it
+was built with: a library built by GCC with libstdc++ links into a Clang build that uses libstdc++.
+The C++ library is asked for by a leg whose interface is C++ — module units, or public headers of a library
+that holds C++ objects, where one of them includes a header of the standard library — and by a static library
+that holds C++ objects, whatever its interface: the program's link supplies what they use. A library of C, and
+a shared library with a C interface, ask for none.
+A program or test that states no `cxx_runtime` and links a packaged shared library with a C++ interface,
+where that library itself needs the shared C++ run-time (`libstdc++.so.6`, `libc++.so.1`), takes the shared
+C++ run-time, as it does for a shared library of its own build: a process has one C++ run-time. Where it
+runs, the program then needs that run-time; `[build] cxx_runtime = "self-contained"` keeps a copy of its
+own. A library that holds its own copy, or has a C interface, changes nothing.
+
 ## Consuming a package
 
 Three spellings, one code path:
@@ -292,6 +366,7 @@ consumer states its own.
 | an archive `mcpp pack` did not write | `not-a-package-of-mcpp-pack` |
 | a library package an earlier mcpp wrote, without `mcpp-package.json` | `package-without-description` |
 | `emit xpkg` without `--package` in a library package's directory | `emit-inside-a-package` |
+| `--name` with a word that is not a package name | `package-name-form` |
 | a package built with a toolchain named by path | `package-built-outside-the-ecosystem` |
 
 A package built with a toolchain named by path holds for consumers that build
@@ -333,12 +408,26 @@ SPEC-014 §6 and §8.1.
 
 `Libs.private` holds the `-l` words of the package's `ldflags`. The prefix is
 relative to the file, so a consumer that uses the package by path reads it as
-it is. The entry places the `.pc` into the environment's pkg-config view with
-the index's own two functions (`relocate_pkgconfig`, `declare_pkgconfig` of
-`xim.pkgindex.sysroot`); in an index without them, the install prints where the
-`.pc` is and succeeds. A package with two legs for one system and architecture
-(two C libraries) shows the environment no `.pc` and no `.cps`, which `emit xpkg` notes
-(`emit/two-legs-for-one-system`).
+it is.
+
+The entry `mcpp emit xpkg --package` writes installs through the index's
+`xim.pkgindex.library`: it names the leg each system's environment is shown,
+and the module moves the package into place, makes the leg's `.pc` and `.cps`
+absolute and declares them. Its `deps` list the lower bound of the C library
+and, for each dependency whose index entry states `mcpp_prebuilt`, that
+package, at its version where the dependency compiles C++ and at that version
+or later where it compiles C. A dependency without one is named by
+`emit/no-prebuilt-dependency`. A package with two legs for one system and
+architecture (two C libraries, two C++ libraries) shows the environment no
+`.pc` and no `.cps`, which `emit xpkg` notes (`emit/two-legs-for-one-system`).
+
+Images are the same file on every system, so one archive of them serves every
+system their runner exists on, and the entry names it for each (2026.12.26.1+).
+A system that has a library of its own in the package is given the archive that
+holds it; pack that system's leg and the images together (`mcpp pack --target
+x86_64-linux-gnu --target x86_64-openkal`). An image that provides interfaces to
+the programs that open it, a plugin, is registered in the environment under
+each of them, `lib/openkal/plugins/<interface>/<package>/`.
 
 Beside it, each leg carries a CPS description,
 `lib/<triple>/cps/<identity>/<identity>.cps`, from the same facts: one
@@ -389,6 +478,56 @@ Because selection happens in the **consumer's** build, where the resolved
 target is known, a multi-target package cross-compiles correctly with no index-side or
 installer-side support at all.
 
+### Several C++ libraries (2026.12.26.1+)
+
+`--toolchain` is repeatable, and `[pack] toolchains` states the publisher's set;
+each target is built by each toolchain. Where the builds of one triple use
+different C++ libraries, each lies under `lib/<triple>/<library>/` and is
+selected by a condition on the layer:
+
+```toml
+[pack]
+toolchains = ["gcc@16.1.0", "llvm@23.1.3"]
+```
+
+```
+lib/x86_64-linux-gnu/libstdcxx/libmathkit.a
+lib/x86_64-linux-gnu/libcxx/libmathkit.a
+```
+
+```toml
+[target.'cfg(all(arch = "x86_64", os = "linux", env = "gnu", c++-abi = "libc++"))'.build]
+ldflags = ["-Llib/x86_64-linux-gnu/libcxx", "-lmathkit"]
+```
+
+The shared forms of the two have one file name, so each leg states its own
+directory in `[target.<selector>.runtime] runtime_search_dirs`, which is searched
+first: a program that links the shared library loads that of its own C++ library.
+An mcpp before 2026.12.26.1 reads the top-level list alone, and finds the first.
+
+Two toolchains of one C++ library are refused: a consumer's build could not
+choose between them. The toolchain of the older library is the one whose build
+more consumers accept.
+
+### Both forms (2026.12.26.1+)
+
+`--linkage static,shared`, or `[pack] linkage = ["static", "shared"]`, writes a
+library in both forms in one pack. The archive lies in the leg's directory, the
+shared library (and on PE its import library) in the leg's `shared/`. A
+consumer links the archive; a dependency that states `linkage = "shared"`, or a
+graph that states `[build] dependency_linkage = "shared"`, links the shared
+library. `--linkage shared` alone writes only the shared library, of a
+`kind = "lib"` target too.
+
+The shared library of a `kind = "lib"` target, and of a package that `--from`
+takes from an index, is named as a build that depends on the package names it
+([04](04-mcpp-toml.md)): `mathkit` packs `shared/libmathkit.so`, and
+`mathkit` of the namespace `acme` packs `shared/libacme_mathkit.so`. A library
+packed over `acme.mathkit` was linked with a file of that name, and a program
+that takes both packages holds it. A target the project states as
+`kind = "shared"` keeps its own name, `lib<target>.so`; its `soname` is the name
+it is loaded by in either case. The archive keeps the target's name.
+
 > The blocks are `cfg(...)` and never a bare `[target.'<triple>']` key. Before
 > mcpp 2026.8.18.1 the bare form was inert without an explicit `--target`, so a
 > package using it would work in CI and silently drop its flags on a
@@ -405,10 +544,107 @@ records them and the consumer resolves them:
 "compat.zlib" = "1.3.2"
 ```
 
-`path` and `git` dependencies are dropped: they address the publisher's disk,
-and republishing one hands the consumer an address that means something else.
-A library that depends on one must either publish that dependency too, or vendor it
-before packing.
+What every leg has is stated there. What only some legs have, as a source that
+writes `[target.'cfg(env = "musl")'.dependencies]` gives its musl leg, is stated
+in `[target.<selector>.dependencies]` of those legs' targets, and the versions a
+leg alone was made with in its `[distribution.legs]` table. A dependency with
+another requirement or other features in two legs is stated for each. One that
+asks features, or `default-features = false`, is written as a table with them
+(mcpp 2026.12.26.1+).
+
+A `path` or a `git` source is not recorded: it addresses the publisher's disk or a
+commit, and republishing it hands the consumer an address that means something
+else. Such a dependency is recorded by the version it is published under, where one
+is stated beside it, as `mcpp publish` records it (mcpp 2026.12.26.1+):
+
+```toml
+acme.net = { path = "../net", version = "0.3.0" }    # recorded as "acme.net" = "0.3.0"
+```
+
+One that states none is left out, and `mcpp pack` says so where a consumer lacks its
+modules or its code (`pack/dependency-not-named`). Its headers, where the library
+shows them, are in the package.
+
+A shared library holds the code of the dependencies it links, as its build does, and
+needs them only where one is a library of its own: the project states
+`linkage = "shared"`, or the platform's libraries serve the programs of other
+systems (below).
+
+A library built for a platform that adds packages for the C library and the C++
+run-time, such as an image platform, does not list those packages: the
+consumer's platform adds its own (mcpp 2026.12.26.1+).
+
+## Libraries of image platforms (2026.12.26.1+)
+
+For a target such as `x86_64-openkal`, `mcpp pack` writes a static or a shared
+package that a consumer links and runs as written:
+
+- the shared library takes the platform's name (`lib<name>.okso`); a `soname`
+  written in the ELF form is reported and not used;
+- the image exports the library's own functions, although the platform compiles
+  with `-fvisibility=hidden` ([35](35-platforms.md));
+- the shared image is stripped before it is sealed;
+- the manifest names the image by its file, the consumer's seal is given it, and
+  it is placed beside the consumer's programs.
+
+### Programs of Linux, macOS and Windows use the image
+
+Where the platform names a program for it ([35](35-platforms.md)), as
+openkal-platform does, the package also carries an **interface**: headers or
+modules of the library's own names, and sources that pass each call on to the
+image. A library packed for such a target has both forms unless `--linkage` or
+`[pack] linkage` states one, and the interface is made of the shared one:
+
+```bash
+mcpp pack mathkit --target x86_64-openkal --target aarch64-openkal
+```
+
+```text
+  Generating the interface of mathkit's images for native programs
+      Native complete on linux, macos, windows
+```
+
+The shared library of a `kind = "lib"` target then takes each dependency the
+package names, and what that dependency uses, as an image of its own, so that a
+process has one of each; a dependency the package cannot name is linked into it. A
+target the project states as `kind = "shared"` holds all of them, for it is used
+where nothing resolves dependencies: a plugin is one file that needs the run-time
+alone.
+
+One pair of images serves the programs of every system. The consumer writes the
+dependency and nothing else:
+
+```toml
+[dependencies]
+mathkit = { path = "third_party/mathkit-0.1.0" }
+```
+
+```text
+    Prebuilt mathkit 0.1.0  openkal image, carried in the program
+```
+
+- **When it is used.** The package has no leg of the target; the interface is
+  complete on the target's system; the build's compiler is one that compiles it;
+  and every library below the package can be used the same way, so that a process
+  has one copy of each. Otherwise the package is refused, with the reason.
+- **What is compiled** is the interface, by the project's own compiler and with
+  its own C++ library. The project needs no toolchain of the images' target.
+- **Where the images are.** In the program, with the run-time they need, so the
+  program is one file as before. With `linkage = "shared"` on the dependency they
+  are files beside it, and `mcpp pack` takes them along.
+- **What the interface lacks** is reported by `mcpp pack` for each system, and
+  listed with its place and reason in `mcpp-package.json`
+  (`interface.missing`). A package is not used on a system where something is
+  missing.
+- **What the headers do not say**, such as how many arguments follow in a
+  variadic call, is stated in the library's metadata table `interface`:
+  `[package.metadata.interface]` of its manifest, or `metadata = { interface = { … } }`
+  in the images' platform block of an index descriptor
+  ([11 — Publishing a library](11-publishing-a-library.md)). Most libraries need none:
+  `mcpp pack` says what is missing. Its keys are those of the program that makes the
+  interface; nothing else reads them, a build from source included.
+
+The rules are SPEC-014 §4.10 and §6.1.
 
 ## Behaviour of older mcpp releases
 

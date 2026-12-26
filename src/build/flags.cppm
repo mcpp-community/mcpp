@@ -22,6 +22,10 @@ import mcpp.toolchain.model;
 
 export namespace mcpp::build {
 
+// Whether musl's C library answers the name of a system's library itself (`m`, `pthread`): its own installation
+// places empty archives for these.
+bool musl_answers(std::string_view library);
+
 struct CompileFlags {
     std::string cxx;                  // full cxxflags string
     std::string cc;                   // full cflags string
@@ -173,7 +177,9 @@ struct CompileFlags {
     }
 };
 
-enum class LinkIntentFlavor { Elf, MachO, PeGnu, PeMsvc, Wasm };
+// `ElfLinker`: the words for a linker run by itself (a platform's direct link),
+// which takes its own spelling where `Elf`'s is a driver's `-Wl,`.
+enum class LinkIntentFlavor { Elf, MachO, PeGnu, PeMsvc, Wasm, ElfLinker };
 
 // Spell a provider-neutral LinkIntent for one output format.  Kept pure so
 // every platform contract can be asserted on every CI host.  deployFiles are
@@ -201,6 +207,13 @@ CompileFlags compute_build_contract_flags(const BuildPlan& plan);
 // by the build information a build program receives (#734 E2).
 dist::Format target_object_format(const mcpp::toolchain::Toolchain& tc);
 
+// Which images of the plan load a shared library that shares the process's
+// run-time, and the contract of every role with that known: the one derivation
+// `compute_flags` renders, the refusals before compiling read, and the choice
+// of the run-time's form follows (`BuildPlan::builtRuntime`).
+dist::CxxSharedLoad cxx_shared_load_of(const BuildPlan& plan);
+dist::RoleContracts role_contracts_of(const BuildPlan& plan);
+
 // THE SDK THE LINK NAMES with `-isysroot`, or empty when it names none. One
 // answer, read by the macOS link line and by the build programs
 // (`MCPP_TARGET_SDK`): a package that supplies a stub of a system library asks
@@ -222,6 +235,12 @@ std::string program_cxx_runtime(const mcpp::manifest::Manifest& m,
                                 const mcpp::toolchain::Toolchain& tc);
 std::string program_msvc_crt_linkage(const mcpp::manifest::Manifest& m,
                                      const mcpp::toolchain::Toolchain& tc);
+
+// WHAT A RANGE OF A LIBRARY PACKAGE SAYS OF A VERSION (SPEC-014 §4.9), written by the pack and asked by the build
+// that takes the package: the first `parts` parts of a version; of the C++ standard library its major version, and of
+// Microsoft's the toolset's `14.<N>`, whose library has names that an earlier one lacks.
+std::string range_version(std::string_view version, int parts);
+std::string stdlib_range_version(const mcpp::toolchain::Toolchain& tc);
 
 // THE OPTIMIZATION LEVEL A BUILD REALISES, STATED ONCE (#694).
 //
@@ -426,6 +445,7 @@ import mcpp.build.refusal;
 import mcpp.diag;
 import mcpp.freestanding.target;
 import mcpp.freestanding.linkline;
+import mcpp.log;
 import mcpp.platform;
 import mcpp.manifest.flag_words;
 import mcpp.modgraph.scanner;
@@ -493,6 +513,28 @@ std::string escape_path(const std::filesystem::path& p) {
     return shell_quote_arg(g) == g ? escape_ninja_chars(s) : ninja_command_word(s);
 }
 
+// The words of `words` as the linker takes them: what follows `-Wl,` split at
+// its commas, and `-Xlinker` dropped from before its word.
+std::vector<std::string> linker_words_of(const std::vector<std::string>& words) {
+    std::vector<std::string> out;
+    for (auto const& word : words) {
+        if (word == "-Xlinker") continue;
+        if (!word.starts_with("-Wl,")) {
+            out.push_back(word);
+            continue;
+        }
+        for (auto part : std::views::split(std::string_view(word).substr(4), ','))
+            out.emplace_back(std::string_view(part));
+    }
+    return out;
+}
+
+// Whether an entry of `[runtime] libraries` is a word or a file, and not a name for `-l` to find.
+bool names_its_file(const std::string& library) {
+    const std::filesystem::path path(library);
+    return library.starts_with('-') || library.starts_with('/') || path.has_parent_path() || path.has_extension();
+}
+
 // One WORD of the link-flag list, with a package-relative search path made
 // absolute against the package root. The result is the word the linker
 // receives, not ninja text: the caller quotes it for the host and escapes it
@@ -519,7 +561,66 @@ std::string normalize_ldflag(const std::filesystem::path& root, const std::strin
     return word;
 }
 
+// The directories in which `words` have the linker search, however each spells it: `-L<dir>`, `-L <dir>`,
+// `--library-path=<dir>`, `--library-path <dir>`, behind `-Wl,` or not. A relative one is of `root`.
+std::vector<std::filesystem::path> searched_directories(const std::filesystem::path& root,
+                                                        const std::vector<std::string>& words) {
+    constexpr std::string_view kShort = "-L", kLong = "--library-path", kLongWith = "--library-path=";
+    std::vector<std::filesystem::path> out;
+    const auto at = linker_words_of(words);
+    for (std::size_t i = 0; i < at.size(); ++i) {
+        const std::string_view word = at[i];
+        std::string_view dir;
+        if (word == kShort || word == kLong) dir = i + 1 < at.size() ? std::string_view(at[++i]) : std::string_view{};
+        else if (word.starts_with(kLongWith)) dir = word.substr(kLongWith.size());
+        else if (word.starts_with(kShort)) dir = word.substr(kShort.size());
+        if (!dir.empty()) out.push_back(root / std::filesystem::path(std::string(dir)));
+    }
+    return out;
+}
+
+// The libraries that a link without a system's is given (a platform's direct link): what is stated by a path or as a
+// word, and each name for which a directory of the packages', or one that `words` name, holds the file, or an action
+// of this build makes it. What such a link makes (an ok image) has no library of a system: a name that the C library
+// answers itself is left out, and any other is left out with a word, since the linker names a symbol and not the
+// library that was to define it.
+std::vector<std::string> libraries_at_hand(const BuildPlan& plan, const std::vector<std::string>& words) {
+    auto dirs = plan.linkIntent.linkLibraryDirs;
+    dirs.append_range(searched_directories(plan.projectRoot, words));
+    const auto is_file_of = [](const std::filesystem::path& file, const std::string& name) {
+        return file.filename() == std::format("lib{}.a", name) || file.filename() == std::format("lib{}.so", name);
+    };
+    const auto at_hand = [&](const std::string& name) {
+        const auto held = [&](const std::filesystem::path& dir) {
+            std::error_code ec;
+            return std::filesystem::exists(dir / std::format("lib{}.a", name), ec)
+                || std::filesystem::exists(dir / std::format("lib{}.so", name), ec);
+        };
+        const auto made = [&](const mcpp::manifest::BuildAction& action) {
+            return std::ranges::any_of(action.outputs, [&](const std::string& o) { return is_file_of(o, name); });
+        };
+        return std::ranges::any_of(dirs, held) || std::ranges::any_of(plan.actions, made);
+    };
+    std::vector<std::string> out;
+    for (auto const& library : plan.linkIntent.libraries) {
+        if (names_its_file(library) || at_hand(library)) out.push_back(library);
+        else if (plan.targetSide.cAbi.interfaceName != "musl" || !musl_answers(library))
+            mcpp::diag::degraded("build/library-not-at-hand",
+                std::format("`{}` of `[runtime] libraries` is left out of the link: no directory of this build holds "
+                            "lib{}.a, and this target has no libraries of a system", library, library),
+                "a symbol that only this library defines is reported as missing",
+                "state its directory in `link_library_dirs`, or the library by its path");
+    }
+    return out;
+}
+
 }  // namespace
+
+bool musl_answers(std::string_view library) {
+    static constexpr std::array<std::string_view, 8> kNames = {
+        "m", "rt", "pthread", "crypt", "util", "xnet", "resolv", "dl"};
+    return std::ranges::contains(kNames, library);
+}
 
 // The words of a rendered link line that decide which linker its driver runs
 // (`--target`, `-fuse-ld`, `--ld-path`, `-B`, a driver configuration) and
@@ -749,10 +850,12 @@ std::string render_link_intent_flags(
         out += path_token(flavor == LinkIntentFlavor::PeMsvc
                              ? "/LIBPATH:" : "-L", dir);
     }
-    if (flavor == LinkIntentFlavor::Elf) {
+    if (flavor == LinkIntentFlavor::Elf || flavor == LinkIntentFlavor::ElfLinker) {
+        const std::string_view rpathLink = flavor == LinkIntentFlavor::Elf
+            ? "-Wl,-rpath-link," : "-rpath-link=";
         for (auto const& dir : intent.transitiveNeededDirs) {
             out += ' ';
-            out += path_token("-Wl,-rpath-link,", dir);
+            out += path_token(rpathLink, dir);
         }
     }
     if (withRuntimeSearch
@@ -763,11 +866,7 @@ std::string render_link_intent_flags(
     for (auto const& library : intent.libraries) {
         if (library.empty()) continue;
         out += ' ';
-        const std::filesystem::path asPath(library);
-        const bool explicitToken = library.starts_with('-')
-            || library.starts_with('/') || asPath.has_parent_path()
-            || asPath.has_extension();
-        if (explicitToken) {
+        if (names_its_file(library)) {
             out += token(library);
         } else if (flavor == LinkIntentFlavor::PeMsvc) {
             out += token(library + ".lib");
@@ -839,16 +938,21 @@ std::filesystem::path link_sdk(const mcpp::toolchain::Toolchain& tc) {
     return {};
 }
 
-std::string program_cxx_runtime(const mcpp::manifest::Manifest& m,
-                                const mcpp::toolchain::Toolchain& tc) {
-    const auto& bc = m.buildConfig;
+namespace {
+// What the manifest states, with the default the MSVC ABI's row gives the
+// whole project (#718, §7.3): a row without a redistributable directory
+// defaults to host-coupled rather than toolchain-coupled, silently — nothing
+// to stage, and no per-build warning for a property of the row. Off that ABI,
+// nullopt leaves every other format's own per-role defaults untouched.
+dist::RoleContracts contracts_of(const mcpp::manifest::BuildConfig& bc, const mcpp::toolchain::Toolchain& tc,
+                                 dist::CxxSharedLoad load) {
     const std::optional<dist::Contract> msvcAbiDefault =
         mcpp::toolchain::is_msvc_target(tc)
             ? std::optional(dist::msvc_abi_default_contract(
                   mcpp::toolchain::msvc_wants_static_crt(bc.linkage, bc.cxxRuntime),
                   !tc.base.msvc.redistDir.empty()))
             : std::nullopt;
-    const auto contracts = dist::role_contracts(
+    return dist::role_contracts(
         dist::ContractStatement{
             .cxxRuntime       = bc.cxxRuntime,
             .cxxRuntimeTests  = bc.cxxRuntimeTests,
@@ -856,8 +960,22 @@ std::string program_cxx_runtime(const mcpp::manifest::Manifest& m,
             .staticStdlib     = bc.staticStdlib,
             .msvcAbiDefault   = msvcAbiDefault,
         },
-        target_object_format(tc), dist::CxxSharedLoad{});
-    return std::string(dist::to_string(contracts.program));
+        target_object_format(tc), load);
+}
+} // namespace
+
+dist::CxxSharedLoad cxx_shared_load_of(const BuildPlan& plan) {
+    return {.program = mcpp::build::image_loads_cxx_shared_library(plan, LinkUnit::Binary),
+            .tests   = mcpp::build::image_loads_cxx_shared_library(plan, LinkUnit::TestBinary)};
+}
+
+dist::RoleContracts role_contracts_of(const BuildPlan& plan) {
+    return contracts_of(plan.manifest.buildConfig, plan.toolchain, cxx_shared_load_of(plan));
+}
+
+std::string program_cxx_runtime(const mcpp::manifest::Manifest& m,
+                                const mcpp::toolchain::Toolchain& tc) {
+    return std::string(dist::to_string(contracts_of(m.buildConfig, tc, {}).program));
 }
 
 std::string program_msvc_crt_linkage(const mcpp::manifest::Manifest& m,
@@ -866,6 +984,16 @@ std::string program_msvc_crt_linkage(const mcpp::manifest::Manifest& m,
     return mcpp::toolchain::msvc_wants_static_crt(m.buildConfig.linkage,
                                                   m.buildConfig.cxxRuntime)
         ? "static" : "dynamic";
+}
+
+std::string range_version(std::string_view version, int parts) {
+    std::size_t end = 0;
+    for (; parts > 0 && end != std::string_view::npos; --parts) end = version.find('.', end ? end + 1 : 0);
+    return std::string(version.substr(0, end));
+}
+
+std::string stdlib_range_version(const mcpp::toolchain::Toolchain& tc) {
+    return range_version(tc.stdlibVersion.empty() ? tc.version : tc.stdlibVersion, tc.stdlibId == "msvc-stl" ? 2 : 1);
 }
 
 CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
@@ -896,18 +1024,14 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     // [build] macos_deployment_target (project default, SwiftPM-style) >
     // empty (toolchain/SDK default).
     //
-    // TARGET-KEYED, NOT HOST-KEYED (#685). `targetIsMacos` asks
+    // TARGET-KEYED, NOT HOST-KEYED (#685). It asks
     // `plan.toolchain.targetTriple` -- the target THIS compile is for --
     // rather than the machine mcpp runs on, so `mcpp build --target
     // aarch64-macos` from a Linux host honours the manifest key instead of
     // the empty answer the old host-gated resolver gave unconditionally on
     // any non-Apple host. Same discriminator `peTarget` below uses.
-    const bool targetIsMacos = [&] {
-        auto t = mcpp::toolchain::triple::parse(plan.toolchain.targetTriple);
-        return t && t->os == "macos";
-    }();
-    std::string macosDeploymentTarget = mcpp::toolchain::apple::deployment_target(
-        targetIsMacos, plan.manifest.buildConfig.macosDeploymentTarget);
+    std::string macosDeploymentTarget = mcpp::toolchain::apple::deployment_target_of(
+        plan.toolchain.targetTriple, plan.manifest.buildConfig.macosDeploymentTarget);
 
     f.cxxBinary = plan.toolchain.binaryPath;
     f.launcher  = plan.toolchain.launcher;
@@ -984,7 +1108,21 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     // the (install-time-generated, non-reproducible) cfg with
     // --no-default-config and provide everything explicitly.
     const auto dm = mcpp::toolchain::resolve_clang_driver(plan.toolchain);
-    const auto lm = mcpp::toolchain::resolve_link_model(plan.toolchain);
+    auto lm = mcpp::toolchain::resolve_link_model(plan.toolchain);
+    // Whether the ARTIFACT can be fully static is a property of the target,
+    // not of this machine. Reading the host constant directly here dropped
+    // `-static` from every Windows→Linux cross build, silently turning the
+    // musl targets into something they are not. The host constant is still
+    // the right answer for a host-target build, so it is threaded in as the
+    // fallback rather than discarded.
+    const bool fullStatic = plan.manifest.buildConfig.linkage == "static"
+        && mcpp::toolchain::target_supports_full_static(plan.toolchain.targetTriple,
+                                                        mcpp::toolchain::platform::supports_full_static());
+    // SUCH A PROGRAM NAMES NO INTERPRETER. GNU ld writes none under `-static`,
+    // whatever it is told; lld writes the one it is given, and the kernel then
+    // starts a program without a dynamic section through a loader that reads
+    // one (measured with clang 23.1.3: it ended by a fault before `main`).
+    if (fullStatic) lm.loader.clear();
     // ONE WORD PER PATH, QUOTED WHEN IT HAS TO BE (`escape_path`): the MSVC
     // toolset on the clang row always has a space (`C:\Program Files\...`),
     // and a home under such a directory gives every payload path one.
@@ -1486,9 +1624,12 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     for (auto const& a : plan.actions)
         for (auto const& o : a.outputs)
             if (std::filesystem::path p { o }; p.is_absolute()) declaredOutputs.insert(p.lexically_normal());
-    const auto linkWords = packageLinkFlags
+    auto linkWords = packageLinkFlags
         ? mcpp::manifest::flag_words(plan.manifest.buildConfig.ldflags)
         : std::vector<std::string>{};
+    // A platform's direct link is the linker's own: a word a driver would pass
+    // on (`-Wl,a,b`, `-Xlinker a`) reaches it as the driver would pass it.
+    if (plan.platform.fields.link.driver.value == "lld") linkWords = linker_words_of(linkWords);
     for (auto const& word : linkWords) {
         const auto rendered = ninja_command_word(normalize_ldflag(plan.projectRoot, word));
         if (plan.cxxIsland && std::ranges::find(plan.cxxIsland->namedWords, word)
@@ -1620,15 +1761,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     // Link flags
     f.staticStdlib = plan.manifest.buildConfig.staticStdlib;
     f.linkage = plan.manifest.buildConfig.linkage;
-    // Whether the ARTIFACT can be fully static is a property of the target,
-    // not of this machine. Reading the host constant directly here dropped
-    // `-static` from every Windows→Linux cross build, silently turning the
-    // musl targets into something they are not. The host constant is still
-    // the right answer for a host-target build, so it is threaded in as the
-    // fallback rather than discarded.
-    const bool full_static_ok = mcpp::toolchain::target_supports_full_static(
-        plan.toolchain.targetTriple, mcpp::toolchain::platform::supports_full_static());
-    std::string full_static = (full_static_ok && f.linkage == "static") ? " -static" : "";
+    const std::string full_static = fullStatic ? " -static" : "";
 
     // ---- C++ runtime distribution contract (issue #336) -------------------
     //
@@ -1640,7 +1773,6 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     // same build may hold different contracts.
     {
         namespace dist = mcpp::build::dist;
-        auto const& bc = plan.manifest.buildConfig;
 
         // The output FORMAT is resolved first because the role defaults
         // depend on it: what a shared library should promise is a judgement
@@ -1659,7 +1791,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
         // its documented meaning has always been exactly self-contained vs the
         // dynamic system runtime. An explicit `cxx_runtime` wins.
         //
-        // Every role's contract comes from `dist::role_contracts`, the one
+        // Every role's contract comes from `role_contracts_of`, the one
         // derivation the refusal of a split runtime reads as well. The role
         // defaults were spelled here once, and that second derivation is why
         // `default_contract` sat with no caller while this file quietly
@@ -1668,29 +1800,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
         // libraries too; only when nobody said anything does a role's own
         // default apply, and on ELF a program or test that loads a C++ shared
         // library of this build takes that library's contract (#646 F3a).
-        const dist::CxxSharedLoad cxxSharedLoad{
-            .program = mcpp::build::image_loads_cxx_shared_library(plan, LinkUnit::Binary),
-            .tests   = mcpp::build::image_loads_cxx_shared_library(plan, LinkUnit::TestBinary),
-        };
-        // The MSVC-ABI whole-project default (#718, §7.3): a row without a
-        // redistributable directory defaults to host-coupled rather than
-        // toolchain-coupled, silently — nothing to stage, and no per-build
-        // warning for a property of the row. Off that ABI, nullopt leaves
-        // every other format's own per-role defaults untouched.
-        const std::optional<dist::Contract> msvcAbiDefault =
-            mcpp::toolchain::is_msvc_target(plan.toolchain)
-                ? std::optional(dist::msvc_abi_default_contract(
-                      msvcAbiWantsStaticCrt, !plan.toolchain.base.msvc.redistDir.empty()))
-                : std::nullopt;
-        const dist::RoleContracts contracts = dist::role_contracts(
-            dist::ContractStatement{
-                .cxxRuntime       = bc.cxxRuntime,
-                .cxxRuntimeTests  = bc.cxxRuntimeTests,
-                .cxxRuntimeShared = bc.cxxRuntimeShared,
-                .staticStdlib     = bc.staticStdlib,
-                .msvcAbiDefault   = msvcAbiDefault,
-            },
-            format, cxxSharedLoad);
+        const dist::RoleContracts contracts = role_contracts_of(plan);
 
         // Archive lookup, directory half. LLVM lays these out either directly
         // under lib/ (the macOS packages) or under lib/<llvm-triple>/ (the
@@ -1800,6 +1910,19 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
         // payload's archives, built for the payload's host, are not.
         mi.graphCxxRuntime = (plan.targetSide.cxx.fromGraph() && !graphLibstdcxx)
             || !plan.toolchain.base.layers.cxx.empty();
+        // A PACKAGE'S RUN-TIME THAT IS BUILT ALREADY has its forms named here
+        // (SPEC-002 §2.5); the table chooses between them by the contract.
+        if (auto const& built = plan.builtRuntime; built.present()) {
+            auto files = [&](std::initializer_list<const std::filesystem::path*> of) {
+                std::string words;
+                for (auto const* file : of)
+                    if (!file->empty()) words += (words.empty() ? "" : " ") + escape_path(*file);
+                return words;
+            };
+            if (!built.archive.empty()) mi.builtStatic = files({&built.compat, &built.archive});
+            if (!built.shared.empty())  mi.builtShared = files({&built.compat, &built.beside, &built.shared});
+            mi.directLink = plan.platform.fields.link.driver.value == "lld";
+        }
 
         // AND THE DRIVER'S HALF, WHICH IS ASKED FIRST (#634 A6).
         //
@@ -2848,7 +2971,16 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
         f.as  += words(p.flags.asmflags);
         if (p.fields.link.driver.value == "lld") {
             f.ldDriver = mcpp::freestanding::resolve_lld_any(plan.toolchain.binaryPath);
-            f.ld  = words(p.fields.link.flags.value) + words(p.flags.ldflags) + user_ldflags;
+            // What the dependencies state of their libraries, as on a driver's
+            // line (design 2026-12-25, M15). No run path: the image's loader
+            // has none to read.
+            auto intent = plan.linkIntent;
+            // By the words the manifest states, which the flags of a build's contract leave out of the line: read there,
+            // a library beside the project was reported as missing and linked all the same.
+            intent.libraries = libraries_at_hand(plan, mcpp::manifest::flag_words(plan.manifest.buildConfig.ldflags));
+            f.ld  = words(p.fields.link.flags.value) + words(p.flags.ldflags)
+                  + render_link_intent_flags(intent, LinkIntentFlavor::ElfLinker, false)
+                  + user_ldflags;
             // The row's emulation first, as for a bare-metal row (E1).
             if (auto spec = mcpp::freestanding::hosted_spec(plan.toolchain.targetTriple))
                 for (auto const& w : mcpp::freestanding::row_link_words(*spec)) f.ld = " " + w + f.ld;
@@ -2864,8 +2996,12 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
             f.ldRuntimeFallback.clear();
             f.ldRuntimeProviders.clear();
             f.linkage = "static";
-            for (auto& r : f.ldStdlibByRole)  r.clear();
-            for (auto& r : f.ldStdlibCByRole) r.clear();
+            // The words of a run-time that is built already name its files;
+            // every other cell of the table speaks to a compiler driver.
+            if (!plan.builtRuntime.present()) {
+                for (auto& r : f.ldStdlibByRole)  r.clear();
+                for (auto& r : f.ldStdlibCByRole) r.clear();
+            }
         } else {
             f.ld  += words(p.flags.ldflags);
             f.ldC += words(p.flags.ldflags);

@@ -314,7 +314,7 @@ UTest probe_misses_when_the_entry_does_not_hold_the_requested_artifacts{"BmiCach
     auto probe = probe_cached(k, wanted);
     expect(!probe.ok);
     expect(fatal(eq(probe.layoutMismatch.size(), 1u)));
-    expect(eq(probe.layoutMismatch[0], "zlib-1.3/compress.o"));
+    expect(eq(probe.layoutMismatch[0], "obj/zlib-1.3/compress.o"));
 }};
 
 // The same asymmetry on the read side: an entry that lists a file it does not
@@ -332,7 +332,7 @@ UTest probe_misses_when_a_requested_file_is_listed_but_absent{"BmiCache/ProbeMis
     auto probe = probe_cached(k, oneOfEach());
     expect(!probe.ok);
     expect(fatal(eq(probe.layoutMismatch.size(), 1u)));
-    expect(eq(probe.layoutMismatch[0], "lib.m.o"));
+    expect(eq(probe.layoutMismatch[0], "obj/lib.m.o"));
 }};
 
 // An entry whose own validation fails (wrong inputs) is an ordinary miss and

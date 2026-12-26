@@ -41,7 +41,18 @@ struct PrebuiltCheck {
     std::filesystem::path packageRoot;
     std::string           packageLabel;   // "acme.mathkit@0.1.0", for diagnostics
     AbiTag                current;        // the tag THIS build would publish
+    // The files the package's link statement names in this build
+    // (mcpp.build.linked_files): the artifacts among them are what this build
+    // links.
+    std::vector<std::filesystem::path> linked;
+    // What this build has of each name a range of `[distribution]` asks (SPEC-014 §4.9). A package
+    // that states ranges is held to them; without them, to the exact tag.
+    const std::map<std::string, std::string>* values = nullptr;
 };
+
+// The first range of `leg` this build does not meet, as a build says it; empty when it meets all.
+std::string unmet_requirement(const mcpp::manifest::Distribution::Leg& leg,
+                              const std::map<std::string, std::string>& values);
 
 // Refuse, with a message the reader can act on, or accept.
 //
@@ -51,10 +62,21 @@ struct PrebuiltCheck {
 std::expected<void, std::string>
 check_prebuilt(const mcpp::manifest::Manifest& m, const PrebuiltCheck& in);
 
+// Whether the interface of the library `artifact` is C++: its tag names the C++ dimensions, or the leg it lies
+// in states a language level (SPEC-014 §4.9), as one whose interface is headers does.
+bool has_cxx_interface(const mcpp::manifest::Manifest& m, const std::filesystem::path& packageRoot,
+                       const mcpp::manifest::RuntimeArtifact& artifact);
+
+// Every interface the package states is the one its binaries were made with.
+std::expected<void, std::string>
+check_interfaces(const mcpp::manifest::Manifest& m, const std::filesystem::path& root, std::string_view label);
+
 } // namespace mcpp::pack
 
 module :private;
 
+import mcpp.build.linked_files;
+import mcpp.libs.path_identity;
 import mcpp.pack.digest;
 
 namespace mcpp::pack {
@@ -65,7 +87,53 @@ bool is_library_role(std::string_view role) {
     return role == "static-library" || role == "shared-library";
 }
 
+// Whether the library a link names is the artifact at `artifact`: the same
+// library name in the same directory, so a PE import library is its DLL's.
+bool links(const std::vector<std::filesystem::path>& linked, const std::filesystem::path& artifact) {
+    return std::ranges::any_of(linked, [&](const std::filesystem::path& file) {
+        return mcpp::build::library_stem(file) == mcpp::build::library_stem(artifact)
+            && mcpp::libs::path_identity::same(file.parent_path(), artifact.parent_path());
+    });
+}
+
+// One range against what the build has; none when it is met.
+std::optional<TagMismatch> unmet(const mcpp::manifest::Range& range, const std::map<std::string, std::string>& values) {
+    // The values name every range this build has a rule for, empty where it lacks the thing.
+    const auto have = values.find(range.name);
+    if (have != values.end() && !have->second.empty() && range.holds(have->second)) return std::nullopt;
+    // A build over source layers of its own has no base package: a static library names C and C++ alone.
+    if (have == values.end() && range.name == "libokrt") return std::nullopt;
+    const auto space = range.text.find(' ');
+    auto need = space == std::string::npos ? std::string{} : range.text.substr(space + 1);
+    if (range.bounds.empty() || have == values.end())
+        return TagMismatch{ range.name, need, "no rule for that name in this mcpp" };
+    return TagMismatch{ range.name, need, have->second.empty() ? "no " + range.name : have->second };
+}
+
+// The leg of `[distribution]` an artifact lies in: its directory below `lib/`, without `shared`.
+const mcpp::manifest::Distribution::Leg* leg_of(const mcpp::manifest::Manifest& m, const std::filesystem::path& root,
+                                                const std::filesystem::path& artifact) {
+    auto dir = artifact.lexically_normal().lexically_relative((root / "lib").lexically_normal()).parent_path();
+    if (dir.filename() == "shared") dir = dir.parent_path();
+    return m.distribution.leg(dir.generic_string());
+}
+
 } // namespace
+
+std::string unmet_requirement(const mcpp::manifest::Distribution::Leg& leg,
+                              const std::map<std::string, std::string>& values) {
+    for (auto const& range : leg.requires_)
+        if (auto bad = unmet(range, values))
+            return std::format("it needs {}, this build has {}", range.text, bad->got);
+    return {};
+}
+
+bool has_cxx_interface(const mcpp::manifest::Manifest& m, const std::filesystem::path& packageRoot,
+                       const mcpp::manifest::RuntimeArtifact& artifact) {
+    if (const auto tag = parse_abi_tag(artifact.abi); tag && !tag->c_surface()) return true;
+    auto const* leg = leg_of(m, packageRoot, artifact.path.is_absolute() ? artifact.path : packageRoot / artifact.path);
+    return leg && std::ranges::contains(leg->requires_, "c++", &mcpp::manifest::Range::name);
+}
 
 bool is_distribution_package(const mcpp::manifest::Manifest& m) {
     for (auto const& a : m.runtimeConfig.artifacts)
@@ -93,43 +161,71 @@ check_prebuilt(const mcpp::manifest::Manifest& m, const PrebuiltCheck& in)
         }
     }
 
-    // ── 2. one of the published tags accepts this toolchain ───────────
-    std::vector<std::string> publishedTags;
-    bool sawLibrary = false, accepted = false;
-    std::vector<TagMismatch> bestRefusal;
-    std::string bestRefusalTag;
-
+    // ── 2. the artifact this build links accepts this toolchain ───────
+    //
+    // WHAT IS CHECKED IS WHAT IS LINKED (design 2026-12-25, M7): a package
+    // that carries two C++ libraries' builds was accepted while either fitted,
+    // and the build linked the other. Where the link statement names no
+    // published artifact, one of them has to fit, which is the older rule.
+    auto at_root = [&](const std::filesystem::path& p) {
+        return p.is_absolute() ? p : in.packageRoot / p;
+    };
+    std::vector<const mcpp::manifest::RuntimeArtifact*> libraries, chosen;
     for (auto const& a : m.runtimeConfig.artifacts) {
         if (!a.provenance.starts_with(kPackProvenancePrefix)) continue;
         if (!is_library_role(a.role)) continue;
-        sawLibrary = true;
-        if (a.abi.empty()) {          // nothing declared → nothing to enforce
-            accepted = true;
-            continue;
-        }
-        // The device dimension is not part of the tag string, so a listing
-        // that printed only the tag would show two indistinguishable lines for
-        // a package publishing a CPU and a device build of the same triple.
-        publishedTags.push_back(a.accel.empty()
-                                    ? a.abi
-                                    : std::format("{}  accel={}", a.abi, a.accel));
+        libraries.push_back(&a);
+        if (links(in.linked, at_root(a.path))) chosen.push_back(&a);
+    }
+
+    // The mismatch of one artifact; empty when it accepts this toolchain,
+    // declares nothing, or declares a tag this mcpp cannot read.
+    auto mismatch = [&](const mcpp::manifest::RuntimeArtifact& a) -> std::vector<TagMismatch> {
+        if (a.abi.empty()) return {};
         auto published = parse_abi_tag(a.abi);
-        if (!published) { accepted = true; continue; }   // unreadable → lenient
+        if (!published) return {};
         // The device dimension travels beside the tag rather than inside it.
         published->accel = parse_accel(a.accel);
         auto bad = tag_check(*published, in.current);
-        if (bad.empty()) { accepted = true; break; }
+        auto const* leg = in.values ? leg_of(m, in.packageRoot, at_root(a.path)) : nullptr;
+        if (leg) {
+            // The compiler is not constrained, and the ranges state the floors; another C++ standard
+            // library is still refused by the tag.
+            const auto named = [](std::string_view v) {
+                return v.substr(0, v.find_last_not_of("0123456789") + 1);
+            };
+            std::erase_if(bad, [&](const TagMismatch& t) {
+                return t.dimension == "compiler" || t.dimension == "standard"
+                    || (t.dimension == "stdlib" && named(t.need) == named(t.got)); });
+            for (auto const& range : leg->requires_)
+                if (auto missed = unmet(range, *in.values)) bad.push_back(std::move(*missed));
+        }
+        return bad;
+    };
+    const mcpp::manifest::RuntimeArtifact* refused = nullptr;
+    std::vector<TagMismatch> bestRefusal;
+    if (!chosen.empty()) {
+        for (auto const* a : chosen)
+            if (auto bad = mismatch(*a); !bad.empty()) { refused = a; bestRefusal = bad; break; }
+    } else if (std::ranges::all_of(libraries, [&](auto const* a) { return !mismatch(*a).empty(); })) {
         // Keep the CLOSEST refusal to show: the one that disagrees least is
         // the one the user is most likely able to act on.
-        if (bestRefusal.empty() || bad.size() < bestRefusal.size()) {
-            bestRefusal    = bad;
-            bestRefusalTag = a.abi;
-        }
+        for (auto const* a : libraries)
+            if (auto bad = mismatch(*a); bestRefusal.empty() || bad.size() < bestRefusal.size()) {
+                refused = a;
+                bestRefusal = bad;
+            }
     }
 
-    if (sawLibrary && !accepted) {
+    if (refused) {
+        // The device dimension is not part of the tag string, so a listing
+        // that printed only the tag would show two indistinguishable lines for
+        // a package publishing a CPU and a device build of the same triple.
         std::string tags;
-        for (auto const& t : publishedTags) tags += std::format("\n                   {}", t);
+        for (auto const* a : libraries)
+            if (!a->abi.empty())
+                tags += std::format("\n                   {}", a->accel.empty()
+                                        ? a->abi : std::format("{}  accel={}", a->abi, a->accel));
         std::string why;
         bool accelOnly = !bestRefusal.empty();
         for (auto const& b : bestRefusal) {
@@ -157,17 +253,28 @@ check_prebuilt(const mcpp::manifest::Manifest& m, const PrebuiltCheck& in)
             "{}: no prebuilt artifact matches this toolchain.\n"
             "  your toolchain : {}\n"
             "  published tags :{}\n"
+            "{}"
             "  closest is {}, and it differs on:{}\n"
             "{}",
-            in.packageLabel, current, tags, bestRefusalTag, why, fix));
+            in.packageLabel, current, tags,
+            chosen.empty() ? std::string{}
+                           : std::format("  this build links {}\n", refused->path.generic_string()),
+            refused->abi, why, fix));
     }
 
     // ── 3. the interface is the one the binaries were built from ──────
+    return check_interfaces(m, in.packageRoot, in.packageLabel);
+}
+
+std::expected<void, std::string>
+check_interfaces(const mcpp::manifest::Manifest& m, const std::filesystem::path& root, std::string_view label)
+{
+    std::error_code ec;
     for (auto const& a : m.runtimeConfig.artifacts) {
         if (!a.provenance.starts_with(kPackProvenancePrefix)) continue;
         if (a.role != "interface" || a.digest.empty()) continue;
 
-        auto dir = a.path.is_absolute() ? a.path : in.packageRoot / a.path;
+        auto dir = a.path.is_absolute() ? a.path : root / a.path;
         std::vector<std::filesystem::path> files;
         if (std::filesystem::is_directory(dir, ec)) {
             for (auto const& e : std::filesystem::recursive_directory_iterator(dir, ec))
@@ -186,7 +293,7 @@ check_prebuilt(const mcpp::manifest::Manifest& m, const PrebuiltCheck& in)
                 "  compiles and links against binaries that no longer agree with it,\n"
                 "  and the result is wrong at run time with no diagnostic.\n"
                 "  fix: restore the package from its original archive.",
-                in.packageLabel, a.path.string(), a.digest, now));
+                label, a.path.string(), a.digest, now));
         }
     }
     return {};

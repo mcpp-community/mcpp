@@ -12,6 +12,7 @@ import mcpp.pm.index_spec;   // IndexSpec for [indices] section
 import mcpp.manifest.flag_words;
 import mcpp.targetside;
 import mcpp.manifest.platform;  // SPEC-013: [platform], the platform keys of [target.<sel>], [host]
+import mcpp.manifest.distribution;  // SPEC-014 §4.9: [distribution]
 
 export namespace mcpp::manifest {
 
@@ -36,11 +37,26 @@ struct CppStandardConfig {
     // resolved toolchain supports (toolchain/cppfly.cppm owns the mapping).
     bool                        experimental = false;
 };
+// What a package says of itself to a person, each word where it is stated: in its manifest, in the library package made
+// of it, in the descriptions for other build systems, and in its index entry.
+struct PackageAbout {
+    std::string description, license, repo;
+    bool operator==(const PackageAbout&) const = default;
+};
+
+// What a package states of its place in a graph: `[package] provides`, `exclusive`, `requires`.
+struct PackageStatements {
+    std::vector<std::string> provides, exclusive, requires_;
+};
 
 struct Package {
     std::string                 name;
     std::string                 namespace_;    // xpkg V1 namespace field (0.0.6+); empty = infer from name
     std::string                 version;
+    // The packaging revision of the payload this description was read with, 0 for one as first packaged and for no
+    // payload. With the version it names what the payload's files are: a newer revision replaces them under the same
+    // path (mcpp#1140). Set where the payload is located, never read from a manifest's text.
+    int                         payloadRevision = 0;
     std::string                 standard   = "c++23";   // C++ standard (M5.0: moved from [language])
     // DID THE AUTHOR WRITE `standard`, or is this the default?
     //
@@ -95,6 +111,7 @@ struct Package {
     std::optional<std::size_t>  agentSkillDocLines;
     std::vector<std::string>    authors;
     std::string                 repo;
+    PackageAbout about() const { return {description, license, repo}; }
     // `mcpp = ">=V"`: the oldest mcpp release this package supports, stored as
     // the version after `>=`. Empty when the package states none. A floor, not
     // a pin: the pin a project installs is `.xlings.json`'s. The parser accepts
@@ -305,6 +322,12 @@ struct Target {
     // directly) keeps comparing against `Binary` and, where an `app` can
     // stand in for it, adds `Application` guarded by the row's actual form.
     bool is_program() const { return kind == Binary || kind == Application; }
+    // Of a shared library: the word of its file's name (`lib<word>.so`) and of
+    // the `-l` that finds it. Empty: `name`. Set where the package is linked by
+    // others, whose rule the word is (`mcpp.build.plan`, `library_word`); no
+    // manifest states it.
+    std::string                 libraryWord;
+    const std::string& library_word() const { return libraryWord.empty() ? name : libraryWord; }
     std::string                 soname;         // ABI name for shared libraries, e.g. libfoo.so.1
     // PE / MSVC ABI only: discover exports when the objects do not declare
     // any. False leaves export control entirely to the native linker inputs.
@@ -392,6 +415,10 @@ struct Target {
     // question the consumer's own `linkage` answers when the consumer does
     // not. Empty when not stated. The statement is kept for the information
     // line that names it when a consumer overrides the default.
+    //
+    // OF A PROGRAM, `static` is a statement about its own link and not a
+    // default: the program holds its C library, whatever the rest of the build
+    // links (`LinkUnit::holdsCLibrary`).
     std::string                 linkageDefault;
     std::string                 linkageDeclaredBy;
 };
@@ -414,7 +441,8 @@ inline std::string_view beginning_key_of(const Target& t) {
 // library target, and the manifest line that gives it, which the link-form
 // resolution names when it has to refuse a request against it. A row states
 // either `kind` (a constraint) or `linkage` (a default); `linkage` is empty
-// when the row states `kind`.
+// when the row states `kind`. Of a program a row states `linkage` and its
+// beginning, either or both.
 struct RowTargetKind {
     Target::Kind kind = Target::Library;
     std::string  linkage;
@@ -429,14 +457,28 @@ struct RowTargetKind {
     bool         mainNone = false;
     std::optional<std::string> start;
     std::string  beginningStatement;   // the row's header, for diagnostics
+
+    bool statesBeginning() const { return main || mainFrom || mainNone || start; }
 };
 
 // Why a `linkage` statement cannot stand, or an empty string when it can.
 // `statementHead` is the table that states it (`[targets.fw]`). One wording for
 // `[targets.<n>]` and its row form, which both parse the key.
-inline std::string library_linkage_problem(std::string_view statementHead,
-                                           std::string_view value,
-                                           Target::Kind kind) {
+//
+// The key has one meaning for each side of a link. Of a library it is the form
+// a consumer gets when it states none. Of a program it is what its own link
+// does with the C library: `static` puts it into the program, which then needs
+// nothing of the system to start; without the key the program links as the
+// build does.
+inline std::string linkage_problem(std::string_view statementHead,
+                                   std::string_view value,
+                                   Target::Kind kind) {
+    if (kind == Target::Binary || kind == Target::Application) {
+        if (value == "static") return {};
+        return std::format(
+            "{} linkage = \"{}\": a program states `static`, by which its own link holds "
+            "the C library; without the key it links as the build does", statementHead, value);
+    }
     if (value != "static" && value != "shared")
         return std::format(
             "{} linkage = \"{}\": the default form of a library is `static` or "
@@ -450,8 +492,8 @@ inline std::string library_linkage_problem(std::string_view statementHead,
             "consumer's `linkage` may override", statementHead, value);
     if (kind != Target::Library)
         return std::format(
-            "{} linkage = \"{}\": a program target has no link form for a "
-            "consumer to choose, and `linkage` applies to a library target",
+            "{} linkage = \"{}\": an entry is a translation unit of the programs that "
+            "begin with it, and `linkage` applies to a library or a program",
             statementHead, value);
     return {};
 }
@@ -983,6 +1025,9 @@ inline std::string effective_c_standard(std::string_view declared) {
 }
 
 struct BuildConfig : BuildInputs {
+    // The sources the package's build program wrote and named (`mcpp:generated=`), as they joined `sources`:
+    // a library's interface root may be one of them (`resolve_lib_root_path`).
+    std::vector<std::filesystem::path> generatedSources;
     // `[build] compiler_runtime_dir`: the directory, relative to the package
     // root, that holds the compiler runtime a `compiler-runtime` supplier
     // provides (design 2026-11-10 E5). Empty: none stated.
@@ -1897,6 +1942,11 @@ struct TargetEntry {
     // reported rather than dropped.
 };
 
+// The tables of `[package.metadata]` by name, each as JSON text, so that this
+// module's interface names no JSON type. What one target states of a name stands
+// in place of what every target has of it.
+using PackageMetadata = std::map<std::string, std::string>;
+
 // `[target.'cfg(...)'.build]` — platform-conditional build flags (L1). The
 // predicate is the raw `[target.<predicate>]` key (e.g. `cfg(windows)`,
 // `cfg(all(linux, not(arch="aarch64")))`, or a bare triple). It is stored
@@ -1955,6 +2005,10 @@ struct ConditionalConfig {
     // the macOS one. Appended after the top-level list, rendered only on
     // Mach-O, exactly as `libraries` is handled.
     std::vector<std::string>            frameworks;
+    // Per target because two builds of one triple, of two C++ libraries, put
+    // files of one name into two directories (SPEC-014 §4.8): one list for
+    // every target would load whichever comes first.
+    std::vector<std::filesystem::path>  runtimeSearchDirs;
     // `[target.<sel>.abi]` -- graph-wide ABI switches as typed members. See
     // BuildConfig::abiThreads for what the value does and where it applies.
     bool                                abiThreads = false;
@@ -2041,6 +2095,9 @@ struct ConditionalConfig {
         std::string defaultMember;
     };
     std::map<std::string, FeatureMutexGroupPatch> featureMutexGroupPatches;
+    // `[target.<sel>.package.metadata]`: what the package states of itself for
+    // this target alone, by the name of its reader.
+    PackageMetadata                     packageMetadata;
     // `[target.<sel>.targets.<name>] kind` -- the per-row form of
     // `[targets.<name>] kind`, for a library target the package declares
     // unconditionally and only between the two library forms (`Library`,
@@ -2095,7 +2152,7 @@ struct ConditionalConfig {
 // same reason `is_empty(BuildInputs)` is one.
 inline bool is_empty(const ConditionalConfig& c) {
     return is_empty(c.inputs) && c.linkLibraryDirs.empty() && c.libraries.empty()
-        && c.frameworks.empty()
+        && c.frameworks.empty() && c.runtimeSearchDirs.empty()
         && c.dependencies.empty() && c.devDependencies.empty()
         && c.buildDependencies.empty() && c.featureDeps.empty()
         && c.targetKinds.empty()
@@ -2114,7 +2171,8 @@ inline bool is_empty(const ConditionalConfig& c) {
         // A condition that only rewrites an assignable macro's bounds or a
         // feature mutex group's default.
         && c.definePatches.empty()
-        && c.featureMutexGroupPatches.empty();
+        && c.featureMutexGroupPatches.empty()
+        && c.packageMetadata.empty();
 }
 
 // `[lib]` — library "root" interface convention.
@@ -2171,12 +2229,12 @@ struct PackConfig {
     // assumption ("modern desktop Linux").
     std::vector<std::string>            alsoSkip;      // libs to ALSO skip on top of PEP 600
     std::vector<std::string>            forceBundle;   // libs to bundle even if PEP 600 says skip
-    // The three axes' project defaults (SPEC-014 §1): `linkage` ("static" |
-    // "shared"), `format` (the package formats, as `--pkg-format` names them:
+    // The three axes' project defaults (SPEC-014 §1): `linkage` ("static",
+    // "shared", or both for a library), `format` (the package formats, as `--pkg-format` names them:
     // a string, or a list of containers of one staged tree), `compress`
     // (`<algorithm>[:<level>]`, as `--compress` takes it), `systems` (as
     // `--systems` names them). Empty: unstated.
-    std::string                         linkage;
+    std::vector<std::string>            linkage;
     std::vector<std::string>            format;
     std::string                         compress;
     std::vector<std::string>            systems;
@@ -2192,6 +2250,11 @@ struct PackConfig {
     // §3.3): targets and target sets, as `--target` takes them (`openkal`,
     // `x86_64-linux-musl`). Empty: unstated, the build's target.
     std::vector<std::string>            targets;
+    // The toolchains a library is packed with, one leg per target and
+    // toolchain, and the features it is packed with; `--toolchain` and
+    // `--features` state over them.
+    std::vector<std::string>            toolchains;
+    std::vector<std::string>            features;
     // The descriptions a library package carries for build systems other
     // than mcpp (design 2026-11-27 §3.12.2 one): "pkg-config" and "cps".
     // Unset: both; an empty list: none.
@@ -2944,17 +3007,18 @@ struct Manifest {
     // COMPAT(reopened-dotted-table).
     std::vector<std::string>    reopenedTables;
 
-    // `[package.metadata]`, as a JSON object text; empty when the manifest has
-    // none (#647 E1).
+    // `[package.metadata]` (#647 E1), and what the target of this build adds to
+    // it (`[target.<selector>.package.metadata]`, a descriptor's platform block).
     //
-    // THE ENGINE DOES NOT INTERPRET IT. The table belongs to whoever reads it
-    // (`[package.metadata.<tool>]`), and it travels to the root build program
+    // THE ENGINE DOES NOT INTERPRET IT. A table belongs to whoever reads it
+    // (`[package.metadata.<name>]`), and it travels to the root build program
     // verbatim in the graph document (`mcpp::graph_file()`). A path in it is
     // resolved by that reader against the package's manifest directory, which
     // the document states beside it, because only the reader knows which
-    // values are paths. Kept as text so this module's interface names no JSON
-    // type.
-    std::string                 packageMetadataJson;
+    // values are paths.
+    PackageMetadata             packageMetadata;
+    // `[distribution]` of a library package `mcpp pack` wrote (SPEC-014 §4.9).
+    Distribution                distribution;
     // The manifest as it was before its first conditional merge, recorded by
     // `merge_conditional_config`. The merge evaluates `[target.<selector>]`
     // sections for ONE target, and a package's manifest can be needed for a

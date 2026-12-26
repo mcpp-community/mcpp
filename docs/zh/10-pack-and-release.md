@@ -61,16 +61,20 @@ glibc 专有行为（NSS 查询、`dlopen` 宿主插件）时的首选。
 |---|---|---|---|
 | 链接 | `--linkage` | 库在程序里，还是在程序旁边 | `static`、`shared` |
 | 闭包 | `--mode` | 运行该包的机器提供什么 | `system`、`vendored`（默认）、`self-contained` |
-| 容器 | `--pkg-format` | 交付成什么 | `tar`、`zip`、`dir`、`single-file`、`polyglot`、某个包提供的格式，或一棵树的容器列表（`tar,okb`）；未给出时 Windows 程序为 `zip`，其余为 `tar` |
+| 容器 | `--pkg-format` | 交付成什么 | `tar`、`zip`、`dir`、`single-file`、`polyglot`、某个包提供的格式，或一棵树的容器列表（`tar,okb`）；未给出时取 `-o` 所命名文件的扩展名（2026.12.26.1+），没有时 Windows 程序为 `zip`，其余为 `tar` |
 | 腿 | `--target`，可重复 | 打包覆盖哪些目标 | 目标与目标集合（`x86_64-openkal`、`openkal`、`linux-musl`） |
 | 系统 | `--systems` | 自带的运行器或单文件为哪些系统而做 | `linux`、`linux-aarch64`、`all` |
 
 - **链接**是程序的属性。`--linkage static|shared`（或 `[pack] linkage`）是这次打包的构建的依赖链接，
-  优先于 `[build] dependency_linkage` 与构建配置中的值；未给出时每个库按它自己的声明链接。Linux 上
-  `--linkage static` 选择 `<arch>-linux-musl` 行（`-linux-gnu` 目标换成对应的 musl 行），全静态程序
+  优先于 `[build] dependency_linkage` 与构建配置中的值；未给出时每个库按它自己的声明链接。库目标上它
+  陈述包的形式：`static`、`shared` 或两者（[12](12-binary-distribution.md)，2026.12.26.1+）。Linux 上
+  程序的 `--linkage static` 选择 `<arch>-linux-musl` 行（`-linux-gnu` 目标换成对应的 musl 行），全静态程序
   不论 `--mode` 为何都整体打包；`--target …-linux-musl` 隐含它。ok 映像上它是一个 `.oke`、没有 `.okso`。
 - **闭包**是包的属性：共享库闭包中有多少随程序携带。`--mode static` 是
-  `--linkage static --mode self-contained` 的简写。
+  `--linkage static --mode self-contained` 的简写。使用基座包所提供的已构建运行时的 openkal
+  程序，`system` 下由机器提供该运行时；`vendored` 与 `self-contained` 携带一份，由静态形式重新链接、只保留程序各映像所导入
+  或替换的名称；程序能打开其他映像，或无法完成这次链接时，携带完整的一份，后者由 `pack` 说明原因
+  （mcpp 2026.12.26.1+）。
 - **容器**是交付的形状，见下文。
 - **腿**是命令命名的目标（2026.10.30.1+）：每个 `--target`，未给出时为 `[pack] targets`，再未给出时为构建的
   目标。目标集合（`openkal`、`linux-musl`）为目标表中该系统、所选平台服务的行。平台不增加腿。多条腿按目标的种类
@@ -78,7 +82,7 @@ glibc 专有行为（NSS 查询、`dlopen` 宿主插件）时的首选。
 
   | 目标 | 多条腿 |
   |---|---|
-  | `lib`、`shared` | 一个库包（[12](12-binary-distribution.md)） |
+  | `lib`、`shared` | 一个库包，每个目标、工具链与形式各构建一次（[12](12-binary-distribution.md)） |
   | 声明运行器的平台（openkal）的程序 | 一棵以平台命名的树，`<name>-<version>-openkal` |
   | Android 应用 | 一个 APK 树，每条腿一个 `lib/<abi>/` |
   | 其他程序 | 每条腿一个包，各以三元组命名 |
@@ -819,6 +823,11 @@ mcpp 自己的发布就是这种形态（2026.12.20.1+；[92](92-release.md)）�
 的树，不带 `-o` 时以平台命名（`hello-0.1.0-x86_64-openkal` → `hello-0.1.0-openkal`）。名字、版本、平台、链接或模式不同的输入被拒绝；同一路径有两个摘要时也被拒绝，
 写出该路径、两个摘要与两个输入。容器取 `--pkg-format`，否则取 `-o` 的扩展名，否则取第一个输入的容器。
 
+库包也能合并（2026.12.26.1+）：各输入的 `mcpp.toml` 陈述自己的腿，结果陈述全部的腿，与一次打包这些腿相同。
+腿连同它自己的依赖取自持有它的输入；接口与来源各输入相同。不能合并的内容按名字拒绝：两种接口、一条腿的两份不同字节、
+两个版本，或同一条腿陈述了不同的事实。输入的顺序不改变结果。例如把某系统的库与另一台机器上构建的 openkal
+镜像合为一个系统与架构一个归档，再由 `mcpp emit xpkg --package` 描述。
+
 **容器列表。** `--pkg-format tar,okb`（或 `[pack] format = ["tar", "okb"]`）构建一次、暂存一棵树，按命名的顺序
 从它写出各容器。列表只含同一棵树的容器 —— `tar`、`zip` 与提供者的格式 —— 不含 `dir` 与 `single-file`；列表要求
 `-o` 为目录；`--compress` 作用于其中的引擎容器，并以 `MCPP_PACK_COMPRESS` 传给提供者的格式（2026.11.3.1）：openkal-platform 的 `okb`
@@ -899,10 +908,11 @@ Authenticode 可以签名它。Linux 与 macOS 经 shell 启动它：`sh pg-0.1.
 （2026.12.4.1+）。
 
 `mcpp emit xpkg --package <归档> [--package …] --url <前缀> [-o <文件>]` 由本命令写出的包的
-`mcpp-package.json` 生成 xim-pkgindex 条目（spec 2）。树是一个资产，每个系统一项只写 `runs_on` 覆盖到的架构，
+`mcpp-package.json` 生成 xim-pkgindex 条目（spec 2）。索引以另一个名字称呼这个包时，`--name <名字>` 写明条目的
+`package.name`（如 `compat.zlib` 写为 `zlib-dev`）；不是包名的词被拒绝（`package-name-form`）。树是一个资产，每个系统一项只写 `runs_on` 覆盖到的架构，
 `runs_on` 为空的树被拒绝。树以文件与格式注册它的映像，`xvm.add("<name>", { file = "lib/${arch}/<name>.oke", format = "ok" })`
 （xpkg 0.0.70，设计 openxlings/xlings 2026-12-11 §7）：由宿主的格式表启动它（2026.12.12.1+；此前在 `bin/` 下注册启动器）。
-包写明映像需要运行器的哪个版本时（`launch.needs`，如 `xim:okrun@>=0.9.0`，打包时从映像读出；2026.12.24.1+），条目把它写为依赖
+包写明映像需要运行器的哪个版本时（`launch.needs`，如 `xim:okrun@>=0.9.0`，打包时从映像读出，2026.12.24.1+；`--mode system` 时也从机器提供的运行时读出，2026.12.26.1+），条目把它写为依赖
 与程序的 `runner`，自带运行器较旧的宿主由此经条目安装的运行器启动映像。发布这种条目的索引把 `requires.xlings.min` 提到第一个读
 `format` 的 xlings。各系统各架构一个的包，每个系统一项，一个带 `${arch}` 的
 URL 与每个架构的 sha256。安装把归档的顶层目录移到位，并向 xvm 注册程序（Windows 上为 `bin/<name>.exe`）；各系统的包
@@ -929,7 +939,9 @@ URL 与每个架构的 sha256。安装把归档的顶层目录移到位，并向
 ```toml
 [pack]
 default_mode  = "static"            # override the normal vendored default for bare `mcpp pack`
-linkage       = "shared"            # the default of --linkage
+linkage       = "shared"            # the default of --linkage; a library's: "static", "shared" or both
+toolchains    = ["gcc@16.1.0"]      # a library's legs; the default of --toolchain
+features      = ["tls"]             # the default of --features
 format        = "tar"               # the default of --pkg-format; a list: ["tar", "okb"]
 targets       = ["openkal"]         # the default of --target: targets and target sets
 systems       = ["linux", "macos"]  # the default of --systems

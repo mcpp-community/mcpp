@@ -58,6 +58,14 @@ import mcpp.invocation;
 
 namespace mcpp::build {
 
+// A resource is not looked for in the include directories; the compilers that
+// read `#embed` take its directories by a word of their own.
+static bool searches_for_resources(const mcpp::toolchain::Toolchain& tc) {
+    const int major = mcpp::toolchain::cppfly::compiler_major(tc);
+    return (tc.compiler == mcpp::toolchain::CompilerId::GCC && major >= 15)
+        || (tc.compiler == mcpp::toolchain::CompilerId::Clang && major >= 19);
+}
+
 // Scans this graph's sources and validates the result, returning whether the
 // graph (or one of its extra targets) imports `std` -- the single value
 // several of the steps below need, computed here because it depends on the
@@ -66,7 +74,7 @@ namespace mcpp::build {
 // other units for is replaced by them. The units are files under the work
 // root, written when their text differs, and scanned as any source is; they
 // keep the unit's package, flags and include directories, and the directory
-// of the source as written stays searched for what it includes.
+// of the source as written stays searched for what it includes and embeds.
 //
 // One entry today: a private module fragment as a unit of its own. A fragment
 // the entry leaves as written is said once where the compiler does not build
@@ -164,6 +172,9 @@ static void build_private_fragments_as_units(PrepareState& state,
             to.packageCflags = from.packageCflags;
             to.packageCxxflags = from.packageCxxflags;
             to.packageAsmflags = from.packageAsmflags;
+            if ((*split)->embeds && state.tc && searches_for_resources(*state.tc))
+                to.packageCxxflags.insert(to.packageCxxflags.begin(), mcpp::manifest::flag_element(
+                    "--embed-dir=" + written.parent_path().string()));
         };
         carry(*interfaceUnit, rel);
         carry(*implementation, rel.parent_path() / implementationFile.filename());
@@ -718,6 +729,42 @@ step11_msvc_crt_word_check(PrepareState& state) {
     return {};
 }
 
+// The words of a package's flags that cl.exe or link.exe does not know and another spelling
+// states, each once.
+static std::vector<mcpp::toolchain::ForeignWord> words_foreign_to_msvc(const mcpp::manifest::BuildConfig& build) {
+    std::vector<std::string> words = mcpp::manifest::flag_words(build.cflags);
+    words.append_range(mcpp::manifest::flag_words(build.cxxflags));
+    words.append_range(mcpp::manifest::flag_words(build.ldflags));
+    for (auto const& own : build.globFlags) {
+        words.append_range(mcpp::manifest::flag_words(own.cflags));
+        words.append_range(mcpp::manifest::flag_words(own.cxxflags));
+    }
+    std::vector<mcpp::toolchain::ForeignWord> out;
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        auto word = mcpp::toolchain::foreign_to_msvc(words[i], i + 1 < words.size() ? words[i + 1] : std::string());
+        if (word && std::ranges::none_of(out, [&](auto const& said) { return said.word == word->word; }))
+            out.push_back(std::move(*word));
+    }
+    return out;
+}
+
+// cl.exe and link.exe say only that they ignore such a word (D9002, LNK4044) and go on without the
+// header or the library it named (mcpp#1131): the package and what states the same are said here.
+static void step11_words_foreign_to_msvc(const PrepareState& state) {
+    if (mcpp::toolchain::dialect_for(*state.tc).id != "msvc") return;
+    for (auto const& pkg : state.packages) {
+        std::string words, instead;
+        for (auto const& w : words_foreign_to_msvc(pkg.manifest.buildConfig)) {
+            words += std::format("{}`{}`", words.empty() ? "" : ", ", w.word);
+            instead += std::format("{}`{}`: {}", instead.empty() ? "" : "; ", w.word, w.instead);
+        }
+        if (!words.empty())
+            mcpp::diag::notice(mcpp::diag::Severity::Warning, "build/msvc-foreign-word", pkg.manifest.package.name,
+                               std::format("cl.exe and link.exe ignore {} in the flags of {}", words, pkg.manifest.package.name),
+                               instead);
+    }
+}
+
 static std::expected<void, std::string>
 step11_package_std_module_source(PrepareState& state) {
     // A standard library that came from a PACKAGE brings its own module
@@ -904,12 +951,8 @@ step11_package_std_module_source(PrepareState& state) {
             hopt.cxxFromGraph          = true;
             hopt.appleSdkRoot          = state.tc->base.apple.root;
             // Target-keyed, not host-keyed (#685) — see `min_platform_version`.
-            const bool cAbiTargetIsMacos = [&] {
-                auto cAbiTt = mcpp::toolchain::triple::parse(state.tc->targetTriple);
-                return cAbiTt && cAbiTt->os == "macos";
-            }();
-            hopt.macosDeploymentTarget = mcpp::toolchain::apple::deployment_target(
-                cAbiTargetIsMacos, state.m->buildConfig.macosDeploymentTarget);
+            hopt.macosDeploymentTarget = mcpp::toolchain::apple::deployment_target_of(
+                state.tc->targetTriple, state.m->buildConfig.macosDeploymentTarget);
             auto tokens = mcpp::toolchain::host_compile_tokens(*state.tc, hopt, mcpp::toolchain::no_escape);
             // The scan reads C++ units: the paired system's C++ library too.
             if (auto w = mcpp::toolchain::paired_stdlib_flag(*state.tc); !w.empty()) tokens.push_back(w);
@@ -932,10 +975,9 @@ step11_package_std_module_source(PrepareState& state) {
         // one every unit reads (flags.cppm), and a cross target carries it in
         // its triple instead.
         if (!state.tc->cAbiPrebuilt && state.tc->crossTargetFlag.empty()) {
-            auto tt = mcpp::toolchain::triple::parse(state.tc->targetTriple);
-            const auto floor = mcpp::toolchain::apple::deployment_target(
-                tt && tt->os == "macos", state.m->buildConfig.macosDeploymentTarget);
-            if (tt && tt->os == "macos" && !floor.empty()) {
+            const auto floor = mcpp::toolchain::apple::deployment_target_of(
+                state.tc->targetTriple, state.m->buildConfig.macosDeploymentTarget);
+            if (!floor.empty()) {
                 const auto q = " -mmacosx-version-min=" + floor;
                 if (flags.find(q) == std::string::npos) flags += q;
             }
@@ -1157,6 +1199,7 @@ step11_std_module_availability_gate(PrepareState& state, bool needsStdModule) {
 
 static void step11_compute_fingerprint(PrepareState& state) {
     // Compute fingerprint (no lockfile in M1 → empty hash)
+    name_store_payloads(state);
     mcpp::toolchain::FingerprintInputs fpi;
     fpi.toolchain            = *state.tc;
     fpi.cppStandard         = state.m->package.standard;
@@ -1280,21 +1323,15 @@ step11_prebuild_std_module(PrepareState& state, bool needsStdModule) {
         const auto stdCrt = mcpp::toolchain::msvc_abi_crt_word(
             *state.tc, mcpp::toolchain::msvc_wants_static_crt(
                            state.m->buildConfig.linkage, state.m->buildConfig.cxxRuntime));
-        // Whether THIS build's resolved toolchain targets macOS — the same
-        // target-not-host discriminator `min_platform_version` uses, parsed
-        // locally because `tc` (not a `triple::Triple`) is what is in scope
-        // here (#685).
-        const bool stdTargetIsMacos = [&] {
-            auto stdTt = mcpp::toolchain::triple::parse(state.tc->targetTriple);
-            return stdTt && stdTt->os == "macos";
-        }();
+        // Of the target, not of the host (#685), as every unit's.
+        const auto stdDeploymentTarget = mcpp::toolchain::apple::deployment_target_of(
+            state.tc->targetTriple, state.m->buildConfig.macosDeploymentTarget);
         if (state.overrides.describes()) {
             // Described, not compiled: the paths and commands are the ones
             // ensure_built would use, from the one derivation in stdmod.cppm.
             auto described = mcpp::toolchain::describe_std_module(
                 *state.tc, state.m->package.standard, state.stdFlagAndDialect,
-                mcpp::toolchain::apple::deployment_target(
-                    stdTargetIsMacos, state.m->buildConfig.macosDeploymentTarget),
+                stdDeploymentTarget,
                 mcpp::toolchain::default_cache_root(), stdCrt,
                 state.needsStdCompat);
             if (!described) {
@@ -1309,8 +1346,7 @@ step11_prebuild_std_module(PrepareState& state, bool needsStdModule) {
         } else {
             auto sm = mcpp::toolchain::ensure_built(
                 *state.tc, state.m->package.standard, state.stdFlagAndDialect,
-                mcpp::toolchain::apple::deployment_target(
-                    stdTargetIsMacos, state.m->buildConfig.macosDeploymentTarget),
+                stdDeploymentTarget,
                 mcpp::toolchain::default_cache_root(), stdCrt,
                 state.needsStdCompat);
             if (!sm) {
@@ -1347,8 +1383,7 @@ step11_prebuild_std_module(PrepareState& state, bool needsStdModule) {
             // means the description is unavailable for the plan, silently.
             auto described = mcpp::toolchain::describe_std_module(
                 *state.tc, state.m->package.standard, state.stdFlagAndDialect,
-                mcpp::toolchain::apple::deployment_target(
-                    stdTargetIsMacos, state.m->buildConfig.macosDeploymentTarget),
+                stdDeploymentTarget,
                 mcpp::toolchain::default_cache_root(), stdCrt,
                 state.needsStdCompat);
             if (described) state.describedStdModule = std::move(*described);
@@ -1552,6 +1587,7 @@ std::expected<void, std::string> phase11_scan(PrepareState& state) {
 
     if (auto r = step11_msvc_crt_word_check(state); !r)
         return std::unexpected(r.error());
+    step11_words_foreign_to_msvc(state);
 
     if (auto r = step11_package_std_module_source(state); !r)
         return std::unexpected(r.error());

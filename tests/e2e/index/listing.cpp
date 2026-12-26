@@ -258,6 +258,24 @@ int f() { return "x]]y"[0]; }
         r = d.mcpp({"xpkg", "parse", "broken.lua"});
         expect(fatal(r.started && r.status != 0)) << "a broken descriptor should fail";
 
+        // SPEC-013 §14: a platform with a block of its own no longer reads the one it borrowed. The keys the block
+        // leaves out are named, and `--all-os` reads the block, which no machine's own reading of the entry does.
+        const auto with_block = [&](std::string_view block) {
+            auto text = d.read("good.lua");
+            text.replace(text.find(from), from.size(), std::format("linux = {{ cflags = {{ \"-DL\" }}, ldflags = {{ \"-lrt\" }} }},\n"
+                                                                   "        openkal = {{ {} }},", block));
+            d.write("blocks.lua", text);
+            return d.mcpp({"xpkg", "parse", "--all-os", "blocks.lua"});
+        };
+        r = with_block("ldflags = {}, metadata = { interface = { headers = { \"a.h\" } } }");
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::has_line(r.out, R"(^parse OK \[openkal\])")) << r.out;
+        expect(e2e::contains(s::text(r), "the `openkal` block is read in place of `linux` and does not state its cflags;")) << s::text(r);
+        r = with_block("cflags = {}, ldflags = {}, bogus_key = \"x\"");
+        expect(r.started && r.status != 0) << s::text(r);
+        expect(e2e::contains(s::text(r), "[openkal]: unknown mcpp-segment key 'bogus_key'")) << s::text(r);
+        expect(s::lacks(s::text(r), "does not state its")) << s::text(r);
+
         r = d.mcpp({"xpkg", "parse", "forma.lua"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         for (std::string_view w : {"form       A", "versions   linux", "1.0.0", "parse OK"})

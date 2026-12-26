@@ -161,6 +161,13 @@ struct TargetBase {
 };
 void bind_target_base(RuntimeBinding& binding, const TargetBase& base);
 
+// WHAT A COMPILED FILE IS MADE AGAINST: the part of the contract an object or a link holds, the C library with its
+// loader, directories and packaging revisions, and the stated base. The rest of the contract is what the environment
+// gives a program that runs -- the variables its packages declare, the drivers and capabilities they provide -- and a
+// package that adds one leaves what was compiled as it was. The whole contract stood for both, so installing a
+// graphics driver was "the base changed", and every build directory was emptied (mcpp#1136).
+std::string base_digest(const RuntimeBinding& binding);
+
 namespace detail {
 
 std::string hash_contract(std::string_view data);
@@ -259,6 +266,13 @@ void append_field(std::string& out, std::string_view value) {
     out.push_back(';');
 }
 
+// The packaging revision of each payload the C library's directories are of, where it is above zero.
+void append_revisions(std::string& out, const RuntimeBinding& binding) {
+    for (auto const& p : binding.libraryDirs)
+        if (const int r = mcpp::provider::revision_of(p.parent_path()).value_or(0); r > 0)
+            append_field(out, std::format("revision={}", r));
+}
+
 std::string canonical_contract(const RuntimeBinding& binding) {
     std::string out;
     append_field(out, std::to_string(binding.schema));
@@ -288,10 +302,7 @@ std::string canonical_contract(const RuntimeBinding& binding) {
     // part of the contract. Revision 0 contributes nothing: a payload installed
     // before revisions existed keeps the contract, and the output directory,
     // it had.
-    for (auto const& p : binding.libraryDirs)
-        if (const int r = mcpp::provider::revision_of(p.parent_path())
-                              .value_or(0); r > 0)
-            append_field(out, std::format("revision={}", r));
+    append_revisions(out, binding);
     // The farm participates in the hash because it participates in the
     // artifact: it lands in DT_RPATH, so a build made against one farm is not
     // interchangeable with a build made against another. `declared` is in for
@@ -599,6 +610,19 @@ void bind_target_base(RuntimeBinding& binding, const TargetBase& base) {
     binding.baseIdentity = base.identity;
     binding.contractHash =
         detail::hash_contract(detail::canonical_contract(binding));
+}
+
+std::string base_digest(const RuntimeBinding& binding) {
+    std::string text;
+    for (std::string_view field : {std::string_view(binding.platform), std::string_view(binding.arch),
+                                   std::string_view(binding.runtimeId), std::string_view(binding.libc),
+                                   std::string_view(binding.hostLibc), std::string_view(binding.baseIdentity)})
+        detail::append_field(text, field);
+    detail::append_field(text, binding.loader ? binding.loader->generic_string() : "");
+    for (auto const& p : binding.libraryDirs) detail::append_field(text, p.generic_string());
+    detail::append_revisions(text, binding);
+    for (auto const& p : binding.searchDirs) detail::append_field(text, "search=" + p.generic_string());
+    return detail::hash_contract(text);
 }
 
 std::string serialize_runtime_binding(const RuntimeBinding& binding) {

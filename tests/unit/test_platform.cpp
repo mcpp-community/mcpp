@@ -727,6 +727,28 @@ UTest sources_and_json{"PlatformReport/SourcesAndJson", [] {
     expect(eq(pf::to_json(pf::Resolved{}), "null"));
 }};
 
+// What a reference asks of its package is asked by the project generated from it: the features of a carrier's
+// package were read and not written, so a program over the carrier was built without them.
+UTest a_reference_is_written_as_the_entry_it_was_read_from{"PlatformManifest/AReferenceIsWrittenAsTheEntryItWasReadFrom", [] {
+    auto entry = [](std::string_view package) {
+        auto m = parse(std::format(R"(
+[package]
+name = "p"
+version = "0.1.0"
+
+[platform]
+targets = ["x86_64-openkal"]
+carrier = {{ package = {}, section = ".oke", main = "carrier/main.cpp" }}
+)", package));
+        return mp::dependency_entry(m.platform.carriers.at(0).package);
+    };
+    expect(eq(entry(R"("openkal-run@0.10.1")"), "[dependencies.mcpplibs]\nopenkal-run = { version = \"0.10.1\" }\n"));
+    expect(eq(entry(R"({ name = "acme.run", version = "0.10.1", features = ["program", "sealed"], default-features = false })"),
+              "[dependencies.acme]\nrun = { version = \"0.10.1\", features = [\"program\", \"sealed\"], default-features = false }\n"));
+    expect(eq(entry(R"({ name = "openkal-run", git = "https://example.org/run", tag = "0.10.1", features = ["program"] })"),
+              "[dependencies.mcpplibs]\nopenkal-run = { git = \"https://example.org/run\", tag = \"0.10.1\", features = [\"program\"] }\n"));
+}};
+
 // ── Runner hosts, carrier entries, descriptor keys (design 2026-10-29) ──────
 
 UTest runner_hosts_carrier_entries_and_descriptor_keys_are_read{"PlatformManifest/RunnerHostsCarrierEntriesAndDescriptorKeysAreRead", [] {

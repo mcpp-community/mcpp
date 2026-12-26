@@ -11,6 +11,9 @@ import mcpp.pm.dependency_selector;
 import mcpp.toolchain.platform;
 import mcpp.targetside;
 import mcpp.version_req;
+import mcpp.libs.json_fields;
+import mcpp.libs.toml;
+import mcpp.manifest.xlings_tools;
 
 export namespace mcpp::manifest {
 
@@ -38,6 +41,9 @@ struct XpkgVersionEntry {
     std::string version;          // the literal key, as written
     bool        alias = false;    // entry carries `ref = "..."`
     std::string sha256;           // payload digest when declared at entry level
+    // `mcpp_prebuilt`: the xim package (`xim:grpc@1.83.0`) built from this
+    // version; empty where the entry names none.
+    std::string prebuilt;
     // The packaging revision of this version's payload (xpkg V2 `revision`),
     // 0 when the entry states none or states something that is not a
     // non-negative integer -- the reference implementation's reading. None when
@@ -66,6 +72,16 @@ list_xpkg_version_entries(std::string_view luaContent,
 // the referring platform silently holds only what it declares; a lint
 // (`mcpp xpkg parse`) refuses them. One sentence each, empty when none.
 std::vector<std::string> xpkg_platform_reference_problems(std::string_view luaContent);
+
+// The per-platform blocks the `mcpp` segment states, in its order.
+std::vector<std::string> xpkg_platform_blocks(std::string_view luaContent);
+
+// WHAT A PLATFORM LEAVES OUT BY HAVING A BLOCK OF ITS OWN. A platform without one reads
+// another's (SPEC-013 §14), and from the day it has one it reads that one alone. These are
+// the keys of the block it read before which its own does not mention: nothing else shows
+// that they are gone. A key the platform needs nothing of is written empty.
+struct XpkgBlockOmission { std::string own, borrowed; std::vector<std::string> keys; };
+std::vector<XpkgBlockOmission> xpkg_block_omissions(std::string_view luaContent);
 
 // Keys only, aliases included — the shape every caller that just wants to show
 // or existence-check the published versions wants.
@@ -306,7 +322,8 @@ inline constexpr std::string_view kKnownXpkgKeys[] = {
     "linux", "macosx", "modules", "provides", "requires", "runtime",
     "scan_overrides",
     "schema", "sources", "standard", "target_cfg", "targets", "windows",
-    "license_files", "agent_skill_doc",
+    "xlings", "feature-xlings",
+    "license_files", "agent_skill_doc", "metadata",
     // The per-platform blocks of the rows that read their own (design
     // 2026-10-29 §5.1): the Web, Apple's phones, ok images, bare metal.
     "android", "emscripten", "ios", "openkal", "none",
@@ -604,30 +621,108 @@ struct LuaCursor {
     }
 };
 
-std::string top_level_table_body_for_key(std::string_view body, std::string_view wantedKey) {
+// The entries of a table body in its order: TAKE is called with each key, the cursor
+// at its value, and says whether to go on. A value it did not read is passed over.
+template <class Take>
+void each_entry(std::string_view body, Take&& take) {
     LuaCursor cur { body };
-    cur.skip_ws_and_comments();
-    while (!cur.eof()) {
-        auto key = cur.read_key();
-        if (key.empty()) {
-            cur.skip_ws_and_comments();
-            if (cur.eof()) break;
-            ++cur.pos;
-            continue;
-        }
+    while (cur.skip_ws_and_comments(), !cur.eof()) {
+        const auto key = cur.read_key();
+        if (key.empty()) { ++cur.pos; continue; }
+        if (!cur.consume('=')) continue;
         cur.skip_ws_and_comments();
-        if (!cur.consume('=')) {
-            cur.skip_ws_and_comments();
-            continue;
-        }
-        cur.skip_ws_and_comments();
-        if (key == wantedKey) {
-            return cur.read_table_body();
-        }
+        const auto value = cur.pos;
+        if (!take(key, cur)) return;
+        if (cur.pos != value) continue;
         if (cur.peek() == '{') cur.skip_table();
         else if (cur.at_string_start()) (void)cur.read_string();
         else (void)cur.read_bareword();
-        cur.skip_ws_and_comments();
+    }
+}
+
+std::string top_level_table_body_for_key(std::string_view body, std::string_view wantedKey) {
+    std::string out;
+    each_entry(body, [&](std::string_view key, LuaCursor& cur) {
+        if (key == wantedKey) out = cur.read_table_body();
+        return key != wantedKey;
+    });
+    return out;
+}
+
+std::vector<std::string> top_level_keys(std::string_view body) {
+    std::vector<std::string> out;
+    each_entry(body, [&](std::string_view key, LuaCursor&) { out.emplace_back(key); return true; });
+    return out;
+}
+
+// The value at the cursor as JSON text: a table whose first entry has a key is an
+// object, another an array.
+std::string lua_value_as_json(LuaCursor& cur) {
+    auto quoted = [](std::string_view s) { return "\"" + mcpp::libs::json_fields::escaped(s) + "\""; };
+    if (cur.at_string_start()) return quoted(cur.read_string());
+    if (!cur.consume('{')) {
+        const auto word = cur.read_bareword();
+        return word.empty() || word == "nil" ? "null" : word;
+    }
+    std::string out;
+    bool object = false;
+    for (bool first = true; !cur.consume('}') && !cur.eof(); first = false) {
+        const auto at = cur.pos;
+        const auto key = cur.read_key();
+        const bool keyed = !key.empty() && cur.consume('=');
+        if (!keyed) cur.pos = at;
+        if (first) object = keyed;
+        if (!first) out += ",";
+        if (object) out += quoted(key) + ":";
+        const auto value = cur.pos;
+        out += lua_value_as_json(cur);
+        if (cur.pos == value) break;   // no value: the text is no Lua
+    }
+    return object ? "{" + out + "}" : "[" + out + "]";
+}
+
+// The value at the cursor as mcpp.toml's reader gives one, for a table that both files state.
+mcpp::libs::toml::Value lua_value_as_toml(LuaCursor& cur) {
+    if (cur.at_string_start()) return cur.read_string();
+    if (!cur.consume('{')) {
+        const auto word = cur.read_bareword();
+        if (word == "true" || word == "false") return word == "true";
+        std::int64_t number = 0;
+        const auto [end, failed] = std::from_chars(word.data(), word.data() + word.size(), number);
+        if (failed == std::errc{} && end == word.data() + word.size()) return number;
+        return {};
+    }
+    mcpp::libs::toml::Table table;
+    mcpp::libs::toml::Array array;
+    while (!cur.consume('}') && !cur.eof()) {
+        const auto at = cur.pos;
+        const auto key = cur.read_key();
+        const bool keyed = !key.empty() && cur.consume('=');
+        if (!keyed) cur.pos = at;
+        const auto value = cur.pos;
+        auto read = lua_value_as_toml(cur);
+        if (cur.pos == value) break;   // no value: the text is no Lua
+        if (keyed) table.insert_or_assign(key, std::move(read));
+        else array.push_back(std::move(read));
+    }
+    if (table.empty() && !array.empty()) return array;
+    return table;
+}
+
+// `xlings` of a segment: `[xlings]` of a manifest, as far as a package of an index states one ---
+// the packages its build uses. The environment and the overrides are a project's.
+std::expected<void, std::string>
+read_descriptor_xlings(const mcpp::libs::toml::Value& value, XlingsConfig& out) {
+    if (!value.is_table()) return std::unexpected("`xlings` must be a table");
+    for (auto const& [key, packages] : value.as_table()) {
+        if ((key != "dependencies" && key != "workspace") || !packages.is_table())
+            return std::unexpected(std::format("`xlings` of an index descriptor states `dependencies`, a table of "
+                                               "package = version; it does not take '{}'", key));
+        if (!out.table.empty() && out.table != key)
+            return std::unexpected("`xlings.dependencies` and `xlings.workspace` are one table under two names; "
+                                   "write every entry under `xlings.dependencies`");
+        out.table = key;
+        if (auto r = read_xlings_packages(packages.as_table(), std::format("xlings.{}", key), out); !r) return r;
     }
     return {};
 }
@@ -667,31 +762,13 @@ int top_level_nonneg_int_for_key(std::string_view body, std::string_view wantedK
 }
 
 std::string top_level_string_value_for_key(std::string_view body, std::string_view wantedKey) {
-    LuaCursor cur { body };
-    cur.skip_ws_and_comments();
-    while (!cur.eof()) {
-        auto key = cur.read_key();
-        if (key.empty()) {
-            cur.skip_ws_and_comments();
-            if (cur.eof()) break;
-            ++cur.pos;
-            continue;
-        }
-        cur.skip_ws_and_comments();
-        if (!cur.consume('=')) {
-            cur.skip_ws_and_comments();
-            continue;
-        }
-        cur.skip_ws_and_comments();
-        if (key == wantedKey && cur.at_string_start()) {
-            return cur.read_string();
-        }
-        if (cur.peek() == '{') cur.skip_table();
-        else if (cur.at_string_start()) (void)cur.read_string();
-        else (void)cur.read_bareword();
-        cur.skip_ws_and_comments();
-    }
-    return {};
+    std::string out;
+    each_entry(body, [&](std::string_view key, LuaCursor& cur) {
+        const bool here = key == wantedKey && cur.at_string_start();
+        if (here) out = cur.read_string();
+        return !here;
+    });
+    return out;
 }
 
 // Strip Lua line comments (`-- ...\n`) and string contents from text,
@@ -1349,6 +1426,8 @@ entries_of_first_block(std::string_view luaContent,
                     e.alias = entry_is_alias(v, entry_end);
                     e.sha256 = top_level_string_value_for_key(
                         luaContent.substr(v + 1, entry_end - v - 1), "sha256");
+                    e.prebuilt = top_level_string_value_for_key(
+                        luaContent.substr(v + 1, entry_end - v - 1), "mcpp_prebuilt");
                     e.revision = top_level_nonneg_int_for_key(
                         luaContent.substr(v + 1, entry_end - v - 1), "revision");
                     if (!declared(e.version)) versions.push_back(std::move(e));
@@ -1389,6 +1468,7 @@ entries_of_first_block(std::string_view luaContent,
                     const auto [o, end] = *body;
                     e.alias = entry_is_alias(o, end);
                     e.sha256 = top_level_string_value_for_key(luaContent.substr(o + 1, end - o - 1), "sha256");
+                    e.prebuilt = top_level_string_value_for_key(luaContent.substr(o + 1, end - o - 1), "mcpp_prebuilt");
                     e.revision = top_level_nonneg_int_for_key(luaContent.substr(o + 1, end - o - 1), "revision");
                     e.unread = false;
                 }
@@ -1403,6 +1483,30 @@ entries_of_first_block(std::string_view luaContent,
     return versions;
 }
 }  // namespace
+
+std::vector<std::string> xpkg_platform_blocks(std::string_view luaContent) {
+    auto keys = top_level_keys(extract_mcpp_segment_body(luaContent));
+    std::erase_if(keys, [](auto const& key) { return !std::ranges::contains(kDescriptorPlatformKeys, key); });
+    return keys;
+}
+
+std::vector<XpkgBlockOmission> xpkg_block_omissions(std::string_view luaContent) {
+    std::vector<XpkgBlockOmission> out;
+    const auto body = extract_mcpp_segment_body(luaContent);
+    const auto blocks = xpkg_platform_blocks(luaContent);
+    for (auto const& own : blocks) {
+        const auto read = mcpp::toolchain::platform::descriptor_keys_for_os(own);
+        const auto borrowed = std::ranges::find_if(read, [&](auto const& key) {
+            return key != own && std::ranges::contains(blocks, key);
+        });
+        if (borrowed == read.end()) continue;
+        const auto stated = top_level_keys(top_level_table_body_for_key(body, own));
+        auto keys = top_level_keys(top_level_table_body_for_key(body, *borrowed));
+        std::erase_if(keys, [&](auto const& key) { return std::ranges::contains(stated, key); });
+        if (!keys.empty()) out.push_back({ own, *borrowed, std::move(keys) });
+    }
+    return out;
+}
 
 std::vector<std::string> xpkg_platform_reference_problems(std::string_view luaContent) {
     std::vector<std::string> out;
@@ -1673,12 +1777,20 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
     m.sourcePath  = std::format("xpkg-lua://{}@{}", packageName, packageVersion);
     m.package.name    = std::string(packageName);
     m.package.version = std::string(packageVersion);
+    // What the entry says of the package, as `[package]' says it in a manifest. A list of several licences states no
+    // expression that joins them.
+    m.package.description = top_level_string_value_for_key(top_level_table_body_for_key(luaContent, "package"), "description");
+    if (auto fields = xpkg_catalog_fields(luaContent); true) {
+        m.package.repo = std::move(fields.repo);
+        if (fields.licenses.size() == 1) m.package.license = std::move(fields.licenses.front());
+    }
     m.package.standard = "c++23";
     m.language.standard   = "c++23";
     m.language.modules    = true;
     m.language.importStd  = true;
 
     std::string stated;   // `standard`
+    std::vector<mcpp::libs::toml::Value> featureTools;   // `feature-xlings`, read once the features are
     LuaCursor cur { body };
     cur.skip_ws_and_comments();
 
@@ -2158,7 +2270,7 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
                     return std::unexpected(ManifestError{*msg, m.sourcePath, 0, 0});
                 }
                 if (!t.linkageDefault.empty()) {
-                    if (auto msg = library_linkage_problem(
+                    if (auto msg = linkage_problem(
                             std::format("targets.{}", tname), t.linkageDefault, t.kind);
                         !msg.empty())
                         return std::unexpected(ManifestError{msg, m.sourcePath, 0, 0});
@@ -2845,6 +2957,15 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
             // spelling here is a known key: skip the table itself.
             if (cur.peek() == '{') cur.skip_table();
         }
+        else if (key == "xlings") {
+            if (auto r = read_descriptor_xlings(lua_value_as_toml(cur), m.xlings); !r)
+                return std::unexpected(ManifestError{r.error(), m.sourcePath, 0, 0});
+        }
+        else if (key == "feature-xlings") {
+            featureTools.push_back(lua_value_as_toml(cur));
+            if (!featureTools.back().is_table())
+                return std::unexpected(ManifestError{"`feature-xlings` must be a table of features", m.sourcePath, 0, 0});
+        }
         else if (key == "requires_abi") {
             // `requires_abi = { threads = true }` -- see
             // Manifest::requiresAbiThreads. An older mcpp skips an unknown
@@ -2872,6 +2993,19 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
                         m.sourcePath, 0, 0});
                 m.requiresAbiThreads = (av == "true");
                 ab.skip_ws_and_comments();
+            }
+        }
+        else if (key == "metadata") {
+            // `[package.metadata]`. The platform's block is read after the keys of
+            // every target, so what it states of a name stands in its place.
+            if (!cur.consume('{'))
+                return std::unexpected(ManifestError{"`metadata` must be a table of tables", m.sourcePath, 0, 0});
+            while (!cur.consume('}') && !cur.eof()) {
+                const auto name = cur.read_key();
+                if (name.empty() || !cur.consume('='))
+                    return std::unexpected(ManifestError{"`metadata` must be a table of tables, each named "
+                                                         "by its reader", m.sourcePath, 0, 0});
+                m.packageMetadata.insert_or_assign(name, lua_value_as_json(cur));
             }
         }
         else if (key == "schema") {
@@ -2930,6 +3064,10 @@ synthesize_from_xpkg_lua(std::string_view luaContent,
     if (!stated.empty())
         if (auto own = state_standard(m, stated); !own)
             return std::unexpected(ManifestError{own.error(), m.sourcePath, 0, 0});
+
+    for (auto const& tools : featureTools)
+        if (auto r = read_feature_xlings(tools.as_table(), m); !r)
+            return std::unexpected(ManifestError{r.error(), m.sourcePath, 0, 0});
 
     // `c-environment = "platform"` is INFERRED for a `mcpp:kernel-abi=<impl>`
     // provider — see the identical block, and its full reasoning, in

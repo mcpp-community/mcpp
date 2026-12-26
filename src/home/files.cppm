@@ -544,18 +544,19 @@ std::expected<FileLock, LockFailure> FileLock::acquire(
             heldOnce = true;
             if (waited) *waited = true;
         }
+        // Before the limit is asked: a thread woken late finds both passed, and the wait was one that is reported.
+        if (attempt.held && elapsed >= reportAt) {
+            report({.resource = request.resource, .file = file, .record = holder(dir, name),
+                    .waited = elapsed, .first = !reported});
+            reported = true;
+            reportAt = next_report(elapsed);
+        }
         if (attempt.held && limit && elapsed >= *limit) {
             g_waitedMs += elapsed.count();
             return std::unexpected(LockFailure{.kind = LockFailure::Kind::Exceeded, .file = file,
                                                .resource = request.resource,
                                                .record = holder(dir, name),
                                                .limitSource = wait_limit_source(), .waited = elapsed});
-        }
-        if (attempt.held && elapsed >= reportAt) {
-            report({.resource = request.resource, .file = file, .record = holder(dir, name),
-                    .waited = elapsed, .first = !reported});
-            reported = true;
-            reportAt = next_report(elapsed);
         }
         std::this_thread::sleep_for(pause);
         pause = (std::min)(pause * 2, std::chrono::milliseconds(200));   // parenthesised: <windows.h> defines min

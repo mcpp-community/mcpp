@@ -113,6 +113,11 @@ RunResult capture_host_tool_stdout(const std::vector<std::string>& argv);
 // capture_exec for a host tool.
 RunResult capture_host_tool(const std::vector<std::string>& argv, const Env& extraEnv = {});
 
+// How a program ended, by its exit code, as the words that follow its name. An
+// exception of Windows (an NTSTATUS, 0xC0000000 and above) and a signal (128 plus
+// its number) are named: neither leaves a message of its own.
+std::string ended_how(int exit_code);
+
 // Bounded: the unit is ended once `deadline` passes and `*timed_out` is set. A
 // zero deadline is no bound.
 int run_exec_deadline(const std::vector<std::string>& argv, const Env& extraEnv,
@@ -849,6 +854,25 @@ int run_foreground(const std::vector<std::string>& argv, const Env& extraEnv, in
     if (spawn_error) *spawn_error = error;
     else std::fputs(spawn_failure(argv.front(), error, detail).c_str(), libc::stderr());
     return 127;
+}
+
+std::string ended_how(int exit_code) {
+    const auto status = static_cast<unsigned>(exit_code);
+    if (status >= 0xC0000000u) {
+        const char* name = status == 0xC0000005u ? "access violation"
+                         : status == 0xC0000374u ? "heap corruption"
+                         : status == 0xC0000409u ? "stack buffer overrun"
+                         : status == 0xC00000FDu ? "stack overflow" : "an exception";
+        return std::format("ended with status 0x{:08X} ({})", status, name);
+    }
+    if (exit_code > 128 && exit_code <= 128 + 64) {
+        const int sig = exit_code - 128;
+        const char* name = sig == 11 ? "SIGSEGV" : sig == 6 ? "SIGABRT" : sig == 7 ? "SIGBUS"
+                         : sig == 9 ? "SIGKILL" : sig == 15 ? "SIGTERM" : sig == 4 ? "SIGILL"
+                         : sig == 8 ? "SIGFPE" : "";
+        return std::format("was ended by signal {}{}", sig, *name ? std::format(" ({})", name) : std::string{});
+    }
+    return std::format("exited with status {}", exit_code);
 }
 
 RunResult capture_exec(const std::vector<std::string>& argv, const Env& extraEnv,

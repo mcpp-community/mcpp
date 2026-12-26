@@ -739,37 +739,32 @@ unsigned long long value{0}() {{ constexpr auto v = spin{0}(); return v; }}
             for (const auto& f : s::find_files(app.at("target"), R"(\.ninja_log)"))
                 if (!log && f.generic_string().find("/.build-mcpp/") == std::string::npos) log = f;
             expect(fatal(log.has_value())) << label << ": no .ninja_log was written";
-            // The first two columns are the edge's process, start and end in milliseconds on its
-            // ninja run's clock; two edges of one run compare on them exactly. A command may run
-            // ninja twice (mcpp test: the program, then the tests), each run with a clock of its
-            // own, so an edge is first placed in its run. The third column is the output's
-            // write, in nanoseconds on the file system's clock, and the write less the edge's
-            // end on its run's clock is the run's start, early by the time the edge spent after
-            // the write. That time varies: on a CI runner a compile ran 130 ms longer after its
-            // object was written than the compile before it (mcpp#1103, run 50589086241), so
-            // the write alone placed two compiles run one after the other over each other.
-            // Edges whose run starts lie within 200 ms are one run; two runs of one command
-            // start at least a run's compiles apart. A run whose edges spread wider is read as
-            // several, which can miss an overlap and never invents one.
-            struct edge { long long start, end, run_start; std::string out; };
+            // The first two columns are the edge's process, start and end in milliseconds on the
+            // clock of its ninja run; two edges of one run compare on them exactly. A command may
+            // run ninja twice (mcpp test: the program, then the tests), each run with a clock of
+            // its own. A run writes an edge's line as the edge ends, so its ends only rise: where
+            // one is lower than the line's before it, the next run has begun. The times of the
+            // files say it less well: an object is written up to 130 ms before its compile ends
+            // (mcpp#1103, run 50589086241), and two runs whose objects come from the cache start
+            // 155 ms apart.
+            struct edge { std::size_t run; long long start, end; std::string out; };
             std::vector<edge> edges;
             const auto lines = lines_of(s::read_file(*log));
+            std::size_t run = 0;
+            long long last = 0;
             for (std::size_t i = 1; i < lines.size(); ++i) {
                 std::vector<std::string> f;
                 for (auto part : std::views::split(lines[i], '\t')) f.emplace_back(part.begin(), part.end());
-                if (f.size() >= 4 && std::regex_search(f[3], std::regex{R"(\.o(bj)?$)"})) {
-                    const long long start = std::stoll(f[0]), end = std::stoll(f[1]);
-                    edges.push_back({start, end, std::stoll(f[2]) / 1000000 - end, f[3]});
-                }
+                if (f.size() < 4) continue;
+                const long long start = std::stoll(f[0]), end = std::stoll(f[1]);
+                if (end < last) ++run;
+                last = end;
+                if (std::regex_search(f[3], std::regex{R"(\.o(bj)?$)"})) edges.push_back({run, start, end, f[3]});
             }
             expect(fatal(edges.size() >= 4u)) << label << ": expected at least four compiles in .ninja_log, found " << edges.size();
-            std::ranges::sort(edges, {}, &edge::run_start);
-            std::vector<std::size_t> run(edges.size(), 0);
-            for (std::size_t i = 1; i < edges.size(); ++i)
-                run[i] = run[i - 1] + (edges[i].run_start - edges[i - 1].run_start > 200 ? 1 : 0);
             for (std::size_t i = 0; i < edges.size(); ++i)
                 for (std::size_t j = i + 1; j < edges.size(); ++j)
-                    expect(fatal(run[i] != run[j] || !(edges[i].start < edges[j].end && edges[j].start < edges[i].end)))
+                    expect(fatal(edges[i].run != edges[j].run || !(edges[i].start < edges[j].end && edges[j].start < edges[i].end)))
                         << label << ": " << edges[i].out << " [" << edges[i].start << "," << edges[i].end << "] overlaps "
                         << edges[j].out << " [" << edges[j].start << "," << edges[j].end << "] in one ninja run\n"
                         << s::read_file(*log);
@@ -830,6 +825,14 @@ unsigned long long value{0}() {{ constexpr auto v = spin{0}(); return v; }}
         for (const auto& z : ze) znames.push_back(z.name);
         expect(fatal(one_top(znames))) << "A: the zip holds more than one top directory";
         expect(fatal(std::ranges::any_of(ze, [](const s::zip_entry& z) { return z.method == 8; }))) << "A: nothing deflated";
+        // The name states the container and the compression where nothing else does; a stated one holds over it.
+        for (const auto& [name, magic] : {std::pair{"named.zip", "PK\x03\x04"}, std::pair{"named.tar.gz", "\x1f\x8b"}, std::pair{"named.tar.zst", "\x28\xb5\x2f\xfd"}}) {
+            r = app.mcpp({"pack", "-o", (tmp / name).string()});
+            expect(fatal(e2e::succeeded(r))) << name << "\n" << s::text(r);
+            expect(s::read_file(tmp / name).starts_with(magic)) << name << " is not what its name says";
+        }
+        r = app.mcpp({"pack", "--pkg-format", "tar", "--compress", "zstd", "-o", (tmp / "stated.tar.gz").string()});
+        expect(e2e::succeeded(r) && s::read_file(tmp / "stated.tar.gz").starts_with("\x28\xb5\x2f\xfd")) << s::text(r);
 
         std::optional<fs::path> root;
         for (const auto& e : entries(dist))

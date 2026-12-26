@@ -76,7 +76,7 @@ CHANGELOG in the same pull request.
 ## 5. Build and test
 
 ```bash
-mcpp build                                   # self-hosted; the bootstrap version is pinned in .xlings.json
+mcpp build                                   # self-hosted; the bootstrap version is pinned in xlings.toml
 <fresh>/mcpp test                            # unit tests: tests/unit/, modules/<x>/tests/ (mtest cases)
 MCPP=<abs path of fresh mcpp> bash tests/e2e/<NNN>_<sentence>.sh
 ```
@@ -111,5 +111,5 @@ MCPP=<abs path of fresh mcpp> bash tests/e2e/<NNN>_<sentence>.sh
 - One pull request does one thing; all required checks pass before merge.
 - A release is of a tree a full set verified; `release.yml` refuses another. It changes `mcpp.toml`
   and `modules/versioning/src/version.cppm` in one commit;
-  `.xlings.json` names only a version already released, mirrored and indexed
+  `xlings.toml` names only a version already released, mirrored and indexed
   ([release](.agents/skills/mcpp-release/SKILL.md)).

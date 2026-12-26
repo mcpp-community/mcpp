@@ -860,6 +860,22 @@ English resources are installed. A character the console's code page cannot
 represent arrives as `?` from cl.exe itself; a console in UTF-8
 (`chcp 65001`) keeps every character.
 
+**Words of the GNU drivers** *(2026.12.26.1+)*. A package's flags reach the
+compiler as they are written, and cl.exe and link.exe ignore a word they do not
+know and go on without the header or the library it named. mcpp warns of such a
+word with the package that states it and with what states the same
+(`build/msvc-foreign-word`): `-l<name>` is `[runtime] libraries`, `-L<dir>` is
+`[runtime] link_library_dirs`, both for every linker, and `-include <file>` is
+cl.exe's `/FI<file>`, stated for that compiler:
+
+```toml
+[target.'cfg(compiler = "msvc")'.build]
+cxxflags = ["/FIcstdlib"]
+
+[target.'cfg(not(compiler = "msvc"))'.build]
+cxxflags = ["-include", "cstdlib"]
+```
+
 **The Windows SDK follows the origin**, because the two origins answer
 different questions and so must the SDK:
 
@@ -950,8 +966,8 @@ whole manifest for `msvc@system` and `msvc@<toolset>`, with "is not an xpkg
 reference". They accept `xim:msvc@<toolset>` but do not act on it: nothing is
 installed, clang builds against the machine's toolset, and the build output
 names the value as the c-abi layer. A project that depends on the toolset it
-names pins mcpp 2026.9.24.1 or later, for example in the `.xlings.json`
-workspace pin.
+names pins mcpp 2026.9.24.1 or later, for example under `[dependencies]` of its
+`xlings.toml`.
 
 ## SDK Toolchains (`emsdk`, `android-ndk`)
 
@@ -1216,6 +1232,32 @@ program and its packed libraries need and writes it to `HOST-REQUIREMENTS`.
 
 `mcpp why sysroot` prints the whole resolution; `resolution.json` carries it as
 `base`. mcpp never writes into a sysroot it did not create.
+
+### The base of the `*-openkal` rows (2026.12.26.1+)
+
+`ld.lld` links an ok image itself, so there is no driver that knows a sysroot. The
+base of these rows is a package that mcpp reads as a package of the dependency
+graph: its headers, its `[c-abi]` table and its `std` module mean what they mean
+for any other supplier of a layer ([22](22-target-side.md)). The platform names it,
+and a build takes its layers from there unless something says otherwise:
+
+| Statement | Origin of the C library, the C++ run-time and the compiler's |
+|---|---|
+| none | the base package the platform names, built already |
+| `sysroot = "source"` | the platform's own packages of the three layers, compiled by this build |
+| a dependency, or `[target.'cfg(os = "openkal")'.layers]`, that supplies one of them | that supplier, and the platform's packages for the others |
+
+```toml
+[target.'cfg(os = "openkal")']
+sysroot = "source"
+```
+
+The base is one library, so it is taken whole or not at all: the platform's gives
+way to another supplier of one of its layers, and one that the project names itself
+beside such a supplier is refused (reason `target-base`). Both origins give the
+same headers and conventions, and an archive made over one links over the other.
+`sysroot` is accepted under a `cfg(...)` selector on every row *(2026.12.26.1+)*; a
+table named by the triple comes before it.
 
 ## The source of each tool (2026.10.1.3+)
 
@@ -1913,6 +1955,34 @@ unit of a graph whose C++ runtime is a package is compiled with hidden visibilit
 so that the runtime's instantiations are never coalesced with the system's libc++;
 a shared library there exports the declarations its sources mark
 `[[gnu::visibility("default")]]` and nothing else.
+
+**On the `*-openkal` rows the contract covers the C library too** (mcpp
+2026.12.26.1+). The C library and the C++ run-time are one library there, in two
+forms, and a target with no C++ in it has the contract as well.
+
+| Artifact | Default | Linked form |
+|---|---|---|
+| a program that loads no shared library | `self-contained` | the archive: the image holds its run-time |
+| a shared library (`.okso`) | `toolchain-coupled` | the shared form, which the process holds once |
+| a program or test that loads a shared library, of the build or of a package | the library's contract | the shared form |
+
+The build places the shared form beside the artifacts that use it. Two C libraries
+in one process share neither memory nor streams, so any shared library counts here,
+not only one that holds C++. A program that opens images itself (`dlopen`, a plugin)
+and passes them C++ objects states `cxx_runtime = "toolchain-coupled"`.
+
+A program that an index installs can use the run-time the machine holds.
+`cxx_runtime = "host-coupled"` links it over the shared form, `mcpp pack --mode system`
+leaves that out, and `mcpp emit xpkg` names what the machine has to have: the run-time
+and the runner it needs (`xim:libokrt@>=1.0`, `xim:okrun@>=0.10.0`). One run-time then
+serves every such program, and its update reaches all of them
+([10](10-pack-and-release.md)).
+
+The shared form comes from the base package only, for `x86_64` and `aarch64`. A
+statement of `toolchain-coupled` on a target without it -- `i686-openkal`, or a build
+with `sysroot = "source"` -- is refused before compiling (reason
+`runtime-form-absent`, [50](50-machine-output.md)); a dependency's shared library
+there needs the stated private copy, as over any run-time that is linked as objects.
 
 `static_stdlib` is the older spelling and still works: `true` means
 `self-contained`, `false` means `host-coupled`. An explicit `cxx_runtime` wins.

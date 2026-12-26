@@ -21,7 +21,7 @@ of those commit messages contains a misdiagnosis that is corrected in §5.
 |---|---|---|
 | `mcpp.toml` `[package].version` | **being built** | work starts on a new version |
 | `modules/versioning/src/version.cppm` `MCPP_VERSION` | **being built** | same commit as above (compiled-in copy) |
-| `.xlings.json` `[workspace].mcpp` | **bootstrapped from** | separately, *after* a release is installable |
+| `xlings.toml` `[dependencies] mcpp` | **bootstrapped from** | separately, *after* a release is installable |
 | `ci-fresh-install.yml` `MCPP_PIN` | **version under test** | **nothing — it is derived at run time** (§5) |
 
 `.github/tools/check_version_pins.sh` machine-checks the persistent
@@ -183,7 +183,7 @@ The workflow then downloads the public release again, regenerates the manifest,
 and requires a byte-for-byte match. A workflow rerun accepts an existing
 manifest only when it is already byte-identical; it never overwrites different
 bytes for the same tag. Downstream release consumers (notably the `mcpp-bin`
-AUR reconciler, the `mcpp-bin` PyPI wheel builder in `tools/pypi/`, the index
+PyPI wheel builder in `tools/pypi/`, the index
 entry (`index_pr.py`), the package notification (`tools/release/notify_packages.py`)
 and the Nix flake) must consume this manifest instead of guessing completeness
 from a moving workspace or from a subset of release assets.
@@ -192,7 +192,7 @@ Two steps are **not** automated:
 
 - **merging the xim-pkgindex index PR** — a maintainer does it. Until it lands,
   the released version is downloadable but not installable via `xlings install`.
-- **bumping `.xlings.json`** — see §4.
+- **bumping `xlings.toml`** — see §4.
 
 The index PR is written by the release itself (`.github/tools/index_pr.py`,
 2026.11.14.1+; it used to ask the index's updater, which waited for both
@@ -235,6 +235,19 @@ curl -fsSL https://raw.githubusercontent.com/openxlings/xim-pkgindex/main/pkgs/m
 Exactly three lines come back, one per platform table, and each names the version
 just released. A fourth line, or one naming the previous release, is the
 duplicate-key defect above.
+
+### 2.2 The Arch Linux packages
+
+`aur-publish.yml` brings two packages of the AUR to the latest release with
+[`mcpp-community/aur-publish`](https://github.com/mcpp-community/aur-publish):
+`mcpp-bin`, which installs the bundle's files of the machine's architecture, and
+`mcpp-m`, which builds them from the source archive `mcpp-<version>.tar.gz` by the
+release's steps, with the mcpp the release pins in `xlings.toml`. It runs after
+`release`, every six hours and on request. Before a push the package is built,
+installed and checked on both architectures (`tools/aur/check.sh`), and `mcpp-m`
+is pushed only when its image and runner are the release's byte for byte. The
+templates, the switches and the key are described in
+[`tools/aur/README.md`](../tools/aur/README.md).
 
 ## 3. Verifying a release
 
@@ -316,12 +329,14 @@ the xim-pkgindex pull request; check that the index repository's release train
 published). A failure is recorded as well and ends the automatic runs for that
 release; a manual run (`gh workflow run ci-fresh-install.yml`) runs the matrix
 whatever the index says, and `-f mode=auto` decides as the hourly run does. The
-daily 06:00 run is the health check and also runs the matrix unconditionally.
+daily 06:00 run is the health check: it runs the matrix again on a release that
+is verified, and asks the script first, so that it neither tests nor records a
+release that the index does not serve yet.
 
 ## 4. The bootstrap pin: its definition and its update conditions
 
-`.xlings.json`'s `[workspace].mcpp` is the **starting point of self-hosting** —
-the released mcpp that `xlings install` puts in the workspace so CI can build
+`[dependencies] mcpp` of `xlings.toml` is the **starting point of self-hosting** —
+the released mcpp that `xlings install` puts in the project so CI can build
 mcpp from source. It is also what a developer builds with: inside a clone, the
 `mcpp` shim runs this version and no other, and refuses to run until
 `xlings install` has installed it. Its only requirement is that it can build the
@@ -377,7 +392,7 @@ condition is `python3 .github/tools/index_serves.py <version> --latest` (§3).
 
 `ci-fresh-install.yml` used to carry a second hand-edited copy of the pin. It was
 never the same thing: `MCPP_PIN` is the version **under test** — always the newest
-published release — while `.xlings.json` is the version **bootstrapped from**.
+published release — while `xlings.toml` names the version **bootstrapped from**.
 
 It is now derived once, by the `gate` job, from the releases API, and every
 install job consumes that single output. Two properties had to hold, and the
@@ -411,7 +426,7 @@ would again let the gate and the installed version drift apart.
 > list 63 mcpp versions including `2026.8.5.3`. Note what `available:` actually
 > enumerated — a single version, the one that job had just installed — which is
 > the shape of an *installed-versions* view, not an index listing. That step
-> resolves a `.xlings.json` **workspace** pin, and a workspace-scoped resolve is
+> resolves the **project's** pin, and a project-scoped resolve is
 > the documented scope trap.
 >
 > The bump itself was fine (§4 endorses it, and it did unblock the job). The
@@ -423,7 +438,7 @@ would again let the gate and the installed version drift apart.
 ```
 [ ] version bumped in mcpp.toml + fingerprint.cppm (one commit)
 [ ] CHANGELOG entry, in English (it is the release notes; commits and pull requests are English too)
-[ ] `bash .github/tools/check_version_pins.sh` passes (verifies `mcpp.toml` = `MCPP_VERSION`, and `.xlings.json` is not newer)
+[ ] `bash .github/tools/check_version_pins.sh` passes (verifies `mcpp.toml` = `MCPP_VERSION`, and `xlings.toml` is not newer)
 [ ] the release pull request passes a full set, its last commit included (it leaves `verified-<tree>`)
 [ ] merge to main with no later change; main's run builds, saves the caches and pushes main to the mirror
 [ ] gh workflow run release.yml --ref main
@@ -438,6 +453,6 @@ would again let the gate and the installed version drift apart.
 [ ] `python3 .github/tools/index_serves.py <version> --latest` exits 0
 [ ] the commit of the release's tag carries the status `ci-fresh-install` (success), written by the hourly run
 [ ] clean-room XLINGS_HOME: xlings install mcpp@<version> succeeds
-[ ] (optional) bump .xlings.json — only now, never earlier
+[ ] (optional) bump xlings.toml — only now, never earlier
 ```
 

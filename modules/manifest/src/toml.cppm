@@ -9,6 +9,8 @@ import mcpp.manifest.cfg_selector;
 import mcpp.manifest.platform;
 import mcpp.manifest.platform_toml;
 import mcpp.manifest.platform_providers;
+import mcpp.manifest.distribution;
+import mcpp.manifest.xlings_tools;
 import mcpp.targetside;
 import std;
 import mcpp.invocation;
@@ -127,7 +129,7 @@ std::string version_req_problem(std::string_view spec) {
 }
 
 
-// A TOML table as JSON text, for `[package.metadata]` (#647 E1). The TOML
+// A TOML value as JSON text, for `[package.metadata]` (#647 E1). The TOML
 // reader here produces strings, integers, booleans, arrays and tables, and each
 // has one JSON spelling; nothing is interpreted.
 void append_json_string(std::string& out, std::string_view s) {
@@ -170,9 +172,10 @@ void append_json_value(std::string& out, const mcpp::libs::toml::Value& v) {
     }
 }
 
-std::string toml_table_to_json(const mcpp::libs::toml::Table& table) {
-    std::string out;
-    append_json_value(out, mcpp::libs::toml::Value(table));
+// The tables of a `metadata` table, each as JSON text.
+mcpp::manifest::PackageMetadata metadata_tables(const mcpp::libs::toml::Table& table) {
+    mcpp::manifest::PackageMetadata out;
+    for (auto const& [name, value] : table) append_json_value(out[name], value);
     return out;
 }
 
@@ -202,88 +205,6 @@ struct LoadContext {
     bool workspaceLayer = false;
 };
 
-// ─── `[xlings]`: mcpp's surface for xlings' local project mechanism ─────────
-//
-// `[xlings]` is not a schema of mcpp's own. It is what a project writes into
-// xlings' project `.xlings.json`, and every rule below is that file's rule.
-//
-// A value is a string or an object keyed by platform, and xlings resolves the
-// object against the host it runs on: the host's key wins, `default` is the
-// fallback, and no match with no default means the entry is absent there
-// (`resolve_platform_workspace_value_`, xlings `src/core/xvm/db.cppm`). The
-// keys are xlings' own OS names — `linux`, `macosx`, `windows` — plus
-// `default`; `macos` is accepted as an alias because mcpp spells it that way
-// elsewhere. An unknown key is an error rather than a dropped entry: a
-// mis-typed platform that silently declared nothing is the shape #531 was
-// filed for.
-//
-// Resolved for THIS host at load, so every downstream reader stays on a flat
-// list. The unresolved declaration is kept beside it in
-// `XlingsConfig::workspaceByPlatform`, because the descriptor emitter needs
-// every platform at once and cannot re-derive what was already collapsed.
-//
-// `macos` AND `macosx` ARE ONE PLATFORM, AND THE RULE IS NOT WRITTEN HERE.
-// mcpp's triple vocabulary says `macos`; a descriptor and xlings' project file
-// say `macosx`. `mcpp::toolchain::platform::xpkg_platform_key_for` is the one place that
-// knows, and `xpkg_platform` is the host in the same vocabulary — an earlier
-// draft of this section hand-rolled both, which is the second copy of a rule
-// this file exists to avoid.
-inline std::string_view host_platform_key() {
-    return mcpp::toolchain::platform::xpkg_platform();
-}
-
-// Split `<scope>:<rest>` on the FIRST colon. xlings writes a namespace this
-// way on a version (`"mcpp": "xim:2026.8.30.2"` in a real subos file) and mcpp
-// additionally accepts it on the key, so one splitter serves both halves.
-inline std::pair<std::string, std::string> split_scope(std::string_view s) {
-    auto pos = s.find(':');
-    if (pos == std::string_view::npos) return {"", std::string(s)};
-    return {std::string(s.substr(0, pos)), std::string(s.substr(pos + 1))};
-}
-
-// Every platform a value speaks for. A plain string yields the single key
-// `"*"`, meaning "on every platform"; an object yields its own keys, canonical
-// (`macos` folded to `macosx`), with `default` kept as itself.
-inline std::expected<std::vector<std::pair<std::string, std::string>>, std::string>
-platform_values(const mcpp::libs::toml::Value& v) {
-    std::vector<std::pair<std::string, std::string>> out;
-    if (v.is_string()) { out.emplace_back("*", v.as_string()); return out; }
-    if (!v.is_table())
-        return std::unexpected(std::string(
-            "expected a string or a { <platform> = \"...\" } table"));
-    for (auto& [k, val] : v.as_table()) {
-        auto canon = k == "default"
-            ? std::optional<std::string_view>("default")
-            : mcpp::toolchain::platform::xpkg_platform_key_for(k);
-        if (!canon)
-            return std::unexpected(std::format(
-                "unknown platform key '{}'; expected one of linux, macosx "
-                "(or macos), windows, default", k));
-        if (!val.is_string())
-            return std::unexpected(std::format("platform key '{}' must be a string", k));
-        out.emplace_back(std::string(*canon), val.as_string());
-    }
-    return out;
-}
-
-// The value that applies on `platform`, or nullopt when the entry is absent
-// there. `"*"` outranks nothing: a plain string is the whole answer.
-inline std::optional<std::string>
-value_for_platform(const std::vector<std::pair<std::string, std::string>>& vals,
-                   std::string_view platform) {
-    // Folded on BOTH sides: a caller may name the host `macos` (mcpp's triple
-    // spelling) while the stored key is already canonical.
-    const std::string_view want =
-        mcpp::toolchain::platform::xpkg_platform_key_for(platform).value_or(platform);
-    auto pick = [&](std::string_view k) -> std::optional<std::string> {
-        for (auto const& [key, v] : vals) if (key == k) return v;
-        return std::nullopt;
-    };
-    if (auto v = pick("*"))    return v;
-    if (auto v = pick(want))   return v;
-    return pick("default");
-}
-
 // `[package] agent_skill_doc` (design 2026-12-06 §4.6.1): a path, or `{ path, lines }`. The path
 // is relative to the package's root and stays inside it: absolute paths and `..` segments are
 // refused here, and a link that leads out is refused where the file is read.
@@ -307,63 +228,6 @@ read_agent_skill_doc(const mcpp::libs::toml::Value& v) {
     }
     if (auto problem = agent_skill_doc_problem(path); !problem.empty()) return std::unexpected(problem);
     return std::pair{path, lines};
-}
-
-// Retained so the pre-#544 spelling of a `deps` entry keeps parsing while the
-// key is deprecated.
-inline std::expected<std::optional<std::string>, std::string>
-resolve_host_value(const mcpp::libs::toml::Value& v, std::string_view host) {
-    auto vals = platform_values(v);
-    if (!vals) return std::unexpected(vals.error());
-    return value_for_platform(*vals, host);
-}
-
-// One `[xlings.workspace]` entry, normalised.
-//
-// `target` is the xvm target the shim looks up and the key the file carries;
-// `ns` is the index namespace, which qualifies where a version comes from and
-// may be written on either half; `version` is empty when the entry asks only
-// for presence, which is what `""` means in an authored project file.
-struct XlingsEntry {
-    std::string ns, target, version;
-    // `[<ns>:]<target>[@<version>]` — what `install_packages` is asked for.
-    std::string address() const {
-        std::string a = ns.empty() ? target : ns + ":" + target;
-        if (!version.empty()) a += "@" + version;
-        return a;
-    }
-    // `[<ns>:]<version>` — what the file's `workspace` object carries. A scope
-    // qualifies a version, so with no version there is nothing to qualify.
-    std::string pin() const {
-        if (version.empty()) return {};
-        return ns.empty() ? version : ns + ":" + version;
-    }
-    // The RECOMMENDED authored spelling, which is not the same thing as the
-    // materialised one. A manifest names a package and then says which version
-    // of it, so the namespace belongs to the package and rides the key:
-    //
-    //     "xim:qemu-riscv" = "9.2.4-1"
-    //
-    // The other position is accepted and is what the file itself carries,
-    // because a `.xlings.json` key is an xvm target and the scope there
-    // qualifies the version. Two vocabularies, one entry; mcpp suggests the
-    // one an author writes.
-    std::string authored_line() const {
-        auto key = ns.empty() ? target : std::format("\"{}:{}\"", ns, target);
-        return std::format("{} = \"{}\"", key, version);
-    }
-};
-
-// The inverse: `[<ns>:]<target>[@<version>]` back into its parts. Used by the
-// `deps` compatibility path, which receives an address and has to say what the
-// equivalent `[xlings.workspace]` line is — and to compare it against one.
-inline XlingsEntry parse_address(std::string_view address) {
-    auto at = address.find('@');
-    auto head = at == std::string_view::npos ? address : address.substr(0, at);
-    auto version = at == std::string_view::npos ? std::string_view{}
-                                                : address.substr(at + 1);
-    auto [ns, target] = split_scope(head);
-    return XlingsEntry{ ns, target, std::string(version) };
 }
 
 // The identity an `[xlings.overrides]` key names: `<ns>:<name>`, the namespace
@@ -525,100 +389,6 @@ read_package_toolchain(const mcpp::libs::toml::Value& val) {
         }
     }
     return out;
-}
-
-// An entry's value, split into the part that names a version and the tier that
-// part belongs to.
-//
-// `{ version = "…", when = "…" }` IS THE SAME SHAPE A DEPENDENCY ALREADY
-// HAS. mcpp writes `dep = "1.0"` or `dep = { version = "1.0", features = [] }`,
-// and a tool entry now writes `"xim:probe-rs" = "0.24.0"` or
-// `{ version = "0.24.0", when = "run" }`. One table, richer entries — rather
-// than a second table per tier, which `[xlings.workspace]` was made the one
-// table specifically to avoid.
-//
-// The two spellings cannot be confused. A platform table's keys are `linux`,
-// `macosx`, `macos`, `windows` and `default`; the scoped table's are `version`
-// and `when`, and neither set contains a member of the other. So the presence
-// of either key decides, and the `version` it carries may itself be a platform
-// table.
-struct WhenSplit {
-    const mcpp::libs::toml::Value* value = nullptr;   // string, or platform table
-    ToolWhen                       when  = ToolWhen::Always;
-    // `provision = "on-request"` (mcpp#755): installed when a build program
-    // asks for it, not before the program runs. `"eager"` is the default.
-    bool                           onRequest = false;
-};
-
-inline std::expected<ToolWhen, std::string> parse_when(std::string_view w) {
-    if (w == "build")  return ToolWhen::Build;
-    if (w == "run")    return ToolWhen::Run;
-    if (w == "dev")    return ToolWhen::Dev;
-    if (w == "always") return ToolWhen::Always;
-    return std::unexpected(std::format(
-        "when = '{}' is not a tier; expected 'build', 'run' or 'dev' "
-        "(omit it for the default, which is every build)", w));
-}
-
-inline std::expected<WhenSplit, std::string>
-split_when(const mcpp::libs::toml::Value& v) {
-    if (!v.is_table()) return WhenSplit{ &v, ToolWhen::Always };
-    const auto& t = v.as_table();
-    auto itVer  = t.find("version");
-    auto itWhen = t.find("when");
-    auto itProv = t.find("provision");
-    if (itVer == t.end() && itWhen == t.end() && itProv == t.end())
-        return WhenSplit{ &v, ToolWhen::Always };   // a platform table
-    // A SCOPED ENTRY MUST NAME ITS VERSION KEY EVEN TO LEAVE IT EMPTY.
-    // `{ when = "run" }` alone reads as "present, unconstrained, run tier",
-    // which is a meaningful thing to say — but so is a typo of `version`, and
-    // the two would be indistinguishable. The key is required, `""` says
-    // unconstrained, and a table carrying anything else is refused by name.
-    for (auto const& [k, _] : t)
-        if (k != "version" && k != "when" && k != "provision")
-            return std::unexpected(std::format(
-                "unknown key '{}' in a scoped entry; expected 'version', "
-                "'when' and 'provision'", k));
-    if (itVer == t.end())
-        return std::unexpected(std::string(
-            "a scoped entry needs 'version' (write version = \"\" for "
-            "\"present, any version\")"));
-    WhenSplit out{ &itVer->second, ToolWhen::Always };
-    if (itWhen != t.end()) {
-        if (!itWhen->second.is_string())
-            return std::unexpected(std::string("'when' must be a string"));
-        auto w = parse_when(itWhen->second.as_string());
-        if (!w) return std::unexpected(w.error());
-        out.when = *w;
-    }
-    if (itProv != t.end()) {
-        if (!itProv->second.is_string())
-            return std::unexpected(std::string("'provision' must be a string"));
-        const auto& p = itProv->second.as_string();
-        if (p == "on-request")  out.onRequest = true;
-        else if (p != "eager")
-            return std::unexpected(std::format(
-                "provision = '{}' is not a provisioning mode; expected "
-                "'on-request' (installed when a build program asks for it) or "
-                "'eager' (the default: installed before build programs run)", p));
-    }
-    return out;
-}
-
-// Combine the two halves a namespace may be written on. Both may carry it;
-// disagreeing is an error rather than a precedence rule, because a precedence
-// rule would make one of the two spellings silently ineffective.
-inline std::expected<XlingsEntry, std::string>
-make_xlings_entry(std::string_view key, std::string_view value) {
-    auto [keyNs, target] = split_scope(key);
-    auto [valNs, version] = split_scope(value);
-    if (target.empty())
-        return std::unexpected(std::string("names no package"));
-    if (!keyNs.empty() && !valNs.empty() && keyNs != valNs)
-        return std::unexpected(std::format(
-            "namespace '{}' on the key and '{}' on the version disagree; "
-            "write it once", keyNs, valNs));
-    return XlingsEntry{ keyNs.empty() ? valNs : keyNs, target, version };
 }
 
 std::expected<Manifest, ManifestError> parse_string(std::string_view content,
@@ -1162,10 +932,10 @@ std::optional<std::string> sysroot_refusal(std::string_view triple, std::string_
             triple, value);
     }
     // A package (`<ns>:<name>`), a locator (`<family>@system` or
-    // `<family>@<version>`), `path:<dir>`, or "". Whether THIS row takes the
-    // form is decided where the target is known; this only refuses a value
-    // that is no form at all.
-    if (!value.empty() && value.find(':') == std::string_view::npos
+    // `<family>@<version>`), `path:<dir>`, `source`, or "". Whether THIS row
+    // takes the form is decided where the target is known; this only refuses a
+    // value that is no form at all.
+    if (!value.empty() && value != "source" && value.find(':') == std::string_view::npos
         && value.find('@') == std::string_view::npos) {
         return std::format(
             "[target.{}].sysroot = '{}' is not a sysroot. A sysroot is a package "
@@ -2606,7 +2376,14 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
 
     // [package.metadata] (#647 E1): kept verbatim for the graph document.
     if (auto* meta = doc->get_table("package.metadata"))
-        m.packageMetadataJson = toml_table_to_json(*meta);
+        m.packageMetadata = metadata_tables(*meta);
+
+    // [distribution] (SPEC-014 §4.9): written by `mcpp pack` into a library package.
+    if (auto* stated = doc->get_table("distribution")) {
+        auto read = read_distribution(*stated);
+        if (!read) return std::unexpected(error(origin, read.error()));
+        m.distribution = std::move(*read);
+    }
 
     // Surface unsupported [package] keys the way [build] does (#649 X4): a
     // warning for the root manifest, an error under --strict, and nothing for
@@ -2768,14 +2545,14 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             std::format("targets.{}.kind must be 'bin', 'app', 'lib', 'shared' or 'entry'; got '{}'", tname, kind_s)));
         t.kindDeclaredBy = std::format("[targets.{}] kind = \"{}\"", tname, kind_s);
 
-        // `linkage` (#642 E1): the library's default form. Refused beside
+        // `linkage` (#642 E1): the library's default form, refused beside
         // `kind = "shared"`, which is a constraint and leaves no default to
-        // state, and on a program, which has no link form a consumer chooses.
+        // state; of a program, whether its own link holds the C library.
         if (auto lit = tt.find("linkage"); lit != tt.end()) {
             if (!lit->second.is_string())
                 return std::unexpected(error(origin, std::format(
                     "[targets.{}] linkage must be \"static\" or \"shared\"", tname)));
-            if (auto msg = library_linkage_problem(std::format("[targets.{}]", tname),
+            if (auto msg = linkage_problem(std::format("[targets.{}]", tname),
                                                    lit->second.as_string(), t.kind);
                 !msg.empty())
                 return std::unexpected(error(origin, msg));
@@ -3187,7 +2964,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             || k == "host-module" || k == "reexport"
             || k == "linkage" || k == "defines"
             || k == "patches" || k == "patch_root" || k == "embed" || k == "exclude"
-            || k == "override";
+            || k == "override" || k == "try-prebuilt";
     };
     // What makes a table an inline dep spec is that it names a SOURCE. This
     // used to be "every key is known", which quietly coupled two unrelated
@@ -3406,6 +3183,12 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 return std::unexpected(error(origin, std::format(
                     "[{}.\"{}\"] override is `true` or `false`", section, fqName)));
             spec.override_ = it->second.as_bool();
+        }
+        if (auto it = sub.find("try-prebuilt"); it != sub.end()) {
+            if (!it->second.is_bool())
+                return std::unexpected(error(origin, std::format(
+                    "[{}.\"{}\"] try-prebuilt is `true` or `false`", section, fqName)));
+            spec.tryPrebuilt = it->second.as_bool();
         }
         if (auto it = sub.find("reexport"); it != sub.end() && it->second.is_bool()) {
             spec.reexport = it->second.as_bool();
@@ -4013,44 +3796,8 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             "its earlier name); write every entry under [xlings.dependencies]"));
     if (auto* wt = depsTable ? depsTable : earlierTable) {
         m.xlings.table = depsTable ? "dependencies" : "workspace";
-        const std::string tableName = std::format("[xlings.{}]", m.xlings.table);
-        // target → the spelling it was written under, so a duplicate can name
-        // both rather than pick one.
-        std::map<std::string, std::string> writtenAs;
-        for (auto& [k, val] : *wt) {
-            auto scoped = split_when(val);
-            if (!scoped) return std::unexpected(error(origin,
-                std::format("{} {}: {}", tableName, k, scoped.error())));
-            auto vals = platform_values(*scoped->value);
-            if (!vals) return std::unexpected(error(origin,
-                std::format("{} {}: {}", tableName, k, vals.error())));
-            // Every platform, for the descriptor emitter. Resolved per
-            // platform rather than stored raw: the emitter wants the answer,
-            // and `default` is part of producing it.
-            for (auto plat : mcpp::toolchain::platform::xpkg_platforms) {
-                auto v = value_for_platform(*vals, plat);
-                if (!v) continue;
-                auto e = make_xlings_entry(k, *v);
-                if (!e) return std::unexpected(error(origin,
-                    std::format("{} {}: {}", tableName, k, e.error())));
-                m.xlings.workspaceByPlatform[std::string(plat)].push_back(e->address());
-            }
-            auto hostValue = value_for_platform(*vals, host_platform_key());
-            if (!hostValue) continue;   // not declared on this host
-            auto entry = make_xlings_entry(k, *hostValue);
-            if (!entry) return std::unexpected(error(origin,
-                std::format("{} {}: {}", tableName, k, entry.error())));
-            if (auto prev = writtenAs.find(entry->target); prev != writtenAs.end())
-                return std::unexpected(error(origin, std::format(
-                    "{} names '{}' twice, as '{}' and as '{}'; "
-                    "write it once", tableName, entry->target, prev->second, k)));
-            writtenAs.emplace(entry->target, k);
-            m.xlings.workspace[entry->target] = entry->pin();
-            m.xlings.deps.push_back(entry->address());
-            if (scoped->when != ToolWhen::Always)
-                m.xlings.depWhen[entry->address()] = scoped->when;
-            if (scoped->onRequest) m.xlings.onRequest.insert(entry->address());
-        }
+        if (auto r = read_xlings_packages(*wt, std::format("[xlings.{}]", m.xlings.table), m.xlings); !r)
+            return std::unexpected(error(origin, r.error()));
     }
     // `[feature-xlings.<feature>]` — the same table, gated on a feature of the
     // package that declared it.
@@ -4071,45 +3818,8 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     // `[features]` schema check above — it is surfaced for the ROOT manifest
     // before any dependency's is loaded, so a package may adopt a feature its
     // consumers' engines do not yet know without breaking them.
-    if (auto* ft = doc->get_table("feature-xlings")) {
-        for (auto& [feature, tbl] : *ft) {
-            if (!m.featuresMap.contains(feature)) {
-                std::string known;
-                for (auto const& [f, _] : m.featuresMap) {
-                    if (!known.empty()) known += ", ";
-                    known += f;
-                }
-                m.schemaWarnings.push_back(std::format(
-                    "[feature-xlings.{}] names a feature no [features] table "
-                    "declares, so nothing it lists is ever installed. {}",
-                    feature, known.empty()
-                        ? std::string("This package declares no features.")
-                        : std::format("Declared features: {}.", known)));
-            }
-            if (!tbl.is_table())
-                return std::unexpected(error(origin, std::format(
-                    "[feature-xlings.{}] must be a table of package = version",
-                    feature)));
-            for (auto& [k, val] : tbl.as_table()) {
-                auto scoped = split_when(val);
-                if (!scoped) return std::unexpected(error(origin, std::format(
-                    "[feature-xlings.{}] {}: {}", feature, k, scoped.error())));
-                auto vals = platform_values(*scoped->value);
-                if (!vals) return std::unexpected(error(origin, std::format(
-                    "[feature-xlings.{}] {}: {}", feature, k, vals.error())));
-                auto hostValue = value_for_platform(*vals, host_platform_key());
-                if (!hostValue) continue;   // not declared on this host
-                auto entry = make_xlings_entry(k, *hostValue);
-                if (!entry) return std::unexpected(error(origin, std::format(
-                    "[feature-xlings.{}] {}: {}", feature, k, entry.error())));
-                m.xlings.featureDeps[feature].push_back(entry->address());
-                m.xlings.featurePins[entry->address()] = entry->pin();
-                if (scoped->when != ToolWhen::Always)
-                    m.xlings.depWhen[entry->address()] = scoped->when;
-                if (scoped->onRequest) m.xlings.onRequest.insert(entry->address());
-            }
-        }
-    }
+    if (auto* ft = doc->get_table("feature-xlings"))
+        if (auto r = read_feature_xlings(*ft, m); !r) return std::unexpected(error(origin, r.error()));
     // `[xlings.overrides]` (mcpp#755): where a declared payload comes from on
     // this machine instead of the registry. Read for every manifest and
     // honoured only for the root of a build; a dependency's is refused where
@@ -4938,12 +4648,26 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     // The three axes' defaults, the signer and `universal` (SPEC-014). The
     // values are checked where the command reads them, with the flags that
     // take the same words.
-    if (auto v = doc->get_string("pack.linkage")) {
-        if (*v != "static" && *v != "shared")
-            return std::unexpected(error(origin, std::format(
-                "[pack].linkage = '{}' invalid; expected 'static' | 'shared'", *v)));
-        m.packConfig.linkage = *v;
+    // A string or a list, `"static,shared"` as `--linkage` takes it.
+    {
+        std::vector<std::string> linkage;
+        if (auto v = doc->get_string("pack.linkage")) {
+            for (std::size_t at = 0; at <= v->size();) {
+                const auto comma = std::min(v->find(',', at), v->size());
+                linkage.push_back(v->substr(at, comma - at));
+                at = comma + 1;
+            }
+        } else if (auto a = doc->get_string_array("pack.linkage")) linkage = *a;
+        for (auto const& form : linkage)
+            if (form != "static" && form != "shared")
+                return std::unexpected(error(origin, std::format(
+                    "[pack].linkage = '{}' invalid; expected 'static' | 'shared'", form)));
+        m.packConfig.linkage = std::move(linkage);
     }
+    if (auto v = doc->get_string("pack.toolchains")) m.packConfig.toolchains = { *v };
+    else if (auto a = doc->get_string_array("pack.toolchains")) m.packConfig.toolchains = *a;
+    if (auto v = doc->get_string("pack.features")) m.packConfig.features = { *v };
+    else if (auto a = doc->get_string_array("pack.features")) m.packConfig.features = *a;
     // `[pack] format` and `[pack] systems`: a string or a list (design
     // 2026-10-29 §4.1, §4.6), checked with the flags that take the same words.
     if (auto v = doc->get_string("pack.format")) m.packConfig.format = { *v };
@@ -5319,7 +5043,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             static constexpr std::string_view kKnownTargetTables[] = {
                 "abi", "build", "build-dependencies", "carrier", "dependencies",
                 "defines", "dev-dependencies", "feature-deps", "feature-mutex-groups",
-                "feature-requires-abi", "feature-xlings", "layers", "link", "priority",
+                "feature-requires-abi", "feature-xlings", "layers", "link", "package", "priority",
                 "requires_abi", "runners", "runtime", "targets", "test", "tools", "xlings",
             };
             for (auto& [key, value] : body) {
@@ -5388,6 +5112,15 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             cc.predicate = triple;
             cc.requires_ = std::move(targetRequires);
             cc.privateRequires = std::move(targetPrivateRequires);
+            // `[target.<pred>.package.metadata]`: what a reader of the package is
+            // told for this target alone. Nothing else of `[package]` has a target.
+            if (auto pit = body.find("package"); pit != body.end() && pit->second.is_table())
+                for (auto const& [pk, pv] : pit->second.as_table()) {
+                    if (pk == "metadata" && pv.is_table()) cc.packageMetadata = metadata_tables(pv.as_table());
+                    else m.schemaWarnings.push_back(std::format(
+                        "[target.{}.package] states the table `metadata` alone; '{}' is not read (ignored). "
+                        "The other keys of [package] are those of every target.", toml_header_key(triple), pk));
+                }
             // `[target.<pred>.runtime]` — the dialect-neutral link intent. Two
             // keys only, and the same two `[runtime]` already has at the top
             // level: this makes them per-target, it does not invent a vocabulary.
@@ -5534,8 +5267,8 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                                 "{} linkage must be \"static\" or \"shared\"", header)));
                         // The target's kind is not known here (targets are
                         // inferred later), so only the value is checked; `load`
-                        // refuses a row that names a program target.
-                        if (auto msg = library_linkage_problem(
+                        // checks it against the target the row names.
+                        if (auto msg = linkage_problem(
                                 header, lit->second.as_string(), Target::Library);
                             !msg.empty())
                             return std::unexpected(error(origin, msg));
@@ -5564,10 +5297,11 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                         return std::unexpected(error(origin, std::format(
                             "{} must set `kind = \"lib\" | \"shared\"` or "
                             "`linkage = \"static\" | \"shared\"` for a library, or "
-                            "`main` or `start` for a program or an entry", header)));
+                            "`linkage = \"static\"`, `main` or `start` for a program", header)));
                     }
-                    if (rowTarget.statesForm && (rowTarget.main || rowTarget.mainFrom || rowTarget.mainNone
-                                                  || rowTarget.start))
+                    // `linkage` belongs to a program as well: `load` knows which
+                    // of the two the row names.
+                    if (kit != row.end() && rowTarget.statesBeginning())
                         return std::unexpected(error(origin, std::format(
                             "{} states a library's form and a program's beginning; a "
                             "target is one or the other", header)));
@@ -5651,7 +5385,10 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 if (auto f = rt.find("frameworks"); f != rt.end() && f->second.is_array())
                     for (auto& v : f->second.as_array())
                         if (v.is_string()) cc.frameworks.push_back(v.as_string());
-                // Three keys, and therefore a fourth key is a typo. The sweep over
+                if (auto f = rt.find("runtime_search_dirs"); f != rt.end() && f->second.is_array())
+                    for (auto& v : f->second.as_array())
+                        if (v.is_string()) cc.runtimeSearchDirs.emplace_back(v.as_string());
+                // Four keys, and therefore a fifth key is a typo. The sweep over
                 // `[target.<pred>]` above cannot reach here: it skips tables,
                 // because tables are its conditional channel — so this table's
                 // own keys were swept by nothing.
@@ -5662,7 +5399,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 // and had drifted from both others, so the only spelling that
                 // turned the feature on was the one reported as unsupported.
                 static constexpr std::string_view kKnownCondRuntimeKeys[] = {
-                    "frameworks", "libraries", "link_library_dirs",
+                    "frameworks", "libraries", "link_library_dirs", "runtime_search_dirs",
                 };
                 for (auto& [rk, _] : rt) {
                     if (std::ranges::find(kKnownCondRuntimeKeys, rk)
@@ -6316,7 +6053,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 if (auto it = layerRoot.find("target"); it != layerRoot.end() && it->second.is_table()) {
                     static constexpr std::string_view kPackageOnly[] = {
                         "targets", "dependencies", "dev-dependencies", "build-dependencies",
-                        "feature-mutex-groups", "requires_abi", "feature-requires-abi",
+                        "feature-mutex-groups", "requires_abi", "feature-requires-abi", "package",
                     };
                     for (auto const& [sel, row] : it->second.as_table()) {
                         if (!row.is_table()) continue;
@@ -6725,7 +6462,7 @@ std::expected<Manifest, ManifestError> load(const std::filesystem::path& path,
                 "\n       This package requires mcpp >= {}, and this is mcpp {}, so the "
                 "key may be\n"
                 "       one a newer engine reads.\n"
-                "       hint: pin \"mcpp\": \"{}\" (or newer) in .xlings.json and run "
+                "       hint: pin mcpp \"{}\" (or newer) in the project's xlings.toml or .xlings.json and run "
                 "`xlings install`, or\n       run `xlings install mcpp@{}`",
                 floor, mcpp::MCPP_VERSION, floor, floor);
         return m;
@@ -6784,7 +6521,7 @@ std::expected<Manifest, ManifestError> load(const std::filesystem::path& path,
             // A row states a library's form, or a program's or an entry's
             // beginning (design 2026-10-26 §24.3), and each only of the
             // target it describes.
-            if (!row.statesForm) {
+            if (row.statesBeginning()) {
                 // Every file a target names as `main` on any row is a
                 // beginning; recorded on the target, whichever row is built.
                 if (row.main)
@@ -6807,20 +6544,18 @@ std::expected<Manifest, ManifestError> load(const std::filesystem::path& path,
                         "the dependency's, and [targets.{}] states flags for the target's "
                         "own entry", row.beginningStatement, *row.mainFrom, name),
                         path, 0, 0});
-                continue;
             }
-            if (target->kind != Target::Library
-                && target->kind != Target::SharedLibrary)
-                return std::unexpected(ManifestError{row.linkage.empty()
-                    ? std::format(
-                          "{}: '{}' is a program target, and a row chooses between "
-                          "the library forms only, `lib` and `shared`",
-                          row.statement, name)
-                    : std::format(
-                          "{}: '{}' is a program target, which has no link form for "
-                          "a consumer to choose, and `linkage` applies to a library "
-                          "target", row.statement, name),
-                    path, 0, 0});
+            if (!row.statesForm) continue;
+            const bool library = target->kind == Target::Library || target->kind == Target::SharedLibrary;
+            if (library) continue;
+            if (row.linkage.empty())
+                return std::unexpected(ManifestError{std::format(
+                    "{}: '{}' is a program target, and a row chooses between "
+                    "the library forms only, `lib` and `shared`",
+                    row.statement, name), path, 0, 0});
+            const std::string head = row.statement.substr(0, row.statement.rfind(" linkage = "));
+            if (const std::string why = linkage_problem(head, row.linkage, target->kind); !why.empty())
+                return std::unexpected(ManifestError{why, path, 0, 0});
         }
     }
     return m;
@@ -7417,7 +7152,12 @@ std::filesystem::path resolve_lib_root_path(const Manifest& manifest,
     }
     for (auto const& rel : candidates)
         if (std::filesystem::is_regular_file(projectRoot / rel, ec)) return rel;
-    // None on disk: hand back the conventional first candidate so the caller's
+    // None is written: one the package's build program wrote under the conventional file name (SPEC-008).
+    if (manifest.lib.path.empty())
+        for (auto const& generated : manifest.buildConfig.generatedSources)
+            if (std::ranges::any_of(candidates, [&](auto const& rel) { return rel.filename() == generated.filename(); }))
+                return generated;
+    // None at all: hand back the conventional first candidate so the caller's
     // diagnostic names the file it expected rather than nothing at all.
     return candidates.front();
 }

@@ -77,7 +77,7 @@ mcpp 安装工程所依赖的包时，该包的 `install()` 会在环境中收�
 
 | 变量 | 依赖安装期间的取值 |
 |---|---|
-| `MCPP_TARGET` | 本次构建所请求的目标三元组；原生构建时为宿主三元组 |
+| `MCPP_TARGET` | 本次构建所请求的目标三元组；未请求目标时为工具链自己的目标，或宿主三元组 |
 | `MCPP_TARGET_OS`、`MCPP_TARGET_ARCH`、`MCPP_TARGET_ENV` | 该三元组的各段 |
 | `MCPP_COMPILER`、`MCPP_CXX_STDLIB` | 空 |
 
@@ -155,6 +155,10 @@ url = "/work/xim-pkgindex"      # a checkout of the branch
 ```
        Index xim -> /work/xim-pkgindex ([index.repos.xim] in config.toml)
 ```
+
+已从别处读取过该索引的 home，在刷新之前仍持有原来的数据，该行以
+``, read from the next `mcpp index update` on`` 结尾*（2026.12.26.1+；此前没有
+说明）*。
 
 从该索引安装时，`Provisioning` 旁边会重复这一行。删去这张表后，下一条
 命令会恢复 registry 原先的条目，除非该条目在 mcpp 写入之后被改动过。

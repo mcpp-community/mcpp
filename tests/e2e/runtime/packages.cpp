@@ -448,7 +448,7 @@ int main() {
         s::project prog(tmp / "prog", {{"mcpp.toml", "[package]\nname    = \"prog\"\nversion = \"0.1.0\"\n[targets.prog]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n[target.'cfg(os = \"linux\")'.targets.prog]\nlinkage = \"shared\"\n"},
                                        {"src/main.cpp", "int main() { return 0; }\n"}});
         expect(fatal(!build("prog"))) << "F: a row gave a program target a default link form: " << log("prog");
-        expect(fatal(e2e::contains(log("prog"), "is a program target, which has no link form"))) << "F: program refusal wording: " << log("prog");
+        expect(fatal(e2e::contains(log("prog"), "a program states `static`"))) << "F: program refusal wording: " << log("prog");
     };
 
     "702 a static package under a shared library is linked into it"_test[s::unix_shell][s::python3] = [] {

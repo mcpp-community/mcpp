@@ -84,17 +84,8 @@ bool same_file(const fs::path& a, const fs::path& b) {
 
 // This engine as it is started: its program, and the image that program runs
 // where this mcpp is an ok image started by a runner.
-struct Running {
-    fs::path program;
-    fs::path image;
-};
-Running running() {
-    const auto command = mcpp::invocation::self_command();
-    Running r;
-    if (!command.empty()) r.program = command.front();
-    if (command.size() > 1) r.image = command[1];
-    return r;
-}
+using Running = mcpp::invocation::Started;
+Running running() { return mcpp::invocation::started(); }
 
 // Beside the runner of an engine that is an image: the image, as `mcpp` with its
 // own extension.

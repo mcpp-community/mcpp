@@ -48,11 +48,8 @@ namespace mcpp::build {
 // convention was cancelled by it, and `mcpp pack --linkage static` compiled the
 // musl target with the machine's llvm against glibc's headers.
 bool graph_supplies_system(const PrepareState& state) {
-    const auto targetTriple = mcpp::toolchain::triple::parse(
-        state.overrides.target_triple.empty() ? mcpp::toolchain::triple::host_triple().str()
-                                              : state.overrides.target_triple);
-    const bool targetHasNoSystem = targetTriple
-        && (targetTriple->is_freestanding() || targetTriple->loader_supplies_os());
+    const auto target = target_of(state);
+    const bool targetHasNoSystem = target.is_freestanding() || target.loader_supplies_os();
     auto supplies_system = [&](const std::string& entry) {
         auto cap = mcpp::targetside::parse_capability(entry);
         if (!cap || !*cap) return false;

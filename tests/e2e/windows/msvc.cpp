@@ -466,6 +466,47 @@ int main() { f(); }
         expect(fatal(!std::regex_search(out, std::regex("xim:msvc@system|msvc@system.*not found in the", std::regex::icase)))) << "msvc@system was looked up as a package: " << out;
     };
 
+    "1138 a toolset of this machine builds the build programs of its own target"_test[s::windows][s::msvc][s::x86_64_host] = [] {
+        // Naming the target a build is for anyway changes nothing, with the machine's own cl.exe too (A), and a version
+        // the machine has is used where it is for the build programs as for the build (B). A was refused as a cross
+        // build without a host toolchain, B looked for the version in the index.
+        const s::options home{.where = s::home::registry};
+        const std::string target = "x86_64-windows-msvc";
+        s::project p{{"mcpp.toml", "[package]\nname    = \"own\"\nversion = \"0.1.0\"\n"},
+                     {"build.mcpp", "#include <cstdio>\nint main() { std::puts(\"mcpp:cfg=OF_THE_PROGRAM\"); }\n"},
+                     {"src/main.cpp", "#ifndef OF_THE_PROGRAM\n#error the build program did not run\n#endif\nint main() { return 0; }\n"}};
+        auto r = p.mcpp({"build", "--target", target, "--toolchain", "msvc"}, home);
+        expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r);
+        std::smatch toolset;
+        const auto said = s::text(r);
+        expect(fatal(std::regex_search(said, toolset, std::regex(R"(MSVC[\\/]([0-9.]+)[\\/]bin)")))) << said;
+        p.remove("target");
+        r = p.mcpp({"build", "--target", target, "--toolchain", "msvc@" + toolset[1].str()}, home);
+        expect(fatal(e2e::succeeded(r))) << "B: " << s::text(r);
+        expect(!e2e::contains(s::text(r), "Downloading")) << "B: an installed toolset was fetched: " << s::text(r);
+    };
+
+    "1131 a word cl.exe and link.exe ignore is said with the key that states the same"_test[s::windows][s::msvc][s::x86_64_host] = [] {
+        // They go on without the library such a word named (LNK4044), so the link fails and says nothing of the cause:
+        // the build names the word, the package and the key (A). Stated by that key the library is linked, and nothing
+        // is said (B). In both the C level a package declares is asked of cl.exe, whose default mode has no `_Generic`.
+        const s::options home{.where = s::home::registry};
+        const std::string package = "[package]\nname    = \"own\"\nversion = \"0.1.0\"\n\n[build]\nc_standard = \"c11\"\n";
+        s::project p{{"mcpp.toml", package + "ldflags = [\"-lws2_32\"]\n"},
+                     {"src/number.c", "int number(void) { return _Generic(1, int: 4, default: 5); }\n"},
+                     {"src/main.cpp", "extern \"C\" __declspec(dllimport) int __stdcall WSACleanup(void);\nextern \"C\" int number(void);\n"
+                                      "int main() { WSACleanup(); return number() == 4 ? 0 : 1; }\n"}};
+        auto r = p.mcpp({"build", "--toolchain", "msvc"}, home);
+        const auto said = s::text(r);
+        expect(!e2e::succeeded(r)) << "A: the library was linked: " << said;
+        expect(e2e::contains(said, "cl.exe and link.exe ignore `-lws2_32` in the flags of own")) << "A: " << said;
+        expect(e2e::contains(said, "[runtime] libraries = [\"ws2_32\"]")) << "A: " << said;
+        p.write("mcpp.toml", package + "\n[runtime]\nlibraries = [\"ws2_32\"]\n");
+        r = p.mcpp({"run", "--toolchain", "msvc"}, home);
+        expect(fatal(e2e::succeeded(r))) << "B: " << s::text(r);
+        expect(!e2e::contains(s::text(r), "ignore `")) << "B: " << s::text(r);
+    };
+
     "1023 msvc objects carry their own debug information"_test[s::msvc] = [] {
         // A dev build writes /Z7 debug information into each object, not /Zi /FS into one PDB
         // through mspdbsrv.exe, which retired under concurrent compiles (C1090); a shared-PDB word
@@ -492,6 +533,36 @@ int main() { f(); }
         expect(fatal(failed(r))) << "[build] cxxflags = [\"/Zi\"] built on cl.exe: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "mspdbsrv") && e2e::contains(s::text(r), "/Z7"))) << "the refusal does not say why /Zi is refused and what to write: " << s::text(r);
         expect(fatal(!e2e::contains(s::text(r), "Compiling"))) << "the refusal came after compiling began: " << s::text(r);
+    };
+    "a declared C level reaches cl.exe, and a word of the GNU drivers is named with its spelling"_test[s::msvc] = [] {
+        // mcpp#1131 items 4 to 6. A the C11 level a package declares compiles `_Generic` and `_Static_assert`,
+        // and the POSIX names of the Windows C library stay declared (undeclared, `strdup` returns an int and
+        // the program ends in the middle of its line); B `-include` and `-l` are named with what states the
+        // same, which C builds and links.
+        s::project p{{"mcpp.toml", ""},
+                     {"src/main.c", "#include <stdio.h>\n#include <string.h>\n#ifdef SOCKETS\nint __stdcall WSACleanup(void);\nstruct pair { int a; int b; };\n#endif\n"
+                                    "_Static_assert(sizeof(int) == 4, \"the size of an int\");\n"
+                                    "int main(void) {\n    char* text = strdup(_Generic(1, int: \"eleven\", default: \"other\"));\n"
+                                    "#ifdef SOCKETS\n    if (WSACleanup() == 0 || offsetof(struct pair, b) != 4) return 2;\n#endif\n"
+                                    "    return printf(\"level: %s %ld\\n\", text, (long)__STDC_VERSION__) < 0;\n}\n"}};
+        const auto manifest = [&](std::string_view more) {
+            p.write("mcpp.toml", std::format("[package]\nname    = \"level\"\nversion = \"0.1.0\"\n\n[toolchain]\nwindows = \"msvc@system\"\n\n[targets.level]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n[build]\nc_standard = \"c11\"\n{}", more));
+        };
+        manifest("");
+        auto r = p.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r);
+        expect(fatal(e2e::contains(r.out, "level: eleven 201112"))) << "A: " << s::text(r);
+
+        manifest("cflags = [\"-DSOCKETS\", \"-include\", \"stddef.h\"]\nldflags = [\"-lws2_32\"]\n");
+        r = p.mcpp({"build"});
+        expect(fatal(failed(r))) << "B: the program built without its library: " << s::text(r);
+        for (const auto* said : {"cl.exe and link.exe ignore `-include stddef.h`, `-lws2_32` in the flags of level", "\"/FIstddef.h\"", "[runtime] libraries = [\"ws2_32\"]"})
+            expect(e2e::contains(s::text(r), said)) << "B: not said: " << said << "\n" << s::text(r);
+
+        manifest("cflags = [\"-DSOCKETS\"]\n\n[target.'cfg(compiler = \"msvc\")'.build]\ncflags = [\"/FIstddef.h\"]\n\n[runtime]\nlibraries = [\"ws2_32\"]\n");
+        r = p.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << "C: " << s::text(r);
+        expect(e2e::contains(r.out, "level: eleven 201112") && s::lacks(s::text(r), "ignore `")) << "C: " << s::text(r);
     };
     "970 msvc reads what a compile read and what it wrote in any language and code page"_test[s::msvc] = [] {
         // mcpp#970 (design 2026-11-19 §20): the headers a compile read come from cl.exe's

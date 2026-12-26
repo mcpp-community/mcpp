@@ -97,7 +97,7 @@ jobs:
           # A bare `git clone` here fails the whole job on a runner DNS
           # hiccup. The policy lives in .github/tools/git_clone_retry.sh —
           # but this job checks the repository out LAST ON PURPOSE (a
-          # `.xlings.json` in the workspace re-points where `xlings install`
+          # `xlings.toml` in the workspace re-points where `xlings install`
           # writes, so an early checkout silently changes what the
           # fresh-install steps above are testing). The helper therefore does
           # not exist on disk yet, and the retry is spelled inline. Same
@@ -152,7 +152,7 @@ jobs:
           git fetch -q --depth 1 origin "$ref"
           git checkout -q FETCH_HEAD
           echo "self-hosting $repo @ $ref"
-          # The clone's .xlings.json declares `workspace.mcpp` — the BOOTSTRAP
+          # The clone's xlings.toml declares `mcpp` — the BOOTSTRAP
           # pin, hand-maintained and deliberately lagging the newest release.
           # It is scoped to the working directory and beats anything installed,
           # so every `mcpp` below resolved the bootstrap version, which the
@@ -168,7 +168,7 @@ jobs:
           # has no standing in that question. install_released_mcpp.sh removes
           # it for exactly this reason on the x86_64 legs (its point 1); this
           # leg was written separately and never got it.
-          rm -f .xlings.json
+          rm -f xlings.toml
           mcpp self config --mirror GLOBAL 2>/dev/null || true
           # Two compiles at a time: the runner (4 vCPU, 16 GB) received a
           # shutdown signal twice at 656/689, with four of the engine's largest
@@ -230,8 +230,8 @@ jobs:
 
       # ── PR regression gate ────────────────────────────────────────────────
       # Everything above is the fresh-install charter: it must run exactly as a
-      # new user's machine does. Check out only NOW — this repo's .xlings.json
-      # declares an `mcpp` WORKSPACE pin, so with the checkout present in
+      # new user's machine does. Check out only NOW — this repo's xlings.toml
+      # declares an `mcpp` pin of the project, so with the checkout present in
       # $GITHUB_WORKSPACE `xlings install mcpp` installs workspace-scoped
       # instead of globally: the steps above would silently validate the pinned
       # version rather than the freshly published one, and bare `mcpp` stops
@@ -251,7 +251,7 @@ jobs:
           # runner. Obeying the pin here does not select an older builder — it
           # selects one that does not exist. Same removal as the self-host step
           # above, same reason as install_released_mcpp.sh point 1.
-          rm -f .xlings.json
+          rm -f xlings.toml
           # Two compiles at a time, for the reason of the self-host step above.
           self=$(MCPP_JOBS=2 bash "$GITHUB_WORKSPACE/.github/tools/built_artifact.sh" mcpp mcpp --target aarch64-linux-musl)
           test -x "$self"

@@ -319,6 +319,36 @@ mcpplibs.os = { version = "0.4.4", override = true }
   the projects that use it, and `mcpp publish` refuses the pin in a library:
   a range leaves the choice to the project.
 
+### A dependency taken prebuilt: `try-prebuilt` *(2026.12.26.1+)*
+
+```toml
+[dependencies]
+grpc.grpc = { version = "1.83.0", try-prebuilt = true }
+foolib    = { version = "2.1.0", try-prebuilt = true }
+```
+
+mcpp resolves the project as it does without the key, so the lock file, the features and the versions are
+the same. Then, for each package the key covers whose index entry names a library package
+(`mcpp_prebuilt`), it fetches that package, checks it against what was resolved, and links it instead of
+compiling the sources. The key on a dependency covers the packages it needs; a value written on one of them
+(`try-prebuilt = false`) is that package's own. A `path` or `git` dependency has no index entry to name a
+library package: its line says so, and the index packages it needs are still tried. One whose manifest states
+`[distribution]` is a library package already and has no line.
+
+The build says what it did, one line per package it tried:
+
+```
+    Prebuilt grpc 1.83.0  native, libstdc++; with 6 it needs
+      Source foolib 2.1.0  the prebuilt has no feature 'xds'
+```
+
+A package is built from source when its library package does not serve this build: it was made from
+another archive, lacks a feature, was made with another version of a C++ dependency, or this build patches
+it or writes another macro on it; when this build takes a program of it (`tools = ["protoc"]`), which only
+its source gives; when its libraries need more than this toolchain has (a newer libstdc++,
+glibc or CRT) or have no leg for the target; and offline when it is not in the store. The same facts are in
+`mcpp why` and `mcpp why features --format json`. An mcpp before 2026.12.26.1 warns about the key and builds from source.
+
 ### The identity of a `path` or `git` dependency (mcpp 2026.9.14.2+)
 
 A `path` or `git` dependency is the package its manifest declares, whatever key
@@ -854,6 +884,11 @@ updater = { path = "../updater", artifacts = ["updater"] }
   `--target x86_64-linux-musl` it is a musl program.
 - None of the dependency's code is linked into the consumer through this edge.
   A package also reached through an ordinary edge is linked as usual.
+- The program links as its own package states: with the packages it depends on
+  and those that meet its `requires`, whoever chose them, and with their link
+  flags. The consumer's own `ldflags` do not reach it. A program that has to
+  start without the system's loader states `linkage = "static"` on its target
+  ([04](04-mcpp-toml.md)).
 - An action of the consumer's build program names the program with
   `${mcpp.artifact:updater/updater}`, in its arguments and its inputs; a name
   that matches no `artifacts` entry fails planning and names the placeholder.

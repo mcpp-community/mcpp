@@ -53,6 +53,7 @@ import mcpp.build.runtime_validation;  // declared artifact -> identity verdict
 import mcpp.build.cache_key;
 import mcpp.build.graph_engine;
 import mcpp.pack.abi_tag;      // the tag a prebuilt dependency is checked against
+import mcpp.build.linked_files;
 import mcpp.pack.prebuilt;     // …and the check itself
 import mcpp.pack.stage_tree;   // where `${mcpp.stage_dir}` points, and its manifest
 import mcpp.build.build_program;
@@ -96,6 +97,57 @@ namespace mcpp::build {
 
 static void step13_report_packages(PrepareState& state, BuildContext& ctx);
 
+
+// The shared libraries the plan links for a package, and those in a directory
+// a package states for its run time.
+static std::vector<std::string> supplied_libraries(const PrepareState& state,
+                                                   const mcpp::build::BuildPlan& plan) {
+    std::set<std::string> names, layers;
+    std::vector<mcpp::modgraph::PackageRoot> others;
+    for (std::size_t i = 0; i < state.packages.size(); ++i) {
+        if (std::ranges::contains(state.layerProviderIndices, i))
+            layers.insert(mcpp::build::qualified_package_name(state.packages[i].manifest));
+        else
+            others.push_back(state.packages[i]);
+    }
+    for (auto const& lu : plan.linkUnits)
+        if (lu.kind == mcpp::build::LinkUnit::SharedLibrary && !layers.contains(lu.package))
+            names.insert(lu.soname.empty() ? lu.output.filename().string() : lu.soname);
+    std::error_code ec;
+    for (auto const& dir : mcpp::build::resolve_runtime_contract(others).linkIntent.runtimeSearchDirs)
+        for (auto const& entry : std::filesystem::directory_iterator(dir, ec))
+            if (auto name = mcpp::modgraph::try_narrow(entry.path().filename())) names.insert(std::move(*name));
+    names.erase(plan.builtRuntime.sharedName);
+    return {names.begin(), names.end()};
+}
+
+// The dependency of the root `BuildOverrides::subject_name` names.
+static std::optional<mcpp::build::SubjectDependency> subject_dependency(const PrepareState& state) {
+    auto const& name = state.overrides.subject_name;
+    if (name.empty()) return std::nullopt;
+    auto spelled = [](std::string const& ns) {
+        return ns == mcpp::pm::kDefaultNamespace ? std::string{} : ns;
+    };
+    for (auto const& [key, record] : state.resolved) {
+        if (!key.scope.empty() || key.shortName != name || record.source != "version"
+            || spelled(key.ns) != spelled(state.overrides.subject_namespace)
+            || record.depIndex >= state.dep_manifests.size())
+            continue;
+        auto const& manifest = *state.dep_manifests[record.depIndex];
+        mcpp::build::SubjectDependency out{
+            .root     = state.packages[record.depIndex + 1].root,
+            .manifest = manifest.beforeConditionalMerge
+                            ? manifest.beforeConditionalMerge
+                            : std::make_shared<const mcpp::manifest::Manifest>(manifest),
+            .version  = record.version,
+        };
+        if (auto it = state.entryDigests.find({key.ns, key.shortName, record.version});
+            it != state.entryDigests.end())
+            out.sha256 = it->second;
+        return out;
+    }
+    return std::nullopt;
+}
 
 static std::expected<void, std::string> step13_source_packages(PrepareState& state, BuildContext& ctx) {
     {
@@ -181,6 +233,12 @@ static std::expected<void, std::string> step13_source_packages(PrepareState& sta
             if (!recorded(normalized))
                 roots.push_back(rootOf(i, std::move(normalized)));
         }
+        // What was read and is no package of the graph.
+        for (auto const& read : state.readPackages) {
+            auto normalized = read.lexically_normal();
+            if (!mcpp::build::path_is_under_any(normalized, owned) && !recorded(normalized))
+                roots.push_back({std::move(normalized), {}, {}});
+        }
         // A workspace plan's members are its projects: their trees are what
         // the fast path sweeps, the workspace's own package included.
         if (state.workspacePlan())
@@ -208,6 +266,7 @@ static std::expected<void, std::string> step13_source_packages(PrepareState& sta
                     .root = pkg.root,
                     .productDir = pkg.memberProducts,
                     .manifest = pkg.manifest,
+                    .published = published_usage(state, i),
                 });
                 break;
             }
@@ -369,6 +428,7 @@ static std::expected<void, std::string> step13_runner_and_xlings(PrepareState& s
 }
 
 static std::expected<void, std::string> step13_prebuilt_check(PrepareState& state, BuildContext& ctx) {
+    if (auto r = step13_image_compilers(state); !r) return r;
     // ─── Prebuilt dependencies: check before planning to link them ─────
     //
     // Here rather than at each place a dependency manifest is loaded, because
@@ -396,6 +456,7 @@ static std::expected<void, std::string> step13_prebuilt_check(PrepareState& stat
         // which is correct, and is why a descriptor lists its CPU-only variant
         // first: the first accepted artifact wins.
         currentTag.accel = mcpp::pack::parse_accel(state.resolvedAccel());
+        const auto values = present_values(state);
         for (std::size_t i = 1; i < state.packages.size(); ++i) {
             auto const& pkg = state.packages[i];
             if (!mcpp::pack::is_distribution_package(pkg.manifest)) continue;
@@ -403,12 +464,78 @@ static std::expected<void, std::string> step13_prebuilt_check(PrepareState& stat
                 .packageRoot  = pkg.root,
                 .packageLabel = mcpp::manifest::package_id(pkg.manifest.package).canonical(),
                 .current      = currentTag,
+                .linked       = mcpp::build::linked_files(pkg.manifest, pkg.root),
+                .values       = &values,
             };
-            if (auto ok = mcpp::pack::check_prebuilt(pkg.manifest, chk); !ok)
-                return std::unexpected(ok.error());
+            if (auto ok = mcpp::pack::check_prebuilt(pkg.manifest, chk); !ok) {
+                const auto why = state.interfaceRefusals.find(i);
+                return std::unexpected(why == state.interfaceRefusals.end() ? ok.error()
+                    : std::format("{}\n  Its images do not serve this build: {}.", ok.error(), why->second));
+            }
         }
     }
     return {};
+}
+
+// A PACKAGE OF BOTH FORMS keeps each leg's shared library in the `shared/` of the
+// leg's directory, where its static one is not (SPEC-014 §4.8), and its link
+// statements name the static one. Its shared form is the same statements with
+// that directory and the shared library's name: what a distribution package
+// states is relative to its root.
+static void step13_link_shared_form(PrepareState& state, std::size_t i) {
+    auto& pkg = state.packages[i];
+    auto const& artifacts = pkg.manifest.runtimeConfig.artifacts;
+    std::map<std::string, std::filesystem::path> legs;   // "lib/<dir>" -> its shared library
+    for (auto const& a : artifacts)
+        if (a.role == "shared-library" && a.path.parent_path().filename() == "shared")
+            legs.emplace(a.path.parent_path().parent_path().generic_string(), a.path);
+    // The shared library of the leg this build links whose static one `-l<name>` finds.
+    const auto stated = pkg.manifest.runtimeConfig.linkIntent.linkLibraryDirs;
+    auto shared_of = [&](const std::string& name) -> std::filesystem::path {
+        for (auto const& a : artifacts) {
+            if (a.role != "static-library"
+                || (mcpp::build::library_stem(a.path) != name && a.path.stem().string() != name)) continue;
+            const auto leg = legs.find(a.path.parent_path().generic_string());
+            if (leg != legs.end() && std::ranges::any_of(stated, [&](auto const& dir) {
+                    return dir.generic_string().ends_with(leg->first); }))
+                return leg->second;
+        }
+        return {};
+    };
+    // `lib/<dir>`, alone or after a root, becomes `lib/<dir>/shared`; a file in
+    // it, the same file in `shared/`; the static library's name, the shared one's.
+    auto moved = [&](std::string s) {
+        if (s.starts_with("-l"))
+            if (const auto file = shared_of(s.substr(2)); !file.empty())
+                return "-l" + mcpp::build::link_word(pkg.root / file);
+        for (auto const& [leg, _] : legs) {
+            const auto at = s.rfind(leg);
+            if (at == std::string::npos) continue;
+            const auto before = std::string_view(s).substr(0, at);
+            if (!(before.empty() || before == "-L" || before.ends_with('/') || before.ends_with(':'))) continue;
+            const auto end = at + leg.size();
+            if (end == s.size()) return s + "/shared";
+            if (s[end] == '/' && s.find('/', end + 1) == std::string::npos)
+                return s.insert(end, "/shared");
+        }
+        return s;
+    };
+    for (auto& flag : pkg.manifest.buildConfig.ldflags) flag = moved(flag);
+    for (auto& library : pkg.manifest.runtimeConfig.linkIntent.libraries) {
+        const auto file = shared_of(library);
+        const auto word = file.empty() ? moved(library) : mcpp::build::link_word(pkg.root / file);
+        library = word.starts_with(':') ? (pkg.root / file).lexically_normal().generic_string() : word;
+    }
+    for (auto& dir : pkg.manifest.runtimeConfig.linkIntent.linkLibraryDirs) dir = moved(dir.generic_string());
+    // The root's link line holds this package's flags already.
+    for (auto& [key, rec] : state.resolved) {
+        if (rec.depIndex + 1 != i) continue;
+        auto pooled = rec.linkFlagsAdded;
+        withdraw_link_flags(state, i);
+        rec.linkFlagsAdded.clear();
+        for (auto& flag : pooled) state.m->buildConfig.ldflags.push_back(rec.linkFlagsAdded.emplace_back(moved(flag)));
+        break;
+    }
 }
 
 static std::expected<void, std::string> step13_link_forms(PrepareState& state, BuildContext& ctx) {
@@ -455,8 +582,20 @@ static std::expected<void, std::string> step13_link_forms(PrepareState& state, B
             if (!answer.note.empty())
                 mcpp::ui::info("Linkage", answer.note);
 
+            // Used by the interface of its images, the images are the library: files
+            // beside the program in the shared form, a part of it otherwise.
+            if (auto used = state.usedImages.find(i); used != state.usedImages.end()) {
+                used->second.beside = answer.linkage == lf::DepLinkage::Shared;
+                mcpp::ui::info("Prebuilt", std::format("{} {}  {} image, {}", state.packages[i].manifest.package.name,
+                    state.packages[i].manifest.package.version, used->second.target.os,
+                    used->second.beside ? "beside the program" : "carried in the program"));
+                continue;
+            }
             if (answer.linkage != lf::DepLinkage::Shared) continue;
-            if (facts.isDistribution) continue;   // nothing here to build
+            if (facts.isDistribution) {   // nothing here to build
+                if (facts.shipsStatic && facts.shipsShared) step13_link_shared_form(state, i);
+                continue;
+            }
             // A package that ALREADY declares a shared target has decided
             // for itself, and its remaining library targets are not part of
             // that decision. Flipping them would change what such a package
@@ -543,6 +682,8 @@ static std::expected<void, std::string> step13_make_plan(PrepareState& state, Bu
     for (std::size_t i = 1; i < state.packages.size(); ++i)
         state.packages[i].linkUsage.ldflags = normalized_dependency_ldflags(
             state.packages[i].root, state.packages[i].manifest.buildConfig.ldflags);
+    const auto heights = link_heights(state);
+    for (std::size_t i = 0; i < heights.size(); ++i) state.packages[i].linkHeight = heights[i];
     // The platform's statement, final: every build program has run.
     step13_platform_statement(state);
     auto planResult = mcpp::build::make_plan(*state.m, *state.tc, state.fp, state.scan.graph, state.report.topoOrder,
@@ -777,10 +918,19 @@ static std::expected<void, std::string> step13_cxx_private_runtime(PrepareState&
     // that already means a private runtime in each shared library for the
     // payload's runtime), and every other case is refused here, before
     // anything compiles. Each build this refuses failed at link before.
-    if (state.resolvedTargetSide.cxx.fromGraph() && state.cxxLayerProviderIndex
-        && *state.cxxLayerProviderIndex < state.packages.size()) {
+    //
+    // A package that supplies the shared form of its run-time leaves nothing
+    // to refuse: the program and the library use one image of it
+    // (`step13_built_runtime`). Where a target has no other C library than the
+    // graph's, that library is the run-time in question, and one with no C++ in
+    // it is as short of it.
+    const auto target = mcpp::toolchain::triple::parse(state.tc->targetTriple);
+    const bool cLibraryToo = target && target->loader_supplies_os() && state.resolvedTargetSide.cAbi.fromGraph();
+    const auto providerIndex = cLibraryToo ? state.cLayerProviderIndex
+        : state.resolvedTargetSide.cxx.fromGraph() ? state.cxxLayerProviderIndex : std::optional<std::size_t>{};
+    if (providerIndex && *providerIndex < state.packages.size() && ctx.plan.builtRuntime.shared.empty()) {
         namespace dist = mcpp::build::dist;
-        auto const& provider = state.packages[*state.cxxLayerProviderIndex].manifest;
+        auto const& provider = state.packages[*providerIndex].manifest;
         const auto providerName = mcpp::build::qualified_package_name(provider);
         auto const& bc = ctx.plan.manifest.buildConfig;
         const auto format = dist::format_for(
@@ -798,11 +948,17 @@ static std::expected<void, std::string> step13_cxx_private_runtime(PrepareState&
         // offered only where a request or the package's default decided.
         struct Refused { std::string name; std::string statedBy; };
         std::vector<Refused> withoutRuntime;
-        const auto runtimeObjects = mcpp::build::package_link_objects(ctx.plan, providerName);
+        auto runtimeObjects = mcpp::build::package_link_objects(ctx.plan, providerName);
+        if (cLibraryToo)
+            for (auto i : state.layerProviderIndices)
+                if (i != *providerIndex)
+                    std::ranges::copy(mcpp::build::package_link_objects(ctx.plan,
+                                          mcpp::build::qualified_package_name(state.packages[i].manifest)),
+                                      std::back_inserter(runtimeObjects));
         for (auto& lu : ctx.plan.linkUnits) {
             if (lu.kind != mcpp::build::LinkUnit::SharedLibrary || !lu.dependencyOwned)
                 continue;
-            if (!mcpp::build::link_unit_holds_cxx(ctx.plan, lu)) continue;
+            if (!cLibraryToo && !mcpp::build::link_unit_holds_cxx(ctx.plan, lu)) continue;
             if (privateCopy) {
                 for (auto const& o : runtimeObjects)
                     if (std::ranges::find(lu.objects, o) == lu.objects.end())
@@ -838,14 +994,33 @@ static std::expected<void, std::string> step13_cxx_private_runtime(PrepareState&
                   "       or give each shared library a private copy of the runtime:\n"
                 : "       Give each shared library a private copy of the runtime:\n";
             refusal::record(refusal::Code::SharedLibraryCxxRuntime);
+            if (auto const& built = ctx.plan.builtRuntime; built.present())
+                return std::unexpected(std::format(
+                    "{} {} linked as a shared library, and '{}' has the run-time of {} in the static "
+                    "form only.\n"
+                    "       The program and the shared library would each hold a C library and a C++ "
+                    "library of their own:\n"
+                    "       memory allocated by one cannot be freed by the other, and an exception does "
+                    "not pass between them.\n"
+                    "{}{}"
+                    "\n"
+                    "           [target.{}.build]\n"
+                    "           cxx_runtime = {{ shared = \"self-contained\" }}",
+                    names, withoutRuntime.size() == 1 ? "is" : "are", built.package,
+                    state.tc->targetTriple, constrained, staticRemedy, state.tc->targetTriple));
+            // The platform names a standard library with a shared form, and this graph builds its own instead.
+            const std::string_view shareRemedy = cLibraryToo && state.platformData.sysroot.set
+                ? "       The platform's own standard library is shared by the program and its libraries: leave out\n"
+                  "       `sysroot = \"source\"`, and any package that supplies the C or the C++ library.\n"
+                : "";
             return std::unexpected(std::format(
-                "{} {} linked as a shared library, and this graph's C++ runtime is "
+                "{} {} linked as a shared library, and this graph's {} is "
                 "the package '{}@{}', whose objects are linked into the program.\n"
-                "       A shared library built here would have no C++ runtime: the "
+                "       A shared library built here would have no {}: the "
                 "package compiles its runtime\n"
                 "       with hidden visibility, so one image cannot use another "
                 "image's copy.\n"
-                "{}{}"
+                "{}{}{}"
                 "\n"
                 "           [build]\n"
                 "           cxx_runtime = {{ shared = \"self-contained\" }}\n"
@@ -855,8 +1030,9 @@ static std::expected<void, std::string> step13_cxx_private_runtime(PrepareState&
                 "       library is not caught by that class in the program, because "
                 "each copy has its own\n"
                 "       type information.",
-                names, withoutRuntime.size() == 1 ? "is" : "are",
-                providerName, provider.package.version, constrained, staticRemedy));
+                names, withoutRuntime.size() == 1 ? "is" : "are", cLibraryToo ? "C library" : "C++ runtime",
+                providerName, provider.package.version, cLibraryToo ? "C library" : "C++ runtime", constrained,
+                shareRemedy, staticRemedy));
         }
     }
     return {};
@@ -869,38 +1045,10 @@ static std::expected<void, std::string> step13_cxx_process_runtime(PrepareState&
     // decision that cannot be delivered stops the build before it compiles.
     {
         namespace dist = mcpp::build::dist;
-        auto const& bc = ctx.plan.manifest.buildConfig;
-        const auto format = dist::format_for(
-            state.tc->targetTriple,
-            (mcpplibs::os::host() == mcpplibs::os::platform::windows) ? dist::Format::Pe
-            : (mcpplibs::os::host() == mcpplibs::os::platform::macos) ? dist::Format::MachO
-                                       : dist::Format::Elf);
-        const dist::CxxSharedLoad load{
-            .program = mcpp::build::image_loads_cxx_shared_library(
-                ctx.plan, mcpp::build::LinkUnit::Binary),
-            .tests   = mcpp::build::image_loads_cxx_shared_library(
-                ctx.plan, mcpp::build::LinkUnit::TestBinary),
-        };
-        // The MSVC-ABI whole-project default (#718, §7.3) — read the same way
-        // flags.cppm does, so the record this check reads and the flags a
-        // build actually emits cannot disagree about which contract an
-        // undeclared row resolved to.
-        const std::optional<dist::Contract> msvcAbiDefault =
-            mcpp::toolchain::is_msvc_target(*state.tc)
-                ? std::optional(dist::msvc_abi_default_contract(
-                      mcpp::toolchain::msvc_wants_static_crt(
-                          bc.linkage, bc.cxxRuntime),
-                      !state.tc->base.msvc.redistDir.empty()))
-                : std::nullopt;
-        const auto contracts = dist::role_contracts(
-            dist::ContractStatement{
-                .cxxRuntime       = bc.cxxRuntime,
-                .cxxRuntimeTests  = bc.cxxRuntimeTests,
-                .cxxRuntimeShared = bc.cxxRuntimeShared,
-                .staticStdlib     = bc.staticStdlib,
-                .msvcAbiDefault   = msvcAbiDefault,
-            },
-            format, load);
+        // The one derivation the link flags read too (`compute_flags`).
+        const auto format    = mcpp::build::target_object_format(ctx.plan.toolchain);
+        const auto load      = mcpp::build::cxx_shared_load_of(ctx.plan);
+        const auto contracts = mcpp::build::role_contracts_of(ctx.plan);
         // A ROW WITHOUT A REDISTRIBUTABLE DIRECTORY CANNOT DELIVER AN
         // EXPLICIT `toolchain-coupled`, AND SAYS SO BEFORE COMPILING.
         //
@@ -948,13 +1096,19 @@ static std::expected<void, std::string> step13_cxx_process_runtime(PrepareState&
         // and the library would load a shared one. The unstated case needs no
         // refusal, because `role_contracts` then gives the program the
         // library's contract.
-        if (auto role = dist::runtime_split(contracts, format, load)) {
+        const dist::CxxSharedLoad own{
+            .program = mcpp::build::image_loads_cxx_shared_library(ctx.plan, mcpp::build::LinkUnit::Binary, false),
+            .tests   = mcpp::build::image_loads_cxx_shared_library(ctx.plan, mcpp::build::LinkUnit::TestBinary, false)};
+        if (auto role = dist::runtime_split(contracts, format, own)) {
             std::string libraries;
             for (auto const& lu : ctx.plan.linkUnits) {
                 if (lu.kind != mcpp::build::LinkUnit::SharedLibrary) continue;
-                if (!mcpp::build::link_unit_holds_cxx(ctx.plan, lu)) continue;
+                if (!ctx.plan.builtRuntime.present() && !mcpp::build::link_unit_holds_cxx(ctx.plan, lu)) continue;
                 libraries += (libraries.empty() ? "'" : ", '") + lu.targetName + "'";
             }
+            if (ctx.plan.builtRuntime.carriedUse)
+                for (auto const& image : ctx.plan.carriedImages)
+                    libraries += (libraries.empty() ? "'" : ", '") + image.filename().string() + "'";
             const bool tests = *role == dist::Role::Test;
             refusal::record(refusal::Code::ProgramCxxRuntimeSplit);
             return std::unexpected(std::format(
@@ -1088,8 +1242,11 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
     ctx.sharedExactPins = state.sharedExactPins;
     if (auto it = state.buildProgramBinaries.find(0); it != state.buildProgramBinaries.end())
         ctx.rootProgramReads = it->second.reads;
+    // A library package may build the root in another form than a plain build
+    // does, and under another name, in the same directory, so its graph is not
+    // replayed either.
     ctx.plan.graphShape = (state.includeDevDeps || !state.extraTargets.empty()
-                           || !state.memberTargets.empty())
+                           || !state.memberTargets.empty() || state.overrides.library_package)
         ? mcpp::build::GraphShape::WithTests
         : mcpp::build::GraphShape::Normal;
     // The device variant an override chose is stamped for the same reason: the
@@ -1122,6 +1279,10 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
     if (ctx.cacheMode == CacheMode::Global) {
         ctx.plan.unitCacheDir = mcpp::home::cache_root() / "unit";
         ctx.plan.immutableRoots = state.storeRoots;
+        for (auto const& p : state.storePayloads)
+            if (p.revision > 0)
+                ctx.plan.payloadRevisions.emplace_back(p.ofToolchain ? std::filesystem::path{} : p.dir,
+                                                       p.name() + revision_suffix(p.revision));
     }
     ctx.plan.memoryThreshold = mcpp::build::schedule::resolve_memory_threshold(
         ctx.manifest, machineMemoryThreshold, [](std::string_view bad) {
@@ -1212,12 +1373,13 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
     if (state.projectEnvironmentInstalled && !artifactRuntime.searchDirs.empty()) {
         const auto& layout = mcpp::provider::layout();
         std::error_code ec;
-        for (auto const& environment : layout.environments(layout.project_home(state.projectIndexRoot())))
-            for (auto const* lib : {"lib64", "lib"})
-                if (const auto dir = (environment / lib).lexically_normal();
-                    std::filesystem::is_directory(dir, ec)
-                    && std::ranges::find(artifactRuntime.searchDirs, dir) == artifactRuntime.searchDirs.end())
-                    artifactRuntime.searchDirs.push_back(dir);
+        for (auto const& held : state.projectIndexReadRoots())
+            for (auto const& environment : layout.environments(layout.project_home(held)))
+                for (auto const* lib : {"lib64", "lib"})
+                    if (const auto dir = (environment / lib).lexically_normal();
+                        std::filesystem::is_directory(dir, ec)
+                        && std::ranges::find(artifactRuntime.searchDirs, dir) == artifactRuntime.searchDirs.end())
+                        artifactRuntime.searchDirs.push_back(dir);
     }
     ctx.plan.runtimeBinding = artifactRuntime;
     mcpp::build::merge_runtime_binding_contract(ctx.plan, artifactRuntime);
@@ -1938,6 +2100,8 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
     ctx.strict      = state.overrides.strict;
     ctx.manifest    = *state.m;
     ctx.defineResolutions = state.defineResolutions;
+    if (!state.packages.empty()) ctx.published = published_usage(state, 0);
+    ctx.subject = subject_dependency(state);
     ctx.mutexGroupResolutions = state.mutexGroupResolutions;
     ctx.tc          = *state.tc;
     ctx.fp          = state.fp;
@@ -2093,6 +2257,10 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
     if (auto r = timed("make plan", [&] { return step13_make_plan(state, ctx); }); !r)
         return std::unexpected(r.error());
     ctx.plan.engine = graphEngine;
+    if (auto r = timed("carried images", [&] { return step13_carried_images(state, ctx); }); !r)
+        return std::unexpected(r.error());
+    if (auto r = timed("run-time form", [&] { return step13_built_runtime(state, ctx); }); !r)
+        return std::unexpected(r.error());
     if (auto r = timed("cxx islands", [&] { return step13_cxx_islands(state, ctx); }); !r)
         return std::unexpected(r.error());
     if (auto r = timed("cxx private runtime", [&] { return step13_cxx_private_runtime(state, ctx); }); !r)
@@ -2122,6 +2290,7 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
     // Last: what the plan used is known only now (the dependency cache's hits).
     if (!state.overrides.describes()) record_build_dir(state, ctx.outputDir, ctx.planStateDir);
 
+    ctx.suppliedLibraries = supplied_libraries(state, ctx.plan);
     ctx.planNotes = std::move(state.planNotes);
     return ctx;
 }
@@ -2253,6 +2422,7 @@ void focus_on_member(BuildContext& ctx) {
         if (g.member == m.name) { swap_link_group(ctx.plan, g); break; }
     ctx.manifest = m.manifest;
     ctx.projectRoot = m.root;
+    ctx.published = m.published;
 }
 
 } // namespace mcpp::build

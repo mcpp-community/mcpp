@@ -391,8 +391,8 @@ mcpp self env --format json
   "homeSource":  "user",
   "homeLocator": "",
   "registry":    "/home/u/.mcpp/registry",
-  "xlingsHome":  "/home/u/.mcpp/registry",
-  "xlingsBinary":"/home/u/.mcpp/registry/bin/xlings",
+  "xlingsHome":  "/home/u/.mcpp/registry",   // or the home of the machine's xlings, where it is reused (25 §5)
+  "xlingsBinary":"",                         // that xlings' program; empty for mcpp's own registry
   "config":      "/home/u/.mcpp/config.toml",
   "buildCache":  "/home/u/.mcpp/build-cache/v1",
   "mcppVersion": "2026.8.8.3",
@@ -409,6 +409,11 @@ On a cold home they report the paths that would be used and `initialized: false`
 `homeSource` names the effective selection (`locator` when redirected, otherwise
 `environment`, `portable`, `user` or `system`); `homeLocator` is empty without a
 redirection. These additive fields do not create any files.
+The provider is decided when a home is initialized: before that `xlingsHome` is
+mcpp's own registry. A configuration that cannot be read, or whose provider
+cannot serve (`provider-unavailable`), leaves `xlingsHome`, `xlingsBinary` and
+`configuredToolchain` empty, and the diagnostic `MCPP_CONFIGURATION_FAILED`
+says why (2026.12.26.1+).
 
 That is why this exists at all: without it a client has to reimplement mcpp's
 home resolution, including the part where the `mcpp` on `PATH` may be an
@@ -616,6 +621,8 @@ mcpp why compat --format json
 mcpp why features --format json      # 2026.11.21.1+
 ```
 
+Every topic of `mcpp why`, in text and in JSON, answers for the build the question states: `--target`,
+`--profile` *(2026.12.26.1+)*, `--features`, `--toolchain`, `--sysroot` and `--platform`.
 Each prepares the build as `mcpp why` does and reports what it recorded; `data`
 carries `status` (`ok` or `refused`) and:
 
@@ -657,7 +664,7 @@ installation, which is located on the machine rather than installed by mcpp. A
 target row is `{target, note, toolchain, pin, status, default}`, and `status` is
 one of `installed` / `available` / `via dependency graph` / `planned`.
 A target row also carries `platform` (2026.10.27.1+): the platform package the
-target table selects for it (`mcpplibs.openkal-platform@0.33.14`), or `null`.
+target table selects for it (`mcpplibs.openkal-platform@0.34.1`), or `null`.
 
 **`toolchain` and `pin` are not the same field twice.** `toolchain` is what
 the row is associated with — the installed payload on an installed row, the
@@ -740,7 +747,7 @@ a program classifying the outcome reads `reason`:
 | `compiler-requirement-conflict` | the graph's required compiler cannot be used here |
 | `tier-planned` | the row exists in the vocabulary; nothing is wired yet |
 | `host-cannot-serve` | no payload here, and no dependency supplied the system |
-| `capability-pin` | the row's toolchain is a capability, not a preference |
+| `capability-pin` | the row's toolchain is a capability, not a preference; also cl.exe, named for a target of another ABI than Windows' MSVC *(2026.12.26.1+)* |
 | `managed-only` | `--managed-only` met a source that is not the ecosystem's: the message names each one and where it was stated *(2026.10.1.3+)* |
 | `payload-override` | an `[xlings.overrides]` entry names a path that does not exist, a version a requirement refuses, or is stated by a dependency *(2026.10.1.3+)* |
 | `payload-request` | a build program asked for a payload no manifest of this build declares `provision = "on-request"`, or asked again in three consecutive runs *(2026.10.1.3+)* |
@@ -773,6 +780,7 @@ a program classifying the outcome reads `reason`:
 | `environment-declaration` | `[xlings] subos = { path }` names a project file of xlings that is not there, cannot be read, or whose lock does not satisfy it; mcpp reads the file and its lock and writes neither *(2026.12.20.1+)* |
 | `package-cycle` | the dependency graph contains a cycle of packages; the message names its edges *(2026.9.16.1+)* |
 | `program-cxx-runtime-split` | a program or test that states a self-contained C++ runtime loads a C++ shared library of the build that couples to a shared one *(2026.9.16.1+)* |
+| `runtime-form-absent` | `cxx_runtime` states the run-time a process holds once, and the target's run-time has the static form only *(2026.12.26.1+)* |
 | `static-package-in-two-images` | a static package several images of the build reach, on a target where an image cannot use another image's copy *(2026.9.16.1+)* |
 | `c-env-unrealisable` | the resolved C library's `[c-abi]` declaration has no known realisation for this target, or the resolved compiler cannot carry one out *(2026.9.18.1+)* |
 | `c-env-verification-mismatch` | the probe compiled with the realised `[c-abi]` configuration disagrees with what was declared *(2026.9.18.1+)* |
@@ -798,6 +806,7 @@ a program classifying the outcome reads `reason`:
 | `not-a-package-of-mcpp-pack` | `mcpp emit xpkg --package` was given an archive that `mcpp pack` did not write *(2026.12.4.1+)* |
 | `package-without-description` | a library package an earlier mcpp wrote carries no mcpp-package.json, which an index entry is written from *(2026.12.4.1+)* |
 | `emit-inside-a-package` | `mcpp emit xpkg` ran in the directory of a library package, which is not a source tree *(2026.12.4.1+)* |
+| `package-name-form` | `mcpp emit xpkg --name` was given a word that names no package in an index *(2026.12.26.1+)* |
 | `package-built-outside-the-ecosystem` | the package was built with a toolchain named by path, whose environment no index entry can supply *(2026.12.4.1+)* |
 | `cps-no-matching-package` | a build program's `mcpp::cps_package` names a package no description in its prefixes matches: none is there, or none is for this build's platform or the requested version *(2026.12.4.1+)* |
 | `cps-components-unstated` | a build program's `mcpp::cps_package` names no component, and the package states no default components *(2026.12.4.1+)* |

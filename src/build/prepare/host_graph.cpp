@@ -53,12 +53,15 @@ import mcpplibs.os.platform;
 import mcpp.home;
 import mcpp.home.files;
 import mcpp.pm.mangle;
+import mcpp.provider.select;
+import mcpp.runtime.binding;
 import mcpp.toolchain.fingerprint;
 import mcpp.toolchain.triple;
 import mcpp.ui;
 import mcpp.version;
 import mcpp.invocation;
 import mcpp.libs.copy;
+import mcpp.libs.entry_sizes;
 
 namespace mcpp::build {
 
@@ -141,34 +144,62 @@ std::string member_name(const PrepareState& state, std::size_t i) {
     return std::format("{}-{}", n, mcpp::toolchain::hash_string(path_text(root)).substr(0, 6));
 }
 
+// The scope of package `i`'s build program (ResolvedKey::scope).
+std::string program_scope_of(const PrepareState& state, std::size_t i);
+
+// WHAT PROGRAM `i` HOLDS IN PLACE OF A PACKAGE OF THIS GRAPH (§21 A1). The edges
+// of a package the target holds are the target's and name the versions the
+// TARGET resolved; a program whose requests one of them does not admit holds
+// another, and its graph compiles that one (`scope_pins`). Read without this,
+// the program's packages were both versions, and one library was refused as two
+// that declare one module (design 2026-12-25, M128).
+std::map<std::size_t, std::size_t> own_versions(const PrepareState& state, std::size_t i) {
+    std::map<std::size_t, std::size_t> out;
+    const auto scope = program_scope_of(state, i);
+    if (scope.empty()) return out;
+    for (auto const& [k, rec] : state.resolved) {
+        auto mine = k;
+        mine.scope = scope;
+        const auto it = state.resolved.find(mine);
+        if (it != state.resolved.end() && it->second.depIndex != rec.depIndex)
+            out[rec.depIndex + 1] = it->second.depIndex + 1;
+    }
+    return out;
+}
+
+std::size_t held(const std::map<std::size_t, std::size_t>& own, std::size_t d) {
+    const auto it = own.find(d);
+    return it == own.end() ? d : it->second;
+}
+
 // The libraries program `i` uses: the providers of a build-program library
 // this package sees, its own `[build-dependencies]` and what a dependency
 // re-exports to it.
 std::vector<std::size_t> program_libraries(const PrepareState& state, std::size_t i) {
-    std::vector<std::size_t> out;
-    if (i < state.provisionGraph.visible.size())
-        for (auto const& pr : state.provisionGraph.visible[i])
-            if (pr.kind == mcpp::build::provisions::Kind::HostModule
-                && pr.provider < state.packages.size()
-                && std::ranges::find(out, pr.provider) == out.end())
-                out.push_back(pr.provider);
-    std::ranges::sort(out);
-    return out;
+    std::set<std::size_t> out;
+    if (i >= state.provisionGraph.visible.size()) return {};
+    const auto own = own_versions(state, i);
+    for (auto const& pr : state.provisionGraph.visible[i])
+        if (pr.kind == mcpp::build::provisions::Kind::HostModule && pr.provider < state.packages.size())
+            out.insert(held(own, pr.provider));
+    return {out.begin(), out.end()};
 }
 
-// Every package below `roots` in this build's graph, over every edge: the
-// packages the build programs' graph will contain.
-std::vector<std::size_t> closure_of(const PrepareState& state, std::vector<std::size_t> roots) {
-    std::set<std::size_t> seen(roots.begin(), roots.end());
-    while (!roots.empty()) {
-        const auto p = roots.back();
-        roots.pop_back();
-        for (auto const& e : state.dependencyEdges)
-            if (e.consumerPackageIndex == p && e.dependencyPackageIndex < state.packages.size()
-                && !e.targetRowOnly
-                && e.matches_mutex_instance(MutexGroupInstance::Build)
-                && seen.insert(e.dependencyPackageIndex).second)
-                roots.push_back(e.dependencyPackageIndex);
+// Every package below the libraries of program `i`, over every edge: the
+// packages of its graph.
+std::vector<std::size_t> program_closure(const PrepareState& state, std::size_t i) {
+    const auto own = own_versions(state, i);
+    auto work = program_libraries(state, i);
+    std::set<std::size_t> seen(work.begin(), work.end());
+    while (!work.empty()) {
+        const auto p = work.back();
+        work.pop_back();
+        for (auto const& e : state.dependencyEdges) {
+            if (e.consumerPackageIndex != p || e.dependencyPackageIndex >= state.packages.size()
+                || e.targetRowOnly || !e.matches_mutex_instance(MutexGroupInstance::Build))
+                continue;
+            if (const auto d = held(own, e.dependencyPackageIndex); seen.insert(d).second) work.push_back(d);
+        }
     }
     return {seen.begin(), seen.end()};
 }
@@ -219,6 +250,9 @@ std::string features_of(const PrepareState& state, std::size_t d) {
 struct HostToolchain {
     std::string spec;
     std::string identity;
+    // What a program is linked against, and the revisions of the payloads that compile it: in each program's identity
+    // and not in the group's name, since a base rewritten in place is the same group, built again in its directory.
+    std::string base;
     // A toolchain named by path, as its table (design 2026-11-27 §3.1.1): the
     // build programs' workspace states it as `[workspace.toolchain]` and the
     // sub-build reads it there, as any project reads its own. A string spec
@@ -252,6 +286,9 @@ std::expected<HostToolchain, std::string> host_toolchain(PrepareState& state) {
     t.spec = state.host_spec_for_build_program();
     t.identity = std::format("{}|{}|{}|{}", t.spec, path_text(host->first),
                              host->second.version, host->second.targetTriple);
+    t.base = mcpp::runtime::base_digest(state.runtimeBindingSnapshot);
+    if (const auto payload = mcpp::provider::payload_holding(host->first))
+        t.base += revision_suffix(mcpp::provider::revision_of(*payload).value_or(0));
     // The table the build's own toolchain was named by, when the build
     // programs use that toolchain: its fields and its programs' stamps are in
     // the driver's identity (local_identity), which keys the programs too.
@@ -308,6 +345,8 @@ std::string tree_content_digest(PrepareState& state, const fs::path& root) {
     return digest;
 }
 
+std::string revision_suffix(int revision) { return revision > 0 ? std::format("+r{}", revision) : std::string{}; }
+
 std::string source_identity_suffix(PrepareState& state, std::size_t pkgIdx) {
     if (pkgIdx == 0 || pkgIdx - 1 >= state.dep_cache_identities.size()) return {};
     const auto& id = state.dep_cache_identities[pkgIdx - 1];
@@ -324,21 +363,26 @@ std::string program_identity(PrepareState& state, std::size_t i, const ProgramSo
                              const HostToolchain& tc) {
     std::string text = std::format("mcpp-build-program-v1\nengine {}\ntoolchain {}\nstandard {}\n",
                                    mcpp::MCPP_VERSION, tc.identity, standard_of(state, i));
+    if (!tc.base.empty()) text += std::format("base {}\n", tc.base);
     text += src.file.empty() ? "program synthesised " + mcpp::toolchain::hash_string(src.synthesised)
                              : "program " + mcpp::toolchain::hash_file(src.file);
     text += '\n';
+    // What the program reads when it runs is its package's payload, which a packaging revision replaces.
+    if (const int r = manifest_of(state, i).package.payloadRevision; r > 0) text += std::format("payload {}\n", revision_suffix(r));
     const auto libs = program_libraries(state, i);
     for (auto d : libs) text += std::format("uses {}\n", qualified(state.packages[d].manifest));
-    for (auto d : closure_of(state, libs)) {
+    for (auto d : program_closure(state, i)) {
         auto const& pkg = state.packages[d];
         const auto* ident = d >= 1 && d - 1 < state.dep_cache_identities.size()
             ? &state.dep_cache_identities[d - 1] : nullptr;
         std::string source = ident ? ident->sourceKind + ":" + ident->sourceRef : "";
         std::string tree;
-        // A tree that can change in place: anything but an index package or
-        // a pinned git checkout (`source_identity_suffix` names the same).
+        // What names its tree beyond that: the content of one that can change
+        // in place, the packaging revision of an index package's payload; a
+        // pinned git checkout is named by its commit.
         if (!ident || (ident->sourceKind != "version" && ident->sourceKind != "git"))
             tree = tree_content_digest(state, pkg.root);
+        else if (ident->sourceKind == "version") tree = revision_suffix(pkg.manifest.package.payloadRevision);
         const auto& f = d < state.buildProgramFeaturesByPackage.size()
             ? state.buildProgramFeaturesByPackage[d] : std::vector<std::string>{};
         text += std::format("package {} {} {} [{}] {}\n", qualified(pkg.manifest),
@@ -397,13 +441,14 @@ std::expected<void, std::string> check_program_imports(PrepareState& state, std:
     // What a library hands on: a dependency on a `reexport = true` edge of its
     // own `[dependencies]` is importable by the programs that use the library,
     // as a `[build-dependencies]` entry it re-exports is (provisions).
+    const auto own = own_versions(state, i);
     for (std::size_t k = 0; k < libs.size(); ++k)
         for (auto const& e : state.dependencyEdges)
             if (e.consumerPackageIndex == libs[k] && !e.buildTable
                 && e.matches_mutex_instance(MutexGroupInstance::Build) && e.reexport
                 && e.dependencyPackageIndex < state.packages.size()
-                && std::ranges::find(libs, e.dependencyPackageIndex) == libs.end())
-                libs.push_back(e.dependencyPackageIndex);
+                && std::ranges::find(libs, held(own, e.dependencyPackageIndex)) == libs.end())
+                libs.push_back(held(own, e.dependencyPackageIndex));
     std::set<std::string> available{"std", "std.compat", "mcpp", "mcpp.core"};
     std::map<std::string, std::size_t> providerOf;
     for (auto d : libs)
@@ -412,7 +457,7 @@ std::expected<void, std::string> check_program_imports(PrepareState& state, std:
             providerOf.emplace(m, d);
         }
     std::set<std::string> prerequisites;
-    for (auto d : closure_of(state, libs))
+    for (auto d : program_closure(state, i))
         if (std::ranges::find(libs, d) == libs.end())
             for (auto const& m : exported_modules(state, d, program_features(state, d)))
                 prerequisites.insert(m);
@@ -506,9 +551,8 @@ std::expected<void, std::string> check_program_imports(PrepareState& state, std:
 // The two package identities and the two interface paths are the content of
 // the refusal: with one name shared they are the only way to tell them apart.
 std::expected<void, std::string> check_module_collisions(const PrepareState& state, std::size_t i) {
-    const auto libs = program_libraries(state, i);
     std::map<std::string, std::pair<std::size_t, fs::path>> seen;
-    for (auto d : closure_of(state, libs)) {
+    for (auto d : program_closure(state, i)) {
         if (engine::is_engine_package(state.packages[d].root)) continue;
         auto const& pkg = state.packages[d];
         std::set<fs::path> files;
@@ -641,8 +685,6 @@ void write_if_changed(const fs::path& file, const std::string& text) {
 
 // The packages one resolution scope holds by version, at their versions.
 std::map<std::string, std::string> scope_pins(const PrepareState& state, std::string_view scope);
-// The scope of package `i`'s build program (ResolvedKey::scope).
-std::string program_scope_of(const PrepareState& state, std::size_t i);
 
 }  // namespace
 
@@ -801,7 +843,7 @@ void write_group(PrepareState& state, const fs::path& dir, const std::vector<Pro
             needsEngine = imports_engine(std::string{std::istreambuf_iterator<char>(in), {}});
         }
         if (!needsEngine)
-            for (auto d : closure_of(state, program_libraries(state, p.index)))
+            for (auto d : program_closure(state, p.index))
                 if (!build_plugin_units(state.packages[d].manifest, state.packages[d].root,
                                         program_features(state, d)).empty()) {
                     needsEngine = true;
@@ -1213,7 +1255,7 @@ std::vector<fs::path> uncovered_reads(PrepareState& state, std::size_t i,
                                       const std::vector<fs::path>& reads) {
     std::vector<fs::path> roots = state.storeRoots;
     roots.push_back(mcpp::home::root());
-    for (auto d : closure_of(state, program_libraries(state, i))) roots.push_back(state.packages[d].root);
+    for (auto d : program_closure(state, i)) roots.push_back(state.packages[d].root);
     std::vector<fs::path> out;
     for (auto const& f : reads)
         if (!path_is_under_any(f, roots)) out.push_back(f);
@@ -1275,6 +1317,59 @@ void notice_header_usage(const HeaderUsage& usage) {
                                "recommended form imports them", who);
         },
         std::format("a module of a path package listed in [build-dependencies] ({})", kDocs));
+}
+
+// Compiles `these` of a group's `programs`, in the graph that holds all of them, and records each.
+std::expected<void, std::string>
+compile_programs(PrepareState& state, const fs::path& dir, const std::vector<Program>& programs,
+                 const std::vector<const Program*>& these, const std::string& standard, const fs::path& enginePackage,
+                 const HostToolchain& tc, const std::map<std::string, std::string>& pins, nlohmann::json& record) {
+    for (auto const* p : these) {
+        warn_reserved_prefixes(state, p->index);
+        if (auto r = check_module_collisions(state, p->index); !r)
+            return std::unexpected(r.error());
+        if (auto r = check_program_imports(state, p->index, p->source); !r)
+            return std::unexpected(r.error());
+    }
+
+    write_group(state, dir, programs, standard, enginePackage, tc, pins);
+    const auto began = std::chrono::steady_clock::now();
+    for (auto const* p : these)
+        mcpp::build::progress::program_compiling(qualified(manifest_of(state, p->index)),
+                                                 p->index == 0 || state.packages[p->index].selectedMember);
+    auto built = build_group(state, dir, programs, these, tc, pins);
+    if (!built) return std::unexpected(built.error());
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - began);
+    for (auto const* p : these) {
+        const auto& made = built->at(p->member);
+        const auto bin = made.binary;
+        // A file gone since the compile keeps an empty stamp: the next
+        // build finds it changed and compiles again.
+        std::vector<ProgramRead> reads;
+        const auto uncovered = uncovered_reads(state, p->index, made.reads);
+        for (auto const& f : uncovered)
+            reads.push_back({f, mcpp::build::unit_cache::stamp_of(f).value_or(mcpp::build::unit_cache::Stamp{})});
+        notice_outside_reads(state, p->index, uncovered);
+        state.buildProgramBinaries[p->index] = {bin, observed_identity(p->identity, reads), took,
+                                                state.hostPlatformRunner, uncovered};
+        place_program_copy(state, p->index, bin);
+        nlohmann::json row;
+        row["identity"] = p->identity;
+        row["reads"]    = reads_json(reads);
+        row["binary"]   = path_text(bin);
+        if (!state.hostPlatformRunner.empty()) row["runner"] = state.hostPlatformRunner;
+        row["package"]  = qualified(manifest_of(state, p->index));
+        row["source"]   = p->source.file.empty() ? std::string("synthesised")
+                                                 : path_text(p->source.file);
+        std::vector<std::string> libs;
+        for (auto d : program_libraries(state, p->index))
+            libs.push_back(qualified(state.packages[d].manifest));
+        row["libraries"] = libs;
+        record[p->member] = std::move(row);
+    }
+    write_if_changed(dir / "programs.json", record.dump(2) + "\n");
+    return {};
 }
 
 }  // namespace
@@ -1352,9 +1447,10 @@ ensure_build_programs(PrepareState& state, const std::vector<std::size_t>& packa
         for (auto const& p : programs) collect_header_usage(state, p.index, p.source, headers);
         for (auto const& p : programs) {
             auto it = record.find(p.member);
+            // A program under its name with nothing in it was linked while the machine stopped (mcpp#1132).
             bool current = it != record.end() && it->is_object()
                 && it->value("identity", std::string{}) == p.identity
-                && fs::exists(it->value("binary", std::string{}), ec);
+                && mcpp::libs::entry_sizes::damaged(dir, std::vector{it->value("binary", std::string{})}).empty();
             // AND WHAT ITS COMPILE READ (§3.2): a header the program includes
             // is no package's, so the prediction above cannot name it.
             auto reads = current ? reads_of_row(*it) : std::nullopt;
@@ -1409,52 +1505,19 @@ ensure_build_programs(PrepareState& state, const std::vector<std::size_t>& packa
             }
             continue;
         }
-        for (auto const* p : stale) {
-            warn_reserved_prefixes(state, p->index);
-            if (auto r = check_module_collisions(state, p->index); !r)
-                return std::unexpected(r.error());
-            if (auto r = check_program_imports(state, p->index, p->source); !r)
-                return std::unexpected(r.error());
-        }
-
-        write_group(state, dir, programs, standard, *enginePackage, *tc, pins);
-        const auto began = std::chrono::steady_clock::now();
-        for (auto const* p : stale)
-            mcpp::build::progress::program_compiling(qualified(manifest_of(state, p->index)),
-                                                     p->index == 0 || state.packages[p->index].selectedMember);
-        auto built = build_group(state, dir, programs, stale, *tc, pins);
-        if (!built) return std::unexpected(built.error());
-        const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - began);
+        auto compile = [&](const std::vector<const Program*>& these) {
+            return compile_programs(state, dir, programs, these, standard, *enginePackage, *tc, pins, record);
+        };
+        if (auto r = compile(stale); !r) return r;
         notice_header_usage(headers);
-        for (auto const* p : stale) {
-            const auto& made = built->at(p->member);
-            const auto bin = made.binary;
-            // A file gone since the compile keeps an empty stamp: the next
-            // build finds it changed and compiles again.
-            std::vector<ProgramRead> reads;
-            const auto uncovered = uncovered_reads(state, p->index, made.reads);
-            for (auto const& f : uncovered)
-                reads.push_back({f, mcpp::build::unit_cache::stamp_of(f).value_or(mcpp::build::unit_cache::Stamp{})});
-            notice_outside_reads(state, p->index, uncovered);
-            state.buildProgramBinaries[p->index] = {bin, observed_identity(p->identity, reads), took,
-                                                    state.hostPlatformRunner, uncovered};
-            place_program_copy(state, p->index, bin);
-            nlohmann::json row;
-            row["identity"] = p->identity;
-            row["reads"]    = reads_json(reads);
-            row["binary"]   = path_text(bin);
-            if (!state.hostPlatformRunner.empty()) row["runner"] = state.hostPlatformRunner;
-            row["package"]  = qualified(manifest_of(state, p->index));
-            row["source"]   = p->source.file.empty() ? std::string("synthesised")
-                                                     : path_text(p->source.file);
-            std::vector<std::string> libs;
-            for (auto d : program_libraries(state, p->index))
-                libs.push_back(qualified(state.packages[d].manifest));
-            row["libraries"] = libs;
-            record[p->member] = std::move(row);
-        }
-        write_if_changed(dir / "programs.json", record.dump(2) + "\n");
+        // A PROGRAM FOUND STANDING MAY BE GONE WITH THE DIRECTORY (mcpp#1136). Which stand is asked before these are
+        // built, and the build that finds its base changed, or that the machine stopped under its last, empties the
+        // directory all of them are in: the ones it took are compiled now, in the directory as it is left.
+        std::vector<const Program*> gone;
+        for (auto const& p : programs)
+            if (!std::ranges::contains(stale, &p) && !fs::exists(state.buildProgramBinaries.at(p.index).path, ec)) gone.push_back(&p);
+        if (gone.empty()) continue;
+        if (auto r = compile(gone); !r) return r;
     }
     return {};
 }

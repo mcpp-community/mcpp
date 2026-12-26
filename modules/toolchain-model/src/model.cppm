@@ -4,6 +4,7 @@ export module mcpp.toolchain.model;
 
 import std;
 export import mcpp.toolchain.base;
+import mcpp.libs.entry_payloads;
 import mcpp.toolchain.platform;
 
 export namespace mcpp::toolchain {
@@ -72,6 +73,13 @@ struct Toolchain {
     // different loader/driver contracts, so the build cache must separate
     // them. Empty keeps compatibility for low-level detector unit tests.
     std::string                         runtimeContractHash;
+    // The part of that snapshot a compiled file is made against (`mcpp::runtime::base_digest`). What the environment
+    // gives a program that runs, the variables and drivers its packages declare, is in the whole and not in this.
+    std::string                         baseDigest;
+    // The payloads its headers and C library come from, where one was packaged again (mcpp#1140): a payload is
+    // replaced under its own path, so what is kept by the paths of a toolchain is kept with these beside it. The
+    // compiler's own is in `driverIdent`.
+    mcpp::libs::entry_payloads::Payloads payloads;
     std::string                         stdlibId;           // "libstdc++"
     std::string                         stdlibVersion;
     std::filesystem::path               stdModuleSource;    // bits/std.cc / std.cppm
@@ -487,6 +495,13 @@ struct BmiTraits {
     // (measured: an inline function of an edited module kept its old value). GCC's mapper names
     // the imports; cl.exe's compiles are not cached.
     std::string_view moduleFileDepsFlag;    // "" | " -fmodule-file-deps" | ""
+    // Added where a BMI is kept for other builds (a package's entry in the shared cache): the BMI
+    // holds the text of the headers its module read. Clang's names a header by its path and opens
+    // it where an importer emits an inline function of it with debug information: "cannot open
+    // file" once the project whose store held the header was gone (mcpp#1131). Measured with
+    // 23.1.3 over <vector>, <map>, <format> and <regex>: 7.6 % more of the BMI's size, and no
+    // difference in time. GCC's names a header for diagnostics alone.
+    std::string_view headerTextFlag;        // "" | " -Xclang -fmodules-embed-all-files" | ""
     // How this compiler is TOLD that a translation unit is a module interface.
     // Emitted UNCONDITIONALLY on every module compile — mcpp never asks
     // "does this driver recognize this extension?".
@@ -812,6 +827,7 @@ BmiTraits bmi_traits(const Toolchain& tc) {
             .moduleOutputPrefix = " -fmodule-output=",
             .bmiSearchPrefix = " -fprebuilt-module-path=",
             .moduleFileDepsFlag = " -fmodule-file-deps",
+            .headerTextFlag = " -Xclang -fmodules-embed-all-files",
             .moduleInterfaceLangFlag = " -x c++-module",
             .moduleImplLangFlag = " -x c++",
             .moduleImplPartitionLangFlag = " -x c++-module",

@@ -45,6 +45,7 @@ export module mcpp.build.tool_store;
 
 import std;
 import nlohmann.json;
+import mcpp.libs.entry_payloads;
 import mcpp.manifest;
 
 export namespace mcpp::build::tool_store {
@@ -93,6 +94,9 @@ struct Key {
     // but a PATH dependency can, and then a change two levels down leaves the
     // tool's direct list untouched.
     std::vector<std::string> upstreamKeys;
+    // Beside the key, not in it (mcpp.libs.entry_payloads): the tool package's
+    // payload, where it was packaged again under its version (mcpp#1140).
+    mcpp::libs::entry_payloads::Payloads payloads;
 };
 
 std::string key_hex(const Key& k);
@@ -134,14 +138,16 @@ bool entry_valid(const std::filesystem::path& entryDir, const Key& k,
 void record_shared_objects(const std::filesystem::path& entryDir,
                            const std::vector<std::string>& names);
 
-// Writes the entry's record. `source` is the tree a `path` package was
+// Writes the entry's record, and before it what each of `programs` holds, by
+// size (`bin/<name>`: the tool and the shared objects published with it).
+// `source` is the tree a `path` package was
 // built from: it becomes a user of the entry and stops being one of the
 // entries of the same package it used under another stamp
 // (`<version>+path.<stamp>`), which are removed when no tree uses them -- a
 // path package's every edit was a new key, and none was ever collected
 // (mcpp#874); another checkout's build may still read one (mcpp#1025).
 void write_entry(const std::filesystem::path& entryDir, const Key& k,
-                 const std::filesystem::path& source = {});
+                 std::span<const std::string> programs, const std::filesystem::path& source = {});
 
 // Marks the entry used now: `mcpp cache` collects by last use, and the
 // record's time is that use (the record's content is the key, compared
@@ -188,6 +194,7 @@ std::string ambiguous_env_var_name(std::string_view packageName, std::string_vie
 module :private;
 
 import mcpp.invocation;
+import mcpp.libs.entry_sizes;
 import mcpp.libs.entry_users;
 import mcpp.toolchain.fingerprint;
 
@@ -265,11 +272,14 @@ void record_shared_objects(const fs::path& entryDir, const std::vector<std::stri
 
 bool entry_valid(const fs::path& entryDir, const Key& k,
                  std::string_view toolName, std::string_view exeSuffix) {
-    std::error_code ec;
-    if (!fs::exists(bin_path(entryDir, toolName, exeSuffix), ec)) return false;
+    // Each program and shared object there, and of the size it was published with: a machine that
+    // stopped then leaves an empty file under its name (mcpp#1132).
+    std::vector<std::string> programs{std::format("bin/{}{}", toolName, exeSuffix)};
     if (std::ifstream so(entryDir / "shared-objects"); so)
         for (std::string name; std::getline(so, name);)
-            if (!name.empty() && !fs::exists(entryDir / "bin" / name, ec)) return false;
+            if (!name.empty()) programs.push_back("bin/" + name);
+    if (!mcpp::libs::entry_sizes::damaged(entryDir, programs).empty()) return false;
+    if (!mcpp::libs::entry_payloads::made_against(entryDir, entryDir / programs.front(), k.payloads)) return false;
     std::ifstream is(entryDir / "entry.json");
     if (!is) return false;
     try {
@@ -284,9 +294,12 @@ bool entry_valid(const fs::path& entryDir, const Key& k,
     }
 }
 
-void write_entry(const fs::path& entryDir, const Key& k, const fs::path& source) {
+void write_entry(const fs::path& entryDir, const Key& k, std::span<const std::string> programs,
+                 const fs::path& source) {
     std::error_code ec;
     fs::create_directories(entryDir, ec);
+    mcpp::libs::entry_sizes::state(entryDir, programs);
+    mcpp::libs::entry_payloads::state(entryDir, k.payloads);
     {
         std::ofstream os(entryDir / "entry.json", std::ios::trunc);
         if (os) os << to_json(k).dump(2) << '\n';

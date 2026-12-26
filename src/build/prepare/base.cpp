@@ -71,6 +71,7 @@ override_value(std::string_view v) {
 
 std::string shown_statement(const tb::Statement& s, const fs::path& relativeTo) {
     if (s.form == tb::Form::Empty) return "\"\" (no prebuilt C library)";
+    if (s.form == tb::Form::Source) return "source (the platform's own packages of the layers)";
     if (s.form != tb::Form::Path) return s.text;
     if (!relativeTo.empty()) {
         std::error_code ec;
@@ -89,6 +90,7 @@ SourceClass class_of(const tb::Statement& s) {
         case tb::Form::Package: return s.text.find('@') != std::string::npos ? SourceClass::Pinned
                                                                              : SourceClass::Managed;
         case tb::Form::Empty:   return SourceClass::Custom;
+        case tb::Form::Source:  return SourceClass::Managed;
         case tb::Form::Default: return SourceClass::Managed;
     }
     return SourceClass::Managed;
@@ -114,6 +116,22 @@ std::string missing_path_message(const mcpp::toolchain::triple::Triple& t, const
         "       To use another one on this machine only: {}=path:<dir>, or\n"
         "       [target.{}] sysroot = {{ path = \"<dir>\" }} in ~/.mcpp/config.toml",
         origin_text(s), t.str(), s.path.string(), target_env_name(t, "SYSROOT"), t.str());
+}
+
+// THE TABLE THAT STATES A BASE FOR THIS TARGET among those written under a
+// selector and not a row's name (`[target.'cfg(os = "openkal")']`): the most
+// specific one the target meets (SPEC-004 §3.1.1). The row's own table is
+// asked before this one.
+template <class Table>
+const std::pair<const std::string, Table>*
+selected_base_table(const cfgpred::Ctx& ctx, const std::map<std::string, Table>& tables) {
+    const std::pair<const std::string, Table>* best = nullptr;
+    for (auto const& entry : tables) {
+        if (!entry.second.sysrootDeclared || !cfgpred::matches(entry.first, ctx)) continue;
+        if (!best || mcpp::manifest::cfg::specificity(entry.first) >= mcpp::manifest::cfg::specificity(best->first))
+            best = &entry;
+    }
+    return best;
 }
 
 } // namespace
@@ -159,13 +177,17 @@ base_statement(PrepareState& state, const mcpp::toolchain::triple::Triple& t) {
         if (auto v = override_value(e ? std::string_view(*e) : std::string_view{}))
             return settle(stamped(std::move(*v), "env", {}, 0, name));
     }
-    // 2. The project: the target row, then the toolchain's own statement.
-    if (auto* e = find_target_entry(*state.m, t); e && e->sysrootDeclared) {
-        auto s = stamped(tb::parse_text(e->sysroot), "manifest", state.m->sourcePath.string(),
-                         e->sysrootLine, std::format("[target.{}].sysroot", key));
-        if (s) s->provides = e->sysrootProvides;
+    // 2. The project: the target row, a selector the target meets, then the
+    //    toolchain's own statement.
+    auto of_project = [&](const mcpp::manifest::TargetEntry& e, std::string_view selector) {
+        auto s = stamped(tb::parse_text(e.sysroot), "manifest", state.m->sourcePath.string(),
+                         e.sysrootLine, std::format("[target.{}].sysroot", selector));
+        if (s) s->provides = e.sysrootProvides;
         return settle(std::move(s));
-    }
+    };
+    if (auto* e = find_target_entry(*state.m, t); e && e->sysrootDeclared) return of_project(*e, key);
+    if (auto* e = selected_base_table(platform_cfg_context(state), state.m->targetOverrides))
+        return of_project(e->second, e->first);
     if (state.localToolchain && !state.localToolchain->sysroot.empty()) {
         auto const& o = state.localToolchainOrigin;
         return settle(stamped(tb::parse_text("path:" + state.localToolchain->sysroot),
@@ -182,16 +204,21 @@ base_statement(PrepareState& state, const mcpp::toolchain::triple::Triple& t) {
                               "mcpp:toolchain=sysroot"));
     }
     // 3. This machine's defaults.
+    auto of_machine = [&](const auto& d, std::string_view selector) {
+        auto s = stamped(tb::parse_text(d.sysroot), "config", d.sysrootFile.string(),
+                         d.sysrootLine, std::format("[target.{}].sysroot", selector));
+        if (s) s->provides = d.sysrootProvides;
+        return settle(std::move(s));
+    };
     if (auto cfg = state.get_cfg(false); cfg) {
         for (auto const& [k, d] : (*cfg)->targetDefaults) {
             if (!d.sysrootDeclared) continue;
             auto kt = mcpp::toolchain::triple::parse(k);
             if (!(kt ? kt->str() == key : k == key)) continue;
-            auto s = stamped(tb::parse_text(d.sysroot), "config", d.sysrootFile.string(),
-                             d.sysrootLine, std::format("[target.{}].sysroot", key));
-            if (s) s->provides = d.sysrootProvides;
-            return settle(std::move(s));
+            return of_machine(d, key);
         }
+        if (auto* e = selected_base_table(platform_cfg_context(state), (*cfg)->targetDefaults))
+            return of_machine(e->second, e->first);
     }
     // 4. The engine's, the more specific first: the `sysroot` of the provider
     //    that serves the identity here (SPEC-016 §3; a platform gives each
@@ -228,6 +255,23 @@ base_statement(PrepareState& state, const mcpp::toolchain::triple::Triple& t) {
         return settle(std::move(s));
     }
     return settle(tb::Statement{});
+}
+
+std::optional<tb::Statement> base_package_stated_for(PrepareState& state, const mcpp::toolchain::triple::Triple& t) {
+    const auto ctx = cfgpred::context_for(t.str());
+    const auto package = [](std::string_view text) -> std::optional<tb::Statement> {
+        auto s = tb::parse_text(text);
+        if (!s || (s->form != tb::Form::Package && s->form != tb::Form::Path)) return std::nullopt;
+        return *s;
+    };
+    if (auto* e = find_target_entry(*state.m, t); e && e->sysrootDeclared) return package(e->sysroot);
+    if (auto* e = selected_base_table(ctx, state.m->targetOverrides)) return package(e->second.sysroot);
+    auto cfg = state.get_cfg(false);
+    if (!cfg) return std::nullopt;
+    for (auto const& [k, d] : (*cfg)->targetDefaults)
+        if (auto kt = mcpp::toolchain::triple::parse(k); d.sysrootDeclared && kt && *kt == t) return package(d.sysroot);
+    if (auto* e = selected_base_table(ctx, (*cfg)->targetDefaults)) return package(e->second.sysroot);
+    return std::nullopt;
 }
 
 const std::string* base_statement_text(PrepareState& state, const mcpp::toolchain::triple::Triple& t) {
@@ -383,6 +427,22 @@ std::expected<void, std::string> step2_resolve_base(PrepareState& state) {
     d.originFile = stmt->originFile;
     d.originLine = stmt->originLine;
     d.originKey  = stmt->originKey;
+
+    // A PACKAGE OF THE GRAPH (`step4b_apply_platform`): it supplies its layers
+    // there, and nothing of it is the driver's. The statement is recorded, and
+    // said where the package is taken: it may give way to the graph's, which it
+    // may have done before this toolchain was resolved.
+    if (row.address == tb::Address::Graph) {
+        d.announce = false;
+        if (!state.graphBaseNotTaken.empty()) {
+            tc.base.form = tb::Form::Default;
+            tc.base.text.clear();
+            d.detail = state.graphBaseNotTaken;
+            d.cls = SourceClass::Managed;
+        }
+        record_source(state, std::move(d));
+        return {};
+    }
 
     // The identity a non-rendered base contributes: its statement and where it
     // was found. The Linux branch below replaces it with a measured one.

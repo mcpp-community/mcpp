@@ -59,10 +59,20 @@ std::optional<std::filesystem::path> which(std::string_view program);
 // The file this program was started from: as an ok image, the image.
 std::filesystem::path self_exe_path();
 
-// What starts this program again, before its own arguments (design 2026-12-18
-// D9): its file; as an ok image started by a runner, the runner and then the
-// image; the runner alone where it carries the image. Absolute.
-std::vector<std::filesystem::path> self_command();
+// The files this program is started from, absolute: the program, and, for an ok
+// image, the runner that runs it and the image; the runner alone where it
+// carries the image (design 2026-12-18 D9).
+struct Started {
+    std::filesystem::path program;
+    std::filesystem::path image;   // empty for a program of the system
+};
+Started started();
+
+// The words that start this program again as `name`, before its own arguments.
+// A runner takes the image and its name by its own words: the entry of an
+// xlings home runs an image under its own name too, and takes a file as its
+// first word for a command of xlings (mcpp#1133).
+std::vector<std::string> self_command(std::string_view name);
 
 // The identifier the system gives this process.
 long process_id();
@@ -193,9 +203,18 @@ std::filesystem::path self_exe_path() {
     return os::env::image().value_or(std::filesystem::path{});
 }
 
-std::vector<std::filesystem::path> self_command() {
-    std::vector<std::filesystem::path> out;
-    for (const auto& word : os::env::self_command()) out.push_back(os::fs::from_utf8(word));
+Started started() {
+    const auto words = os::env::self_command();
+    Started out;
+    if (!words.empty()) out.program = os::fs::from_utf8(words.front());
+    if (words.size() > 1) out.image = os::fs::from_utf8(words[1]);
+    return out;
+}
+
+std::vector<std::string> self_command(std::string_view name) {
+    const auto from = started();
+    std::vector<std::string> out{os::fs::utf8(from.program)};
+    if (!from.image.empty()) out.insert(out.end(), {std::format("--argv0={}", name), "--", os::fs::utf8(from.image)});
     return out;
 }
 

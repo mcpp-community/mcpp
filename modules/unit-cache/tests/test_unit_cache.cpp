@@ -79,6 +79,33 @@ UTest a_compile_is_served_while_what_it_read_holds{"UnitCache/ACompileIsServedWh
     expect(ne(cache.refusal(host), std::string{}));
 }};
 
+UTest an_output_cut_short_is_not_placed{"UnitCache/AnOutputCutShortIsNotPlaced", [] {
+    // A machine that stopped while a compile was kept leaves its object empty under its name (mcpp#1132): the
+    // compile is not served, and the one that runs in its place is kept.
+    Tmp t;
+    const auto store = t.dir / "store", work = t.dir / "work", build = work / "target";
+    write(store / "bin/g++", "compiler");
+    write(work / "src/a.cpp", "int a();");
+    const uc::Unit unit{{(store / "bin/g++").string(), "-MF", "obj/a.o.d", "-c", (work / "src/a.cpp").string(), "-o", "obj/a.o"},
+                        build, "obj/a.o", {}};
+    const auto compile = [&](uc::Cache& cache) {
+        write(build / "obj/a.o", "OBJECT");
+        write(build / "obj/a.o.d", std::format("obj/a.o: {}\n", (work / "src/a.cpp").generic_string()));
+        cache.keep(unit);
+    };
+    uc::Cache cache(t.dir / "cache", {store}, build);
+    compile(cache);
+    expect(fatal(cache.serve(unit)));
+    std::size_t cut = 0;
+    for (const auto& e : fs::recursive_directory_iterator(t.dir / "cache"))
+        if (e.path().filename() == "object") { std::ofstream(e.path(), std::ios::trunc); ++cut; }
+    expect(fatal(eq(cut, std::size_t{1})));
+    expect(!cache.serve(unit)) << "an empty object was placed";
+    compile(cache);
+    expect(cache.serve(unit)) << "the compile that took its place was not kept";
+    expect(eq(read(build / "obj/a.o"), std::string("OBJECT")));
+}};
+
 UTest an_importer_names_a_bmi_by_its_producer{"UnitCache/AnImporterNamesABmiByItsProducer", [] {
     // A GCC BMI is not the same bytes from one compile to the next: the importer's manifest names
     // it by the key of the compile that wrote it, so a BMI written again from the same inputs
@@ -207,4 +234,43 @@ UTest a_racily_new_stamp_is_compared_by_content{"UnitCache/ARacilyNewStampIsComp
     expect(uc::unchanged(f, *s));
     write(f, "abd");
     expect(!uc::unchanged(f, *s));
+}};
+
+// A payload packaged again has other files under its own path (mcpp#1140). A compile that read one of them, one that
+// searches its directory as the system's (which no depfile names), and any compile by a toolchain packaged again is
+// another compile; one that reads none of it is the compile it was.
+UTest a_payload_packaged_again_is_another_input{"UnitCache/APayloadPackagedAgainIsAnotherInput", [] {
+    Tmp t;
+    const auto store = t.dir / "store", work = t.dir / "work", build = work / "target";
+    const auto payload = store / "compat-x-a/1.0";
+    write(store / "bin/g++", "compiler");
+    write(work / "src/a.cpp", "int a();");
+    write(payload / "include/a.h", "#define A 1");
+    const auto unit = [&](std::string_view word) {
+        return uc::Unit{{(store / "bin/g++").string(), std::string(word), (payload / "include").string(), "-MMD", "-MF",
+                         "obj/a.o.d.raw", "-c", (work / "src/a.cpp").string(), "-o", "obj/a.o"}, build, "obj/a.o", {}};
+    };
+    const auto cache = [&](std::vector<uc::Revision> revisions = {}) {
+        return uc::Cache(t.dir / "cache", {store}, build, std::move(revisions));
+    };
+    const auto keep = [&](uc::Cache c, const uc::Unit& u, bool headerNamed) {
+        write(build / "obj/a.o", "OBJECT");
+        write(build / "obj/a.o.d.raw", std::format("obj/a.o: {} {}\n", (work / "src/a.cpp").generic_string(),
+                                                   headerNamed ? (payload / "include/a.h").generic_string() : std::string{}));
+        c.keep(u);
+    };
+    const uc::Revision first{payload, "compat-x-a/1.0+r1"}, second{payload, "compat-x-a/1.0+r2"};
+    const auto plain = unit("-I"), system = unit("-isystem");
+    keep(cache(), plain, true);
+    expect(cache().serve(plain));
+    expect(!cache({first}).serve(plain)) << "a header of the payload it had before was taken for the one it has";
+    expect(cache({{store / "compat-x-b/1.0", "compat-x-b/1.0+r1"}}).serve(plain)) << "another payload is none of its inputs";
+    expect(!cache({{{}, "xim-x-gcc/16.2.0+r1"}}).serve(plain)) << "the toolchain was packaged again";
+    keep(cache({first}), plain, true);
+    expect(cache({first}).serve(plain) && cache().serve(plain)) << "each revision has its own compile";
+    expect(!cache({second}).serve(plain));
+
+    keep(cache(), system, false);
+    expect(cache().serve(system));
+    expect(!cache({first}).serve(system)) << "a directory searched as the system's is named by no depfile";
 }};

@@ -63,7 +63,9 @@ struct BuildProgramEnv {
     // the package store: a `rerun_if_changed_glob` pattern leaving it is
     // refused (#766).
     bool sealedPackage = false;
-    std::string targetTriple;               // resolved canonical triple; "" = host
+    std::string targetTriple;               // the requested target, canonical; "" when the build names none
+    // What a build that names no target is for: its toolchain's own (`toolchain_target'); "" = this machine's.
+    std::string impliedTriple;
     // The provider the selection gave the identity (SPEC-016 §4): `openkal`,
     // `musl-gcc`, `msvc`, ...; "" for the host's own build.
     std::string targetProvider;
@@ -390,6 +392,9 @@ struct BuildProgramEnv {
     std::vector<std::string>  programRunner;
 };
 
+// The key a payload is published under: `<NS>_<NAME>`, or `<NAME>` bare.
+std::string xpkg_env_key(std::string_view ns, std::string_view name);
+
 // The env-var name `hostprogram::xpkg_dir` reads back. One spelling of the
 // sanitizer, shared by both sides — the two drifting apart would make the
 // interface answer "" for a package that is right there.
@@ -397,28 +402,11 @@ struct BuildProgramEnv {
 // The suffix selects the fact: `DIR` (the payload directory), `SOURCE` and
 // `PROGRAM` (where it came from, mcpp#755), read back by `xpkg_source` and
 // `xpkg_program`.
-std::string response_file_body(std::span<const std::string> args, bool gnuQuoting);
-
-// The key a payload is published under: `<NS>_<NAME>`, or `<NAME>` bare.
-std::string xpkg_env_key(std::string_view ns, std::string_view name);
-
 std::string xpkg_env_var(std::string_view ns, std::string_view name,
                                 std::string_view suffix = "DIR");
 
 // What a reader of `xpkg_*` reads when several payloads answer the key (§3.7).
 std::string xpkg_ambiguous_var(std::string_view ns, std::string_view name);
-
-// THE CONTENT OF A RESPONSE FILE CARRYING `args`, one argument per line.
-//
-// Every compiler driver mcpp supports reads `@file`, but not with one grammar:
-// clang and GCC tokenize it the GNU way, where a backslash escapes the next
-// character, and cl and clang-cl tokenize it the Windows way, where a backslash
-// is literal. `gnuQuoting` picks between them -- single quotes, inside which
-// nothing is special, or Windows quoting of whitespace and quotes.
-//
-// Exported because its quoting is the part worth testing, and the command it
-// serves cannot be run on a host whose limit it does not cross.
-std::string response_file_body(std::span<const std::string> args, bool gnuQuoting);
 
 // Does a compiler's output say the program asked for something the bundled
 // `mcpp` module does not have?
@@ -453,8 +441,8 @@ bool mentions_missing_mcpp_api(std::string_view compilerOutput);
 // (#613): `MCPP_COMPILER`, `MCPP_CXX_STDLIB`, `MCPP_TARGET` and its three
 // segments, in that order. One function computes them for both, so a hook and a
 // build program cannot be told different things about one build. Every value is
-// present, and empty when it does not apply; `MCPP_TARGET` is the host triple
-// when `env.targetTriple` is empty.
+// present, and empty when it does not apply; `MCPP_TARGET` of a build that names
+// no target is its toolchain's own, else the host triple.
 std::vector<std::pair<std::string, std::string>>
 install_hook_env(const BuildProgramEnv& env);
 
@@ -578,6 +566,7 @@ import mcpp.toolchain.fingerprint;   // hash_file / hash_string (FNV-1a, 16 hex)
 import mcpp.build.cmdlimits;
 import mcpp.build.unit_cache;       // Stamp: how a recorded file is compared
 import nlohmann.json;                // programs.json, the record of a group's programs
+import mcpp.libs.entry_sizes;
 import mcpp.libs.json_fields;
 import mcpp.build.directives;        // the directive definition table (own module: see its header)
 import mcpp.build.progress;          // the program's line (build progress design 2026-09-29)
@@ -669,53 +658,6 @@ void report_deprecated_readings(std::string_view packageName,
 } // namespace
 
 namespace mcpp::build {
-
-std::string response_file_body(std::span<const std::string> args, bool gnuQuoting) {
-    std::string body;
-    for (auto const& a : args) {
-        if (gnuQuoting) {
-            // GNU TOKENIZATION TREATS A BACKSLASH AS AN ESCAPE, INCLUDING INSIDE
-            // QUOTES -- which is where this differs from a POSIX shell, and where
-            // the first attempt at this function was wrong. A Windows path
-            // written plainly arrives with its separators eaten: clang read
-            // `D:\a\mcpp-plugins\...` back as `D:amcpp-plugins...` and
-            // reported `no such file or directory`, and single-quoting it changed
-            // nothing. Measured with clang 22.1.8: a response file holding
-            // `'-DX=a\b'` yields `X=ab`, and one holding `-DX=a\\b` yields
-            // `X=a\b`. So every backslash is doubled and every quote escaped,
-            // and whitespace is handled by quoting the whole argument.
-            const bool quote = a.find_first_of(" \t") != std::string::npos;
-            if (quote) body.push_back('"');
-            for (char c : a) {
-                if (c == '\\' || c == '"') body.push_back('\\');
-                body.push_back(c);
-            }
-            if (quote) body.push_back('"');
-            body.push_back('\n');
-            continue;
-        }
-        // Windows tokenization (cl, clang-cl): a backslash is literal except
-        // before a quote, so only whitespace and quotes need handling.
-        if (a.find_first_of(" \t\"") == std::string::npos) {
-            body += a;
-            body.push_back('\n');
-            continue;
-        }
-        body.push_back('"');
-        std::size_t slashes = 0;
-        for (char c : a) {
-            if (c == '\\') { ++slashes; body.push_back(c); continue; }
-            if (c == '"') { body.append(slashes, '\\'); body += "\\\""; }
-            else body.push_back(c);
-            slashes = 0;
-        }
-        // A run of backslashes that ends the argument would escape the closing
-        // quote, so it is doubled.
-        body.append(slashes, '\\');
-        body += "\"\n";
-    }
-    return body;
-}
 
 std::string xpkg_env_key(std::string_view ns, std::string_view name) {
     std::string out;
@@ -1166,6 +1108,18 @@ void write_cache(const fs::path& bdir, const fs::path& root,
     dirs::serialize(os, d);
 }
 
+// The sources a program wrote below its output directory and named, as the record spells them. One
+// it wrote into the package's tree is the author's to edit, and is not asked for what it held.
+std::vector<std::string> generated_below(const fs::path& outDir, const Directives& d) {
+    std::vector<std::string> out;
+    if (outDir.empty()) return out;
+    const std::array<std::string, 2> spellings{ outDir.generic_string(), outDir.string() };
+    std::ranges::copy_if(d.at(Slot::Generated), std::back_inserter(out), [&](const std::string& p) {
+        return p.starts_with(spellings[0]) || p.starts_with(spellings[1]);
+    });
+    return out;
+}
+
 // A declared file of the record, as `in` states it.
 struct RecordedInput {
     mcpp::build::unit_cache::Stamp stamp;
@@ -1313,6 +1267,11 @@ std::string cache_stale_reason(const fs::path& root, const fs::path& bdir, Cache
         for (auto const& p : c.directives.at(def.slot))
             if (!fs::exists(abs_against_root(root, p))) return "output " + p;
     }
+    // A source the program wrote into its output directory holds what it wrote: a
+    // machine that stopped then leaves an empty file under its name (mcpp#1132).
+    if (const auto damaged = mcpp::libs::entry_sizes::damaged(bdir, generated_below(outDir, c.directives));
+        !damaged.empty())
+        return "output " + damaged.front();
     // WHAT THE PROGRAM WROTE INTO ITS OUTPUT DIRECTORY AND NAMED: an include
     // directory, a library directory, a file to deploy. A directive that names
     // a path below `MCPP_OUT_DIR` which is no longer there was written by a
@@ -1389,13 +1348,12 @@ std::string synthesised_rule_program_impl(const std::vector<std::string>& module
 std::vector<std::pair<std::string, std::string>>
 install_hook_env(const BuildProgramEnv& env) {
     mcpp::toolchain::triple::Triple t{};
-    std::string target;
-    if (env.targetTriple.empty()) {
+    std::string target = env.targetTriple.empty() ? env.impliedTriple : env.targetTriple;
+    if (target.empty()) {
         t = mcpp::toolchain::triple::host_triple();
         target = t.str();
-    } else {
-        target = env.targetTriple;
-        if (auto p = mcpp::toolchain::triple::parse(env.targetTriple)) t = *p;
+    } else if (auto p = mcpp::toolchain::triple::parse(target)) {
+        t = *p;
     }
     return {
         {"MCPP_COMPILER", env.compilerId},
@@ -1829,6 +1787,7 @@ std::expected<void, std::string> run_build_program_impl(
     // A run kept although it asked for a payload (`PrepareIntent::Describe`) is never
     // cached: replaying it would keep the build from ever asking again.
     if (cacheThisRun) {
+        mcpp::libs::entry_sizes::state(bdir, generated_below(outDir, d));
         write_cache(bdir, root, programHash, compilerHash, ctxHash, contractEnv, d);
         write_contract_keys(bdir, contractEnv);
     }

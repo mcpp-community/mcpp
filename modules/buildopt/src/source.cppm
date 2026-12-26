@@ -38,7 +38,7 @@
 //   - a directive in the purview before the fragment that changes what the
 //     fragment means: `#define`, `#undef`, `#include`, `#pragma`, `#line`, and
 //     any not named below. The conditionals (`#if`, `#ifdef`, `#ifndef`,
-//     `#elif`, `#else`, `#endif`) and `#error`, `#warning` do not: a condition
+//     `#elif`, `#else`, `#endif`), `#embed` and `#error`, `#warning` do not: a condition
 //     only decides which declarations exist, and the implementation unit
 //     receives them from the BMI. A condition that is open at the module
 //     declaration or at the fragment is refused, since the units would not
@@ -74,6 +74,7 @@ struct Units {
     std::string moduleName;          // the module's name
     std::string interfaceUnit;   // the text of the interface unit
     std::string implementation;  // the text of the implementation unit
+    bool embeds = false;         // the source reads a resource: `#embed`, `__has_embed`
 };
 
 // The units a source with a private module fragment is built as. nullopt: the
@@ -138,11 +139,12 @@ std::optional<std::string_view> directive_of(std::string_view line) {
 
 // What a directive does to the fragment's meaning. The conditionals only
 // decide which declarations exist, and the implementation unit receives those
-// from the interface; `#error` and `#warning` are said where they stand.
+// from the interface; `#error` and `#warning` are said where they stand, and
+// `#embed` is the tokens it stands for.
 bool opens_condition(std::string_view w) { return w == "if" || w == "ifdef" || w == "ifndef"; }
 bool leaves_meaning(std::string_view w) {
     return w.empty() || opens_condition(w) || w == "endif" || w == "else" || w == "elif" || w == "elifdef"
-        || w == "elifndef" || w == "error" || w == "warning";
+        || w == "elifndef" || w == "error" || w == "warning" || w == "embed";
 }
 
 std::string line_directive(std::size_t line, std::string_view spelling) {
@@ -295,6 +297,9 @@ private_fragment(std::string_view text, std::string_view spelling, bool conserva
 
     Units units;
     units.moduleName = moduleName;
+    units.embeds = std::ranges::any_of(code, [](const std::string& line) {
+        return directive_of(line) == "embed" || has_word(line, "__has_embed");
+    });
     if (hasBom) units.interfaceUnit += bom;
     // MSVC rejects even a line directive before a global module fragment
     // (C7577). The scanner has blanked comments without moving the tokens.

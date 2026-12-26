@@ -115,7 +115,7 @@ jobs:
           # bootstrap's shim for this repository's own pin, which refuses to
           # run outside the repository, so the release is installed and called
           # by its store path. From a neutral directory, so the repository's
-          # .xlings.json does not select a project scope.
+          # xlings.toml does not select a project scope.
           ( cd "$RUNNER_TEMP" && "$XLINGS_BIN" install mcpp@2026.9.28.1 -y ) > "$RUNNER_TEMP/released-install.log" 2>&1 || true
           REL="$(cygpath -u "$USERPROFILE")/.xlings/data/xpkgs/xim-x-mcpp/2026.9.28.1/bin/mcpp.exe"
           toolchain=""

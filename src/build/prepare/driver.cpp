@@ -262,6 +262,8 @@ prepare_build_pass(bool print_fingerprint,
     if (auto r = refuse_deprecated_readings_under_strict(state); !r) return fail(r.error());
     if (auto r = timed("toolchain", [&] { return phase5_toolchain_after_graph(state); }); !r)
         return fail(r.error());
+    if (auto r = timed("prebuilt", [&] { return phase5b_prebuilt(state); }); !r)
+        return fail(r.error());
     if (auto r = timed("features and host tools", [&] { return phase6_features_and_host_tools(state); }); !r)
         return fail(r.error());
     if (auto r = timed("target side", [&] { return phase9_target_side(state); }); !r)

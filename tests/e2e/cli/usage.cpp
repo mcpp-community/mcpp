@@ -20,7 +20,7 @@ constexpr std::array kVisible{"new", "build", "run", "test", "clean", "search", 
                               "fetch", "index", "why", "resolve", "explain", "pack", "publish", "emit", "xpkg",
                               "toolchain", "cache", "self"};
 constexpr std::array kMore{"version", "stage", "write"};
-constexpr std::array kHidden{"dyndep", "link-output", "platform-step", "place-dlls", "coff-def", "bmi-compile"};
+constexpr std::array kHidden{"dyndep", "link-output", "platform-step", "place-dlls", "coff-def", "carried-files", "bmi-compile"};
 
 std::size_t lines(std::string_view text) { return static_cast<std::size_t>(std::ranges::count(text, '\n')); }
 

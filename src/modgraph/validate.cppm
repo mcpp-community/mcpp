@@ -69,6 +69,10 @@ ValidateReport validate(const Graph&                    g,
                         const std::filesystem::path&    projectRoot)
 {
     ValidateReport r;
+    // The name the scan records on the package's own units: the graph holds every package's.
+    const auto unitsName = manifest.package.namespace_.empty()
+        ? manifest.package.name
+        : manifest.package.namespace_ + "." + manifest.package.name;
 
     // 1. Naming: public packages' exported modules must be prefixed by package name,
     //    and the top-level segment must not be in the forbidden list (for public pkgs).
@@ -99,10 +103,6 @@ ValidateReport validate(const Graph&                    g,
     if (!manifest.modules.exports_.empty()) {
         std::set<std::string> declared(manifest.modules.exports_.begin(),
                                        manifest.modules.exports_.end());
-        // The name the scan records on the package's units.
-        const auto unitsName = manifest.package.namespace_.empty()
-            ? manifest.package.name
-            : manifest.package.namespace_ + "." + manifest.package.name;
         const auto iface = library_interface(g, manifest, projectRoot, unitsName, {});
         for (auto& m : iface.publicModules) {
             if (!declared.contains(m)) {
@@ -157,8 +157,8 @@ ValidateReport validate(const Graph&                    g,
                 if (was_explicit) {
                     r.errors.push_back({lib_root_rel, std::format(
                         "[lib].path '{}' does not exist", lib_root_rel.string())});
-                } else if (std::ranges::any_of(g.units, [](auto const& u) {
-                               return u.provides.has_value();
+                } else if (std::ranges::any_of(g.units, [&](auto const& u) {
+                               return u.packageName == unitsName && u.provides.has_value();
                            })) {
                     // THE PREDICATE ABOVE IS `has_lib_target` — "does this
                     // produce a library" — and the property this warning is
@@ -170,10 +170,11 @@ ValidateReport validate(const Graph&                    g,
                     // is emitted while validating a DEPENDENCY, so one such
                     // package printed it in every consumer's build.
                     //
-                    // A package with no module interface anywhere has no lib
-                    // root by construction. One that has some, but not the
-                    // conventional one, is the case the warning exists for and
-                    // still gets it.
+                    // A package with no module interface of its own has no lib
+                    // root by construction, whatever its dependencies export:
+                    // a plugin, or a library of plain sources that imports
+                    // modules. One that has some, but not the conventional one,
+                    // is the case the warning exists for and still gets it.
                     // SPEC-008 W1 (#734 E6): the consequence is stated,
                     // because the reader of this property is `mcpp pack`,
                     // not this build. The first line keeps its words.

@@ -167,12 +167,14 @@ import mcpp.build.distribution;
 import mcpp.build.flags;
 import mcpp.build.ninja;
 import mcpp.build.plan;
+import mcpp.build.seal;
 import mcpp.build.progress;
 import mcpp.config;
 import mcpp.fetcher.progress;
 import mcpp.manifest;
 import mcpp.pack.stage_tree;
 import mcpp.pack.license;
+import mcpp.pack.carried_runtime;
 import mcpp.pack.dispatch;
 import mcpp.pack.strip;
 import mcpp.runtime.launch_env;
@@ -724,6 +726,64 @@ std::optional<Refusal> member_plan(PackRun& run, GroupJob& g, MemberJob& m) {
     // tree of several is named after the platform. A single file is made per
     // leg and system.
     std::vector<mcpp::pack::LoadedLeg> loadedLegs;
+    std::vector<mcpp::pack::SealedImage> sealedImages;
+    // What each leg's build sealed, so that stripping can seal again.
+    auto collect_sealed = [&](const mcpp::build::BuildPlan& p, std::span<const mcpp::build::LinkUnit> units,
+                              const std::filesystem::path& outputDir, const std::string& leg) {
+        auto at = [&](const std::filesystem::path& file) { return (outputDir / file).lexically_normal(); };
+        for (auto const& lu : units) {
+            auto seal = mcpp::build::seal_of(p, lu);
+            if (seal.empty()) continue;
+            mcpp::pack::SealedImage image{
+                .built    = at(lu.output),
+                .unsealed = at(mcpp::build::link_edge_output(p, lu)),
+                .steps    = std::move(seal.steps),
+                .leg      = leg,
+            };
+            for (auto const& p : seal.needed) image.needed.push_back(at(p).string());
+            sealedImages.push_back(std::move(image));
+        }
+    };
+    collect_sealed(ctx.plan, ctx.plan.linkUnits, ctx.outputDir, {});
+    // The run-time of each leg (SPEC-014 §1.2): the reduced one it carries instead of the built one, or
+    // the package the machine takes it from.
+    std::map<std::filesystem::path, std::filesystem::path> carriedRuntimes;
+    std::map<std::string, std::vector<std::string>> runtimeNeeds;
+    std::vector<std::filesystem::path> machineRuntimes;
+    auto carry_runtime = [&](mcpp::build::BuildContext& c, const std::filesystem::path& program,
+                             const std::string& leg) -> std::expected<void, std::string> {
+        if (c.plan.builtRuntime.sharedName.empty()) return {};
+        if (opts.mode == mcpp::pack::Mode::None) {
+            auto needed = mcpp::pack::runtime_of_machine(c, program);
+            if (!needed) return std::unexpected(needed.error());
+            const auto triple = mcpp::toolchain::triple::parse(leg.empty() ? c.tc.targetTriple : leg);
+            if (!triple || needed->empty()) return {};
+            runtimeNeeds[triple->str()] = { *needed };
+            machineRuntimes.push_back(c.plan.builtRuntime.shared);
+            return {};
+        }
+        // Where the reduced one cannot be made or does not serve, the built one goes, and why is said.
+        auto whole = [&](std::string_view said) -> std::expected<void, std::string> {
+            if (!said.empty())
+                mcpp::diag::degraded("pack/run-time",
+                    std::format("the run-time of {} is carried whole: {}", c.plan.builtRuntime.package, said),
+                    "the package holds parts of the run-time that nothing in it uses");
+            return {};
+        };
+        std::string said;
+        auto reduced = mcpp::pack::reduced_runtime(c, program, said);
+        if (!reduced) return std::unexpected(reduced.error());
+        if (!*reduced) return whole(said);
+        auto be = mcpp::build::make_ninja_backend();
+        if (!be->build((*reduced)->plan, {})) return whole("it did not link again from its static form");
+        auto judged = mcpp::pack::carried_whole(**reduced);
+        if (!judged) return std::unexpected(judged.error());
+        if (*judged) return whole(**judged);
+        auto const& linked = (*reduced)->plan;
+        collect_sealed(linked, linked.linkUnits, linked.outputDir, leg);
+        carriedRuntimes[program.parent_path()] = (*reduced)->image;
+        return {};
+    };
     {
         auto t = mcpp::toolchain::triple::parse(ctx.tc.targetTriple);
         const bool loaded = t && t->loader_supplies_os();
@@ -792,6 +852,9 @@ std::optional<Refusal> member_plan(PackRun& run, GroupJob& g, MemberJob& m) {
                     }
                 if (artifact.empty()) return Refusal{1, about(run, m, std::format(
                     "the {} leg built no '{}'", leg.triple, chosenLu->targetName))};
+                collect_sealed(leg.ctx.plan, leg.ctx.plan.linkUnits, leg.ctx.outputDir, leg.triple);
+                if (auto r = carry_runtime(planned->legs[i].ctx, artifact, leg.triple); !r)
+                    return Refusal{1, about(run, m, r.error())};
                 auto lt = mcpp::toolchain::triple::parse(leg.triple);
                 mcpp::ui::status("Packed leg", leg.triple);
                 loadedLegs.push_back({ leg.triple, lt ? lt->arch : std::string{}, artifact });
@@ -809,7 +872,16 @@ std::optional<Refusal> member_plan(PackRun& run, GroupJob& g, MemberJob& m) {
         ctx.plan.runtimeRequirements, programIsSharedObject);
     if (!plan) return Refusal{1, about(run, m, plan.error().message)};
     plan->platform = ctx.plan.platform;
+    if (plan->targetIsLoaded) {
+        if (auto r = carry_runtime(ctx, mainBinary, {}); !r) return Refusal{1, about(run, m, r.error())};
+        plan->runtimeName = ctx.plan.builtRuntime.sharedName;
+        plan->runtimePackage = ctx.plan.builtRuntime.package;
+        plan->carriedRuntimes = std::move(carriedRuntimes);
+        plan->runtimeNeeds = std::move(runtimeNeeds);
+        plan->machineRuntimes = std::move(machineRuntimes);
+    }
     plan->loadedLegs = std::move(loadedLegs);
+    plan->sealedImages = std::move(sealedImages);
     plan->programStatic = ctx.plan.manifest.buildConfig.linkage == "static";
     plan->linkageName = opts.linkage == mcpp::pack::Linkage::Static ? "static"
                       : opts.linkage == mcpp::pack::Linkage::Shared ? "shared"

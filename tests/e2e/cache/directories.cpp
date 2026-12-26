@@ -159,6 +159,57 @@ E2E directories{"directories", s::home_fixture, [] {
         expect(fatal(before == mtimes())) << "a current directory was rebuilt after clean --stale";
     };
 
+    "a directory the machine stopped under is built from the start, and one whose process was ended is not"_test = [] {
+        // mcpp#1132 (SPEC-011 §5.2). What was written in the seconds before the machine stopped lies
+        // empty under its name after the restart, with a current time, and the graph takes it for up
+        // to date. The statements a build leaves say how it ended: A of another boot, the machine stopped
+        // during it; B `ended` of another boot beside an empty object, in the seconds after it; C the same
+        // with every output whole, and D a statement of this boot, whose process was ended: nothing is
+        // built again.
+        s::project p{{"mcpp.toml", "[package]\nname    = \"stopped\"\nversion = \"0.1.0\"\n"},
+                     {"src/main.cpp", "int answer();\nint main() { return answer() == 42 ? 0 : 1; }\n"},
+                     {"src/answer.cpp", "int answer() { return 42; }\n"}};
+        build_ok(p.mcpp({"build"}), "the first build failed");
+        const auto statements = config_dir(p.dir()) / ".mcpp-running";
+        const auto write = [](const fs::path& file) { std::ofstream(file, std::ios::binary | std::ios::trunc); };
+        const auto left = [&] {
+            std::vector<std::string> found;
+            for (const auto& e : fs::directory_iterator(statements)) found.push_back(e.path().filename().string());
+            return found;
+        };
+        const auto here = left();
+        expect(fatal(here.size() == 1 && here.front().starts_with("ended."))) << "a build that is over leaves its boot: " << names(statements);
+        const auto empty_objects = [&] {
+            const auto objects = s::find_files(config_dir(p.dir()), R"(answer.*\.o(bj)?)");
+            expect(fatal(!objects.empty())) << "no object of src/answer.cpp";
+            for (const auto& o : objects) write(o);
+        };
+        constexpr std::string_view said = "the machine stopped during its last build, and nothing compiled there is reused";
+
+        empty_objects();                                                            // A
+        write(statements / "b00000000-0000-0000-0000-000000000000.1.0");
+        auto r = p.mcpp({"run"});
+        build_ok(r, "A: the build took an empty object for up to date");
+        expect(e2e::contains(s::text(r), said)) << "A: " << s::text(r);
+        expect(left() == here) << "A: the statement of the other boot is left: " << names(statements);
+
+        empty_objects();                                                            // B
+        write(statements / "ended.b00000000-0000-0000-0000-000000000000");
+        r = p.mcpp({"run"});
+        build_ok(r, "B: the build took an empty object for up to date");
+        expect(e2e::contains(s::text(r), said)) << "B: " << s::text(r);
+
+        const auto program = s::newest_file(p.at("target"), s::exe("stopped"));
+        expect(fatal(program.has_value()));
+        const auto linked = fs::last_write_time(*program);
+        write(statements / "ended.b00000000-0000-0000-0000-000000000000");          // C
+        write(statements / (here.front().substr(6) + ".1.0"));                      // D
+        r = p.mcpp({"run"});
+        build_ok(r, "C, D: the build failed");
+        expect(s::lacks(s::text(r), said) && fs::last_write_time(*program) == linked) << "C, D: built again: " << s::text(r);
+        expect(left() == here) << "C, D: a statement is left: " << names(statements);
+    };
+
     "935 two builds of one configuration"_test = [] {
         // mcpp#839: two builds of one configuration at once both succeed (the second waits for
         // the directory's lock), the result record is complete, and two configurations do not
@@ -384,7 +435,7 @@ E2E directories{"directories", s::home_fixture, [] {
         build_ok(r, "the build after the move failed");
         expect(fatal(fs::is_directory(dir) && !fs::exists(zeros))) << "the predecessor was not taken over\n" << names(triple);
         expect(fatal(compiles() == before)) << "taking the predecessor over compiled again\n" << s::read_file(dir / ".ninja_log");
-        // A2: the records an mcpp before 2026.11.13.1 wrote, without `base` and `runtime` lines.
+        // A2: the records an mcpp before 2026.11.13.1 wrote, without `base` lines.
         fs::rename(dir, zeros);
         const auto without = [](const std::string& text, std::string_view key) {
             std::string out;
@@ -394,6 +445,7 @@ E2E directories{"directories", s::home_fixture, [] {
         };
         s::project(zeros, {{"lineage", without(s::read_file(zeros / "lineage"), "base")},
                            {"toolchain", without(s::read_file(zeros / "toolchain"), "runtime")}});
+        fs::remove(zeros / "toolchain.base");
         r = app.mcpp({"build"}, home);
         build_ok(r, "the build after the upgrade failed");
         expect(fatal(fs::is_directory(dir) && !fs::exists(zeros))) << "an earlier mcpp's directory was not taken over\n" << names(triple);
@@ -469,6 +521,37 @@ E2E directories{"directories", s::home_fixture, [] {
         build_ok(r, "the build after an in-place toolchain change failed");
         expect(fatal(e2e::contains(s::text(r), "Replaced"))) << "the replacement in place was not said\n" << s::text(r);
         expect(fatal(fs::is_directory(dir) && trimmed(s::read_file(dir / "fingerprint")) == fingerprint)) << "the directory did not continue under its name\n" << names(triple);
+        // J: `toolchain` is what an earlier mcpp computes and compares whole; the base a compiled file is made
+        // against is beside it. A contract that changed and left the base empties nothing (mcpp#1136).
+        const auto written = s::read_file(dir / "toolchain");
+        expect(fatal(s::has_line(written, "^runtime [0-9a-f]+$") && s::no_line(written, "^base "))) << written;
+        expect(fatal(s::has_line(s::read_file(dir / "toolchain.base"), "^base [0-9a-f]+$"))) << names(dir);
+        const auto built = compiles();
+        // `--print-fingerprint` plans: a build that replays its graph reads no record.
+        const std::vector<std::string> planned{"build", "--print-fingerprint"};
+        std::ofstream(dir / "toolchain", std::ios::binary) << written.substr(0, written.find("runtime ")) << "runtime 0000000000000000\n";
+        r = app.mcpp(planned, home);
+        build_ok(r, "the build after another contract failed");
+        expect(fatal(s::lacks(s::text(r), "Replaced") && compiles() == built)) << "a contract that left the base emptied the directory\n" << s::text(r);
+        expect(fatal(s::read_file(dir / "toolchain") == written)) << "the record was not written again\n" << s::read_file(dir / "toolchain");
+        // K: a base that changed does.
+        std::ofstream(dir / "toolchain.base", std::ios::binary) << "base 0000000000000000\n";
+        r = app.mcpp(planned, home);
+        build_ok(r, "the build after another base failed");
+        expect(fatal(e2e::contains(s::text(r), "the base changed"))) << s::text(r);
+        // L: a released mcpp of another version, where $MCPP_BOOT names one, takes the directory as it is, and this
+        // one takes it back. Whether a step runs again follows its command line, which two versions may write
+        // differently; neither empties the directory.
+        const auto boot = s::env("MCPP_BOOT");
+        if (boot && !boot->empty() && fs::is_regular_file(*boot)
+            && s::run(*boot, {"--version"}, app.dir()).out != s::run(s::mcpp_path(), {"--version"}, app.dir()).out) {
+            auto old = engine(*boot, {"build"}, app.dir(), home);
+            build_ok(old, "the build with the released mcpp failed");
+            r = app.mcpp({"build"}, home);
+            build_ok(r, "the build after the released mcpp failed");
+            expect(fatal(s::lacks(s::text(old) + s::text(r), "Replaced")))
+                << "alternating with " << *boot << " emptied the directory\n" << s::text(old) << s::text(r);
+        }
         // F
         s::project ws(tmp / "ws", {{"mcpp.toml", "[package]\nname    = \"ws\"\nversion = \"0.1.0\"\n\n[workspace]\nmembers = [\".\"]\n"}, {"src/main.cpp", "int main() { return 0; }\n"}});
         build_ok(ws.mcpp({"build"}, home), "the rooted workspace did not build");

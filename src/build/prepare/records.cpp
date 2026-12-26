@@ -256,7 +256,7 @@ static void lock_version_entries(PrepareState& state, mcpp::lockfile::Lockfile& 
         // The platform's packages say so (SPEC-013 §15.1).
         const auto qualified = mcpp::pm::compat::qualified_name(
             key.ns.empty() ? std::string(mcpp::pm::kDefaultNamespace) : key.ns, key.shortName);
-        if (state.platform.active
+        if ((state.platform.active || !state.usedImages.empty())
             && (state.platformInjected.contains(qualified) || !projectReaches.contains(qualified)))
             lp.origin = "platform";
         // One entry per identity: a dependency declared by the root and by
@@ -437,7 +437,8 @@ std::expected<void, std::string> step13_lockfile(PrepareState& state, BuildConte
                     if (auto t = canonical((*cfg)->defaultTarget)) return *t;
                 return mcpp::toolchain::triple::host_triple().str();
             }();
-            const auto here = canonical(state.overrides.target_triple).value_or(native);
+            const auto own = toolchain_target(state);
+            const auto here = own ? own->str() : canonical(state.overrides.target_triple).value_or(native);
             auto targets_of = [&](const mcpp::lockfile::LockedPackage& p) {
                 return p.targets.empty() ? std::vector<std::string>{ native } : p.targets;
             };

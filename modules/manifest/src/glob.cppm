@@ -47,6 +47,10 @@ std::filesystem::path glob_literal_prefix(std::string_view glob) {
     return native_path_from_generic(literal.substr(0, slash));
 }
 
+// Whether `glob` has a wildcard, so that it names what the tree holds and not one path. `{a,b}` is two globs
+// written together, expanded before either is matched.
+bool has_wildcard(std::string_view glob) { return glob.find_first_of("*?") != std::string_view::npos; }
+
 // Whether `s` is well-formed UTF-8: no stray continuation byte, no truncated or
 // overlong sequence, no surrogate, nothing above U+10FFFF.
 bool is_valid_utf8(std::string_view s);
@@ -148,9 +152,10 @@ std::vector<std::string> take_unnarrowable_paths();
 // symlink farms). A directory that is the same object as one already on the
 // current recursion chain is a link cycle and is not entered; the same real directory
 // reached through a second lexical path still is, because matching is lexical.
-// is_excluded_walk_dir's directories are not entered. `onDir` sees every other
-// directory below `start` and may refuse to enter it; `onFile` sees every
-// regular file. Returns false when the iteration stopped on an error.
+// is_excluded_walk_dir's directories are not entered, nor is the one a store
+// keeps in `root` (is_store_record), whose files are none of it. `onDir` sees every
+// directory below `start` but the excluded ones and may refuse to enter it; `onFile`
+// sees every regular file. Returns false when the iteration stopped on an error.
 bool walk_glob_tree(const std::filesystem::path& root, const std::filesystem::path& start,
                     const std::function<bool(const std::filesystem::path&)>& onDir,
                     const std::function<void(const std::filesystem::path&)>& onFile);
@@ -162,6 +167,11 @@ bool walk_glob_tree(const std::filesystem::path& root, const std::filesystem::pa
 // often large trees.
 bool is_excluded_walk_dir(const std::filesystem::path& dir, const std::filesystem::path& root);
 
+// Whether `name`, an entry of a package's own directory, is what a store keeps there about the version and no
+// file of the package: the recipe it was installed by (`.xpkg`, `.xpkg.lua`) and what the installation recorded
+// (`.xpkg-install.json`, `.xlings-resolution.json`).
+bool is_store_record(const std::filesystem::path& name);
+
 // Does `relative`, a generic spelling relative to the glob's root, match
 // `glob`? The matching half of path_matches_glob, for a caller that already
 // holds the narrowed relative spelling (a cached directory listing).
@@ -169,7 +179,8 @@ bool relative_path_matches_glob(std::string_view relative, std::string_view glob
 
 // Does `candidate` match `glob`, interpreted relative to `root`?
 //
-// Supports "**" (any number of directory levels) and "*" (within one segment).
+// Supports "**" (any number of directory levels), "*" (within one segment) and
+// "?" (one character of a segment).
 // LEXICAL relative: fs::relative() canonicalizes, which would resolve a path
 // reached through a directory symlink back to its real location and break the
 // match — a glob is about where a file appears in the tree, not where its bits
@@ -238,6 +249,11 @@ bool relative_path_matches_glob(std::string_view relative, std::string_view glob
                         ++si;
                     }
                     return false;
+                } else if (p[pi] == '?') {
+                    // ? : one character, whatever number of bytes UTF-8 gives it
+                    if (si >= s.size() || s[si] == '/') return false;
+                    ++pi;
+                    for (++si; si < s.size() && (static_cast<unsigned char>(s[si]) & 0xC0) == 0x80;) ++si;
                 } else {
                     if (si >= s.size() || s[si] != p[pi]) return false;
                     ++si; ++pi;
@@ -446,16 +462,32 @@ bool is_excluded_walk_dir(const std::filesystem::path& dir,
     return o && submodules.contains(*o);
 }
 
+bool is_store_record(const std::filesystem::path& name) {
+    // Asked of each entry of a package's directory: nearly all are decided by the first character.
+    if (name.native().empty() || name.native().front() != '.') return false;
+    const auto text = name.u8string();
+    return text.starts_with(u8".xpkg") || text.starts_with(u8".xlings-");
+}
+
 bool walk_glob_tree(const std::filesystem::path& root, const std::filesystem::path& start,
                     const std::function<bool(const std::filesystem::path&)>& onDir,
                     const std::function<void(const std::filesystem::path&)>& onFile) {
     namespace fs = std::filesystem;
+    const bool whole = start == root;   // the walk begins at the package's own directory
     // The directories of the recursion stack, as objects: a link back to one of them is a cycle.
     std::vector<std::optional<mcpp::libs::path_identity::Object>> chain{mcpp::libs::path_identity::object(start)};
     std::error_code ec, eec;       // ec: iteration; eec: per-entry probes
     fs::recursive_directory_iterator it(start, fs::directory_options::follow_directory_symlink, ec);
     for (fs::recursive_directory_iterator end; !ec && it != end; it.increment(ec)) {
         auto& e = *it;
+        if (whole && it.depth() == 0 && is_store_record(e.path().filename())) {
+            it.disable_recursion_pending();
+            // The recipe's directory is seen and not entered. `include_dirs = ["*"]` names it in the compile
+            // line of the package and of every consumer, and a line without it compiled all of them again on
+            // the day mcpp was upgraded; it holds no header.
+            if (e.is_directory(eec) && !eec) (void)onDir(e.path());
+            continue;
+        }
         if (e.is_directory(eec) && !eec) {
             if (is_excluded_walk_dir(e.path(), root)) {
                 it.disable_recursion_pending();

@@ -262,7 +262,9 @@ scan_cell() {
     # stderr 留到一个文件里,不丢。前一版写的是 `2>/dev/null`,于是
     # `query-failed` 是对的分类而**没有任何证据**说明为什么 —— macOS 上 20 格
     # 全红,原因(`timeout` 不存在)被这个重定向吞掉了。
-    q="$(run_limited "${MATRIX_QUERY_TIMEOUT:-300}" \
+    # 查询在没有内容的主目录中下载平台并构建它的工具,与旁边的三格同时进行,因此与构建
+    # 同一个上限(实测:windows-2022 上第一个 openkal 目标的查询在 300 秒处被截断)。
+    q="$(run_limited "${MATRIX_QUERY_TIMEOUT:-600}" \
          "$MCPP" why toolchain --target "$t" --format json \
          2>q.err | tr -d '\r')"
     if [ -z "$q" ]; then

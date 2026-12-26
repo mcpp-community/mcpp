@@ -88,13 +88,21 @@ std::string versions_json(
     return out + "}";
 }
 
-std::string joined_versions(const std::vector<std::string>& v) {
+std::string joined(const std::vector<std::string>& v) {
     std::string joined;
     for (std::size_t i = 0; i < v.size(); ++i) {
         if (i) joined += ", ";
         joined += v[i];
     }
     return joined;
+}
+
+// What a platform's own block leaves out of the one it was read before.
+void say_block_omissions(std::string_view file, std::string_view lua) {
+    for (auto const& o : mcpp::manifest::xpkg_block_omissions(lua))
+        mcpp::diag::note("xpkg/platform-block", std::format(
+            "{}: the `{}` block is read in place of `{}` and does not state its {}; write what that platform "
+            "needs of it, or the key with an empty value", file, o.own, o.borrowed, joined(o.keys)));
 }
 
 } // namespace
@@ -232,7 +240,7 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
             std::println("package    {} (namespace '{}')", fqn, id.ns);
             for (auto& [plat, v] : versions) {
                 if (v.empty()) continue;
-                std::println("versions   {:<8} {}", plat, joined_versions(v));
+                std::println("versions   {:<8} {}", plat, joined(v));
             }
             std::println("form       A — no mcpp segment (build info from the "
                          "source's mcpp.toml)");
@@ -241,16 +249,22 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
         return 0;
     }
 
+    say_block_omissions(file, lua);
+
     // --all-os: re-parse the descriptor once per OS section. The build path
     // splices only the running host's per-OS block and skip-tables the rest,
     // so a typo in e.g. the `windows` block is invisible on linux CI; this
-    // is the lint-time closure over all three (design doc 2026-07-19 §4).
+    // is the lint-time closure over all three (design doc 2026-07-19 §4) and
+    // over the block of each other platform the segment has one for.
     if (allOs) {
         int allRc = 0;
-        for (auto plat : kPlatforms) {
+        std::vector<std::string> platforms(std::begin(kPlatforms), std::end(kPlatforms));
+        for (auto& block : mcpp::manifest::xpkg_platform_blocks(lua))
+            if (!std::ranges::contains(platforms, block)) platforms.push_back(std::move(block));
+        for (auto const& plat : platforms) {
             // Only OSes the xpm table ships for: a linux+macosx-only package
             // legitimately has no windows section to validate.
-            if (versions[std::string(plat)].empty()) {
+            if (const auto at = versions.find(plat); at != versions.end() && at->second.empty()) {
                 std::println("parse --   [{}]  (no xpm versions declared)", plat);
                 continue;
             }
@@ -352,7 +366,7 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
     std::println("package    {} (namespace '{}')", fqn, id.ns);
     for (auto& [plat, v] : versions) {
         if (v.empty()) continue;
-        std::println("versions   {:<8} {}", plat, joined_versions(v));
+        std::println("versions   {:<8} {}", plat, joined(v));
     }
     std::println("standard   {}  import_std={}", mcpp::manifest::stated_standard(m->package),
                  m->language.importStd);

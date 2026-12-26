@@ -58,8 +58,10 @@ struct Fingerprint {
     std::string                     lineage;
     // The base as the configuration states it: its form and canonical spelling
     // (`default`, `path third_party/sysroot`, `package xim:glibc@2.39`). Part of
-    // the lineage; what the base holds is in parts[10] and evolves.
+    // the lineage; what the base holds is in `baseDigest` and evolves.
     std::string                     base;
+    // What the base holds, as far as a compiled file is made against it.
+    std::string                     baseDigest;
 };
 
 // A CONFIGURATION'S LINEAGE (design 2026-10-31 §8.2, 2026-11-12 §17): the
@@ -81,11 +83,19 @@ struct Fingerprint {
 // its lineage keeps its paths: ninja compiles what a release really changed.
 std::string lineage_text(const Fingerprint& fp);
 // The compiler's part of the evolution, and the base's: objects and BMIs of
-// another compiler build, or compiled against another content of the base
-// (its runtime contract), are never reused, so a directory whose record differs
-// here is emptied. A base rewritten in place may keep its files' times, which
-// no edge of the graph would see.
+// another compiler build, or compiled against another content of the base,
+// are never reused, so a directory whose records differ here is emptied. A
+// base rewritten in place may keep its files' times, which no edge of the
+// graph would see.
+//
+// Two records. `toolchain` is the one every mcpp writes and compares whole, so
+// its last line stays the whole runtime contract: with another line, an earlier
+// mcpp emptied a directory in which nothing had changed. That contract also
+// changes with a package that only sets a variable for running programs
+// (mcpp#1136); what a compiled file is made against is `toolchain.base`,
+// written beside it, and decides where it is there.
 std::string toolchain_text(const Fingerprint& fp);
+std::string base_text(const Fingerprint& fp);
 
 std::string hash_file(const std::filesystem::path& p);     // returns 16 hex
 std::string hash_string(std::string_view s);               // returns 16 hex
@@ -169,10 +179,11 @@ Fingerprint compute_fingerprint(const FingerprintInputs& in) {
         h = fnv1a_64("\x1f", h);   // unit separator
     }
     fp.hex = to_hex16(h);
-    fp.base = tc.base.text.empty()
-        ? std::string(base::form_name(tc.base.form))
-        : std::format("{} {}", base::form_name(tc.base.form), tc.base.text);
+    // The form, and what it names where that is another word (`source` is both).
+    const std::string form{base::form_name(tc.base.form)};
+    fp.base = tc.base.text.empty() || tc.base.text == form ? form : std::format("{} {}", form, tc.base.text);
     fp.lineage = hash_string(lineage_text(fp));
+    fp.baseDigest = tc.baseDigest.empty() ? fp.parts[10] : tc.baseDigest;
     return fp;
 }
 
@@ -185,6 +196,10 @@ std::string lineage_text(const Fingerprint& fp) {
 std::string toolchain_text(const Fingerprint& fp) {
     return std::format("compiler {}\ndriver {}\nstdlib {}\nruntime {}\n", fp.parts[1], fp.parts[2], fp.parts[4],
                        fp.parts[10]);
+}
+
+std::string base_text(const Fingerprint& fp) {
+    return std::format("base {}\n", fp.baseDigest);
 }
 
 } // namespace mcpp::toolchain

@@ -201,7 +201,9 @@ int main() {
         // the index holds a newer release its ranges admit (measured: openkal 0.26.3 entered
         // okld of an earlier group and its build failed). A a member's tool takes the group's
         // version of the library it uses; B a tool of a package the group does not name takes
-        // the newest its range admits, as before.
+        // the newest its range admits, as before; C a member's tool whose own manifest overrides
+        // the library is built with the version its author chose, and the project, which chose
+        // nothing, is told nothing of it.
         const auto tmp = s::case_dir();
         s::project(tmp / "plat", {{"mcpp.toml", "[package]\nname    = \"group-platform\"\nversion = \"0.1.0\"\n\n[platform]\ntargets = [\"x86_64-linux-gnu\", \"aarch64-linux-gnu\", \"aarch64-macos\", \"x86_64-macos\"]\n\n[platform.versions]\nfam = \"1.1.0\"\nfamtool = \"0.1.0\"\n"}});
         const std::string index = R"(package = {
@@ -245,6 +247,12 @@ int main() {
         r = use("othertool");
         expect(fatal(e2e::succeeded(r))) << "B: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "TOOL-ANSWERED=2"))) << "B: a tool the group does not name was bound by it: " << s::text(r);
+        // C
+        s::project(tmp / "famtool", {{"mcpp.toml", "[package]\nname    = \"famtool\"\nversion = \"0.1.0\"\n\n[indices]\nacme = { path = \"../local-index\" }\n\n[dependencies.acme]\nfam = { version = \"=1.2.0\", override = true }\n\n[targets.famtool]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"}});
+        r = use("famtool");
+        expect(fatal(e2e::succeeded(r))) << "C: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "TOOL-ANSWERED=2"))) << "C: the tool was not built with the version its package chose: " << s::text(r);
+        expect(fatal(!e2e::contains(s::text(r), "overrides the version"))) << "C: the project is told of a choice it did not make: " << s::text(r);
     };
 
     "1188 a root's override of a group member is the project's choice"_test[s::unix_shell][s::gcc][s::fresh_sandbox] = [] {
@@ -402,6 +410,44 @@ int main() {
         const auto lock = proj.read("mcpp.lock");
         expect(fatal(e2e::contains(lock, "version = \"1.0.0\"") && e2e::contains(lock, "version = \"1.2.0\""))) << "the lock does not record both versions: " << lock;
         expect(fatal(s::has_line(lock, R"re(^\[package\."(acme\.)?fam\+b[0-9a-f]{12}"\])re") && s::has_line(lock, R"re(^programs = \["build:[^"]+"\])re"))) << "the second version is not an entry naming its program: " << lock;
+    };
+
+    "972 a program has one version of a package its libraries share with a target that holds another"_test[s::unix_shell][s::gcc][s::fresh_sandbox] = [] {
+        // SPEC-007 R10.7, design 2026-12-25 M128. The target holds acme.fam 1.0.0. The project's build program uses
+        // `shared', which the target uses too, and `own', which asks for acme.fam ^1.1.0: the program takes 1.2.0
+        // for both. The edge from `shared' to 1.0.0 is the target's; read as the program's, it was refused as two
+        // libraries that declare the module `fam' (a platform that names openkal 0.27.4, beside an implementation
+        // for this machine that asks for 0.27.5). The program and the target each run with one version.
+        const auto tmp = s::case_dir();
+        const auto library = [&](std::string_view name, std::string_view fam) {
+            s::project(tmp / name, {{"mcpp.toml", std::format("[package]\nname = \"{0}\"\nversion = \"0.1.0\"\n\n[build]\nsources = [\"src/{0}.cppm\"]\n\n[targets.{0}]\nkind = \"lib\"\n\n[indices]\nacme = {{ path = \"../proj/local-index\" }}\n\n[dependencies.acme]\nfam = \"{1}\"\n", name, fam)},
+                                    {std::format("src/{}.cppm", name), std::format("export module {0};\nimport fam;\nexport int {0}_value() {{ return fam_value(); }}\n", name)}});
+        };
+        library("shared", ">=1.0.0");
+        library("own", "^1.1.0");
+        const auto fam = [](int value) { return std::format("export module fam;\nexport int fam_value() {{ return {}; }}\n", value); };
+        s::project proj(tmp / "proj", {{"local-index/pkgs/a/acme.fam.lua", R"(package = {
+    spec = "1", namespace = "acme", name = "acme.fam",
+    description = "one version in one program", licenses = {"MIT"}, type = "package",
+    xpm = {
+        linux  = { ["1.2.0"] = { url = "u", sha256 = "0" }, ["1.0.0"] = { url = "u", sha256 = "0" } },
+        macosx = { ["1.2.0"] = { url = "u", sha256 = "0" }, ["1.0.0"] = { url = "u", sha256 = "0" } },
+    },
+    mcpp = { language = "c++23", import_std = false, sources = { "src/fam.cppm" },
+             targets = { ["fam"] = { kind = "lib" } }, deps = {} },
+}
+)"},
+                                       {".mcpp/.xlings/data/xpkgs/acme.fam/1.0.0/src/fam.cppm", fam(100)},
+                                       {".mcpp/.xlings/data/xpkgs/acme.fam/1.2.0/src/fam.cppm", fam(120)},
+                                       {"build.mcpp", "import mcpp;\nimport shared;\nimport own;\nint main() { return shared_value() == 120 && own_value() == 120 ? 0 : 1; }\n"},
+                                       {"src/main.cpp", "import shared;\nint main() { return shared_value() == 100 ? 0 : 1; }\n"},
+                                       {"mcpp.toml", "[package]\nname    = \"proj\"\nversion = \"0.1.0\"\n\n[indices]\nacme = { path = \"local-index\" }\n\n[dependencies]\nshared = { path = \"../shared\" }\n\n[dependencies.acme]\nfam = \"=1.0.0\"\n\n[build-dependencies]\nshared = { path = \"../shared\" }\nown = { path = \"../own\" }\n\n[targets.proj]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"}});
+        auto r = proj.mcpp({"run"}, inherited);
+        expect(fatal(e2e::succeeded(r))) << "the program was refused, or ran with the target's version: " << s::text(r);
+        // What the program is made of is what its identity names: nothing is compiled again.
+        r = proj.mcpp({"build"}, inherited);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(fatal(s::no_line(s::text(r), R"(^ *build\.mcpp .* (compiling|compiled))"))) << s::text(r);
     };
 
     "972 the target resolves before its build programs, a package's default provider included"_test[s::unix_shell][s::gcc][s::fresh_sandbox] = [] {

@@ -137,6 +137,10 @@ step2_retarget_for_retargetable_driver(PrepareState& state) {
                        || state.tc->compiler == mcpp::toolchain::CompilerId::Clang))
           {
               state.tc->targetTriple = want->str();
+              // The library was named for the host's triple: on Windows a build for openkal said that it had
+              // the STL, took no prebuilt package over libc++, and packed a library under the STL's tag.
+              if (state.tc->compiler == mcpp::toolchain::CompilerId::Clang)
+                  state.tc->stdlibId = mcpp::toolchain::clang::stdlib_of(*state.tc);
 
               // AND THE GATE THAT ALREADY EXISTS FOR THIS, APPLIED WHERE THE
               // ANSWER IS KNOWN.

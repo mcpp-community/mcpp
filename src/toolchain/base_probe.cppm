@@ -85,6 +85,12 @@ struct RuntimeFloor {
 
 RuntimeFloor compiler_runtime_glibc_floor(const std::vector<std::string>& driverBase);
 
+// The shared libraries of a compiler's own run-time and C++ standard library, by
+// soname: whose C library floor is the toolchain's, and whose version nodes are of
+// their ABI, not of a release.
+inline constexpr std::array<std::string_view, 6> kCompilerRuntimeSonames = {
+    "libstdc++.so.6", "libgcc_s.so.1", "libc++.so.1", "libc++abi.so.1", "libunwind.so.1", "libatomic.so.1"};
+
 // ── Apple (§4.4): the platform's own conventions, on every host ────────────
 
 // The SDK a statement names, or the reason there is none. `name` is the row's
@@ -263,8 +269,7 @@ std::string identity_of(std::string_view text, const fs::path& root,
 
 RuntimeFloor compiler_runtime_glibc_floor(const std::vector<std::string>& driverBase) {
     RuntimeFloor best;
-    for (auto name : {"libstdc++.so.6", "libgcc_s.so.1", "libc++.so.1", "libc++abi.so.1",
-                      "libunwind.so.1", "libatomic.so.1"}) {
+    for (auto name : kCompilerRuntimeSonames) {
         auto p = detail::print_file_name(driverBase, name);
         if (p.empty()) continue;
         std::error_code ec;

@@ -38,6 +38,9 @@ struct Location {
     // reused home, design 2026-12-18 §5.13): an install selects no version, so no command of that
     // home's environments changes.
     bool byPath = false;
+    // Another system, `<os>-<arch>`: the provider's home of that system beneath `home`
+    // (`xlings --system`); empty for this machine's.
+    std::string system;
 };
 
 // ─── A package address ──────────────────────────────────────────────

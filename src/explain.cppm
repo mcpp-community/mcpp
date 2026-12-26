@@ -173,7 +173,7 @@ constexpr Entry kEntries[] = {
              "Build on a host that serves the target, add the package that supplies its\n"
              "system, or choose another target."},
     {"capability-pin", Kind::Reason,
-             "the row's toolchain is a capability, not a preference",
+             "the row's toolchain is a capability, not a preference; also cl.exe, named for a target of another ABI than Windows' MSVC",
              "The row needs the toolchain it names. `mcpp why toolchain` shows it; build\n"
              "with that toolchain."},
     {"managed-only", Kind::Reason,
@@ -271,6 +271,11 @@ constexpr Entry kEntries[] = {
              "a dependency's C++ shared library in a graph whose C++ runtime is a package, with no private copy stated",
              "State a private copy of the C++ runtime for that library, or link the\n"
              "dependency statically."},
+    {"runtime-form-absent", Kind::Reason,
+             "`cxx_runtime` states the run-time a process holds once, and the target's run-time has the static form only",
+             "Remove the statement, and each image holds a run-time of its own; or take\n"
+             "the target's own run-time, which has both forms: no `sysroot = \"source\"`,\n"
+             "and no package that supplies the C or the C++ library."},
     {"offline-download-required", Kind::Reason,
              "the run is offline and the plan needs a download: a toolchain, a package, a git revision or the package index; from 2026.11.21.1, with no archive directory named",
              "Run once with the network, or put what the plan needs in the home first:\n"
@@ -434,6 +439,10 @@ constexpr Entry kEntries[] = {
              "`mcpp emit xpkg` ran in the directory of a library package, which is not a source tree",
              "Describe the package's archive instead:\n"
              "    mcpp emit xpkg --package <archive> --url <prefix>"},
+    {"package-name-form", Kind::Reason,
+             "`mcpp emit xpkg --name` was given a word that names no package in an index",
+             "A name is letters, digits, '.', '_', '+' and '-', beginning with a letter or a\n"
+             "digit; the name of a source package is one segment, without '.'."},
     {"package-built-outside-the-ecosystem", Kind::Reason,
              "the package was built with a toolchain named by path, whose environment no index entry can supply",
              "Deliver it by `path` or `git`, or pack it with a managed toolchain\n"

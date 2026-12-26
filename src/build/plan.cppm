@@ -155,6 +155,8 @@ struct CompileUnit {
 
 struct LinkUnit {
     std::string                     targetName;
+    // Of a library: the word its file is named by and `-l` takes.
+    std::string                     libraryWord;
     // The package the unit belongs to (qualified name): the root's, a
     // member's, or the dependency's whose library or program it is. The build
     // report attributes the link step to it (build progress design
@@ -213,6 +215,13 @@ struct LinkUnit {
     // write and the flag that names it are both platform-shaped, and the
     // backend is where the target OS is known.
     std::vector<std::string>        exportPatterns;
+    // On a platform whose compile convention hides definitions, a shared
+    // library's export list is made from its own package's objects
+    // (mcpp.build.elf_exports): the version script, relative to
+    // plan.outputDir, and the objects it is made from, which the link reads
+    // as rewritten copies. Empty elsewhere.
+    std::filesystem::path           exportScript;
+    std::vector<std::filesystem::path> exportObjects;
     std::filesystem::path           output;            // relative to plan.outputDir
     // The import library a PE shared library also produces — empty on ELF and
     // Mach-O, and empty for every non-shared unit. It is a SECOND output of the
@@ -261,6 +270,9 @@ struct LinkUnit {
     // The package whose entry begins this test, when one does: the framework
     // whose guide `mcpp test --guide` names (BuildPlan::testFrameworks).
     std::string                     testFramework;
+    // The statement `linkage = "static"` of this program's target, by which its own link holds the C library
+    // whatever the rest of the build links; empty where there is none. The backend gives such a unit a line of its own.
+    std::string                     holdsCLibrary;
 };
 
 // One Windows resource script compiled into one linkable resource artifact
@@ -290,6 +302,13 @@ struct ResourceUnit {
     // The resource compiler's flags for this script. `BuildPlan::rcFlags` are
     // the first unit's; a unit whose flags differ states its own.
     std::vector<std::string>           flags;
+};
+
+// Files the link units that hold it carry in their own bytes (SPEC-014 §6.1), each found by its
+// file name: one edge, whose object joins `LinkUnit::objects` as a resource's does.
+struct CarriedUnit {
+    std::vector<std::filesystem::path> files;     // absolute
+    std::filesystem::path              output;    // relative to plan.outputDir
 };
 
 struct RuntimeCapabilityProvider {
@@ -496,10 +515,10 @@ struct BuildPlan {
     // Every package of the graph, as the report names it; the backend writes
     // the step record from it and from the statements it emits.
     std::vector<PlanPackage>        packages;
-    // Packages whose declared `[build] c_standard` the compiler does not apply,
-    // spelt `<package> (<standard>)`, in the order their first C unit appears.
-    // Filled only for cl.exe (W3b of the #693-#696 record) and reported once by
-    // the backend, so a declared value is never dropped without a word.
+    // Packages whose declared `[build] c_standard` the compiler has no level
+    // for, spelt `<package> (<standard>)`, in the order their first C unit
+    // appears. Filled only for cl.exe and reported once by the backend, so a
+    // declared value is never dropped without a word.
     std::vector<std::string>        cStandardsNotApplied;
     // Every package root of the graph, the root's first. The hermetic check
     // reads it on an isolated graph link: a package may add a package-relative
@@ -636,6 +655,9 @@ struct BuildPlan {
     // place, which the compiler executor reads a path of as its identity.
     std::filesystem::path              unitCacheDir;
     std::vector<std::filesystem::path> immutableRoots;
+    // The payloads under them packaged again (mcpp#1140), each with the word that names its revision; an empty
+    // directory for the toolchain's, which every compile reads.
+    std::vector<std::pair<std::filesystem::path, std::string>> payloadRevisions;
     // One immutable snapshot selected before workspace member substitution.
     // Build/run/test and cache fast paths consume this value; none may re-read
     // xlings active/current state.
@@ -710,6 +732,7 @@ struct BuildPlan {
     // "msvc" → rc.exe / llvm-rc, emits a .res (link.exe and lld-link take it)
     std::string                     rcStyle;
     std::vector<std::string>        rcFlags;         // -I / -D, target-shaped
+    std::vector<CarriedUnit>        carriedUnits;
 
     std::vector<CompileUnit>        compileUnits;     // topologically sorted
     std::vector<LinkUnit>           linkUnits;
@@ -806,6 +829,34 @@ struct BuildPlan {
         }
     };
     std::vector<DeployFile>            runtimeDeployFiles;
+    // The shared images that packages of the set carry as files their link
+    // statements name, on a platform that seals an image or links without a
+    // run path (SPEC-013 §4.6). A seal step's `{needed}` holds them beside the
+    // shared libraries this plan builds, and a direct link's programs have
+    // them placed beside them.
+    std::vector<std::filesystem::path> carriedImages;
+    // Whether a package of the set supplies a shared library with a C++ interface, built, that needs
+    // the process's C++ run-time. Programs and tests share it, as with one the plan builds
+    // (SPEC-002 §2.5.1).
+    bool                               packagedCxxLibrary = false;
+    // THE RUN-TIME A PACKAGE OF THE GRAPH SUPPLIES BUILT (SPEC-002 §2.5): the
+    // C library, the C++ run-time and the compiler's in one library, in the
+    // forms its `[[runtime.artifacts]]` state for this target, by role. Empty
+    // where the layers are compiled here or are the toolchain's. Which form an
+    // image takes is the contract of its role (`role_contracts_of`).
+    struct BuiltRuntime {
+        std::string           package;   // `libokrt-dev@1.0.0`
+        std::filesystem::path archive;   // `static-library`: the image holds the run-time
+        std::filesystem::path shared;    // `shared-library`: the process holds it, once
+        std::filesystem::path beside;    // `nonshared-library`: what an image that uses `shared` holds itself
+        std::filesystem::path compat;    // `compat-library`: names withdrawn from the headers, linked
+                                         // where a package's archive was made with earlier ones
+        std::string           sharedName;     // the name `shared` is needed by
+        bool                  carriedUse = false;   // an image a package carries needs `shared`
+        std::vector<LinkUnit::Kind> sharedBy;       // the units of this plan whose images use it
+        bool present() const { return !archive.empty() || !shared.empty(); }
+    };
+    BuiltRuntime                       builtRuntime;
     // Aggregated host-runtime requirements from dependency packages'
     // [runtime] metadata. Capability/provider-driven — no platform special-casing
     // in mcpp: providers (e.g. compat.glx-runtime) declare these per platform.
@@ -842,6 +893,7 @@ struct BuildPlan {
         std::vector<mcpp::manifest::RuntimeArtifact>    runtimeArtifacts;
         mcpp::manifest::LinkIntent       linkIntent;
         std::vector<DeployFile>          runtimeDeployFiles;
+        std::vector<std::filesystem::path> carriedImages;
         std::vector<DlopenRequirement>   runtimeDlopenLibs;
         std::vector<std::string>         runtimeCapabilities;
         std::vector<RuntimeCapabilityProvider> runtimeProviders;
@@ -944,6 +996,19 @@ expand_manifest_include_entry(const std::filesystem::path& root,
 // ends up spelled two ways.
 std::string qualified_package_name(const mcpp::manifest::Manifest& manifest);
 
+// THE WORD A PACKAGE'S SHARED LIBRARY IS NAMED BY WHERE ANOTHER PACKAGE LINKS IT
+// (mcpp#975, `lib<word>.so`), by the function that names its object directory:
+// `compat.sdl3` and `mcpplibs.mwrap.sdl3` both made `libsdl3.so` from a target
+// named `sdl3`, and the plan wrote two rules for one file. The package is
+// spelled as a dependency key spells it: a package of the default namespace by
+// its bare name, which is the name its library always had (`libdepShared.so`),
+// another by its namespace and name (`libcompat_sdl3.so`). A target named
+// otherwise than its package keeps its name after the package's
+// (`libcompat_sdl3_extra.so`). A library package keeps the word (SPEC-014
+// §4.8): an image built over the library in a graph names the file it was
+// linked with, and the package has to hold a file of that name.
+std::string library_word(const mcpp::manifest::Manifest& manifest, const mcpp::manifest::Target& target);
+
 // What `${mcpp.target_file:<name>}` names in `plan`: the build-dir-relative
 // output of the link unit of that target name. A plan of several members may
 // hold a target of one name in each of them; the name then means the unit of
@@ -1036,13 +1101,19 @@ package_link_objects(const BuildPlan& plan, std::string_view packageName);
 // library without a C++ runtime reads the same answer (#641).
 bool link_unit_holds_cxx(const BuildPlan& plan, const LinkUnit& lu);
 
-// Does an image of `kind` load a shared library of this plan that holds C++,
-// directly or through another shared library of the plan? Answered from the
-// link edges the plan declares (a consumer lists each shared library it links
-// among its implicit inputs), so it is the process the build will produce and
-// not a guess about it. The C++ runtime contract of programs and tests reads
-// this (#646 F3a).
-bool image_loads_cxx_shared_library(const BuildPlan& plan, LinkUnit::Kind kind);
+// Does an image of `kind` load a shared library that shares the process's
+// run-time? One of this plan that holds C++, directly or through another
+// shared library of the plan, answered from the link edges the plan declares
+// (a consumer lists each shared library it links among its implicit inputs),
+// so it is the process the build will produce and not a guess about it. Where
+// a package supplies the run-time built (`BuildPlan::builtRuntime`) it is the
+// C library too, so any shared library counts, and so does an image a package
+// carries that needs it, and a shared library with a C++ interface that a
+// package supplies built (`packaged`). The C++ runtime contract of programs and
+// tests reads this (#646 F3a); the refusal of a stated split asks of the
+// build's own libraries alone, so a statement made for a package made earlier
+// keeps its meaning.
+bool image_loads_cxx_shared_library(const BuildPlan& plan, LinkUnit::Kind kind, bool packaged = true);
 
 // WHETHER TWO NAMES THAT DIFFER ONLY IN CASE NAME ONE FILE in `dir`: asked of
 // the file system that holds it (its nearest existing ancestor), once per
@@ -1075,8 +1146,12 @@ import mcpp.modgraph.glob;     // a deploy glob's fixed directory (design 2026-1
 import mcpp.toolchain.cppfly;
 import mcpp.toolchain.dialect;
 import mcpp.toolchain.linkmodel;
+import mcpp.toolchain.model;      // target_supports_full_static
 import mcpp.toolchain.triple;
+import mcpp.pack.abi_tag;    // which interface a packaged library has
 import mcpp.pack.prebuilt;   // is_distribution_package — a shipped shared lib is not rebuilt
+import mcpp.build.linked_files; // the images a package carries
+import mcpp.runtime.elf;       // the name such an image is needed by
 import mcpp.runtime.env_contract;
 import mcpp.provider.select;
 import mcpp.diag;
@@ -1093,6 +1168,7 @@ void swap_link_group(BuildPlan& plan, BuildPlan::LinkGroup& g) {
     std::swap(plan.runtimeArtifacts, g.runtimeArtifacts);
     std::swap(plan.linkIntent, g.linkIntent);
     std::swap(plan.runtimeDeployFiles, g.runtimeDeployFiles);
+    std::swap(plan.carriedImages, g.carriedImages);
     std::swap(plan.runtimeDlopenLibs, g.runtimeDlopenLibs);
     std::swap(plan.runtimeCapabilities, g.runtimeCapabilities);
     std::swap(plan.runtimeProviders, g.runtimeProviders);
@@ -1124,6 +1200,25 @@ std::string qualified_package_name(const mcpp::manifest::Manifest& manifest) {
     }
     if (manifest.package.namespace_.empty()) return manifest.package.name;
     return manifest.package.namespace_ + "." + manifest.package.name;
+}
+
+namespace {
+
+// A package's name as a part of a file's name.
+std::string name_in_path(std::string_view s) {
+    std::string out(s);
+    std::ranges::replace_if(out, [](char c) { return c == '.' || c == '/'; }, '_');
+    return out;
+}
+
+} // namespace
+
+std::string library_word(const mcpp::manifest::Manifest& manifest, const mcpp::manifest::Target& target) {
+    auto const& package = manifest.package;
+    const auto qualified = qualified_package_name(manifest);
+    const auto spelled = name_in_path(package.namespace_ == mcpp::manifest::kDefaultNamespace ? package.name : qualified);
+    return target.name == package.name || target.name == qualified
+        ? spelled : std::format("{}_{}", spelled, target.name);
 }
 
 bool link_unit_holds_cxx(const BuildPlan& plan, const LinkUnit& lu) {
@@ -1177,14 +1272,45 @@ StaticPlacement place_static_packages(
     return out;
 }
 
-bool image_loads_cxx_shared_library(const BuildPlan& plan, LinkUnit::Kind kind) {
+namespace {
+
+// A package `mcpp pack` wrote states each leg as an artifact, and whether its interface is C++. Of the
+// two forms for one target the archive is linked unless the build names the shared one. A library that
+// holds a copy of the C++ run-time of its own needs none of the process's: its image says which it is.
+bool needs_a_cxx_runtime(const std::filesystem::path& image) {
+    const auto facts = mcpp::runtime::elf::inspect_elf_runtime(image);
+    return facts && std::ranges::any_of(facts->needed, [](auto const& name) {
+        return name.starts_with("libstdc++.so") || name.starts_with("libc++.so");
+    });
+}
+
+bool links_a_shared_cxx_library(const mcpp::modgraph::PackageRoot& pkg,
+                                const mcpp::toolchain::triple::Triple& target) {
+    if (pkg.buildTimeOnly || !mcpp::pack::is_distribution_package(pkg.manifest)) return false;
+    bool shared = false, archive = false;
+    for (auto const& a : pkg.manifest.runtimeConfig.artifacts) {
+        const auto tag = mcpp::pack::parse_abi_tag(a.abi);
+        if (!tag || tag->triple != target.str() || !mcpp::pack::has_cxx_interface(pkg.manifest, pkg.root, a)) continue;
+        shared |= a.role == "shared-library"
+            && needs_a_cxx_runtime(a.path.is_absolute() ? a.path : pkg.root / a.path);
+        archive |= a.role == "static-library";
+    }
+    return shared && !archive;
+}
+
+} // namespace
+
+bool image_loads_cxx_shared_library(const BuildPlan& plan, LinkUnit::Kind kind, bool packaged) {
     std::map<std::string, const LinkUnit*> sharedByOutput;
     for (auto const& lu : plan.linkUnits)
         if (lu.kind == LinkUnit::SharedLibrary)
             sharedByOutput.emplace(lu.output.lexically_normal().generic_string(), &lu);
-    if (sharedByOutput.empty()) return false;
+    const bool cLibraryToo = plan.builtRuntime.present();
+    const bool outside = plan.builtRuntime.carriedUse || (packaged && plan.packagedCxxLibrary);
+    if (sharedByOutput.empty() && !outside) return false;
     for (auto const& lu : plan.linkUnits) {
         if (lu.kind != kind) continue;
+        if (outside) return true;
         std::vector<const LinkUnit*> stack{&lu};
         std::set<const LinkUnit*> seen;
         while (!stack.empty()) {
@@ -1193,7 +1319,7 @@ bool image_loads_cxx_shared_library(const BuildPlan& plan, LinkUnit::Kind kind) 
             for (auto const& input : at->implicitInputs) {
                 auto it = sharedByOutput.find(input.lexically_normal().generic_string());
                 if (it == sharedByOutput.end() || !seen.insert(it->second).second) continue;
-                if (link_unit_holds_cxx(plan, *it->second)) return true;
+                if (cLibraryToo || link_unit_holds_cxx(plan, *it->second)) return true;
                 stack.push_back(it->second);
             }
         }
@@ -1318,7 +1444,7 @@ std::filesystem::path target_output(const mcpp::manifest::Target& t,
         || (t.kind == mcpp::manifest::Target::Application && asSharedObject)) {
         return std::filesystem::path("bin") /
                std::format("{}{}{}", n.sharedLibPrefixSet ? n.sharedLibPrefix : n.libPrefix,
-                           t.name, n.sharedLibExt);
+                           t.library_word(), n.sharedLibExt);
     }
     return std::filesystem::path("bin") /
            std::format("{}{}", t.name, n.exeSuffix);
@@ -1373,17 +1499,42 @@ std::optional<std::string> test_output_collision(
     return std::nullopt;
 }
 
+// THE NAME A SHARED LIBRARY IS LOADED BY IN THIS BUILD'S FORM (design
+// 2026-12-25, M20). A platform names its shared libraries (`[platform.link]
+// shared`), and a `soname` written in ELF's form (`libx.so.1`) for a form that
+// is not ELF's `.so` is not used: the library is loaded by the file's name.
+bool foreign_soname(const mcpp::manifest::Target& t, const mcpp::toolchain::triple::ArtifactNaming& n) {
+    if (t.soname.empty() || !n.sharedLibPrefixSet || n.sharedLibExt == ".so") return false;
+    return t.soname.ends_with(".so") || t.soname.contains(".so.");
+}
+
+std::string soname_in_form(const mcpp::manifest::Target& t, const mcpp::toolchain::triple::ArtifactNaming& n) {
+    return foreign_soname(t, n) ? std::string{} : t.soname;
+}
+
+// Said where the library's link is planned, naming the key and what stands.
+void say_foreign_soname(const mcpp::manifest::Target& t,
+                        const mcpp::toolchain::triple::ArtifactNaming& n,
+                        const std::filesystem::path& output) {
+    if (!foreign_soname(t, n)) return;
+    mcpp::diag::warning("build/soname", std::format(
+        "[targets.{}] soname = \"{}\" is an ELF .so name, and this target names its shared "
+        "libraries `{}{{name}}{}`: the key is not used, and the library is loaded as `{}`",
+        t.name, t.soname, n.sharedLibPrefix, n.sharedLibExt, output.filename().string()));
+}
+
 std::vector<std::filesystem::path> runtime_aliases_for_target(
     const mcpp::manifest::Target& t,
     const mcpp::toolchain::triple::ArtifactNaming& n) {
     std::vector<std::filesystem::path> aliases;
-    if (t.kind != mcpp::manifest::Target::SharedLibrary || t.soname.empty()) {
+    const auto soname = soname_in_form(t, n);
+    if (t.kind != mcpp::manifest::Target::SharedLibrary || soname.empty()) {
         return aliases;
     }
 
     auto output = target_output(t, n);
-    if (t.soname != output.filename().string()) {
-        aliases.push_back(output.parent_path() / t.soname);
+    if (soname != output.filename().string()) {
+        aliases.push_back(output.parent_path() / soname);
     }
     return aliases;
 }
@@ -1418,8 +1569,8 @@ std::filesystem::path import_library_for(const mcpp::manifest::Target& t,
         return {};
     const bool msvc = n.libPrefix.empty();   // "" prefix + ".lib" is the msvc row
     return std::filesystem::path("bin") /
-           (msvc ? std::format("{}{}", t.name, n.staticLibExt)
-                 : std::format("{}{}{}{}", n.libPrefix, t.name,
+           (msvc ? std::format("{}{}", t.library_word(), n.staticLibExt)
+                 : std::format("{}{}{}{}", n.libPrefix, t.library_word(),
                                n.sharedLibExt, n.staticLibExt));
 }
 
@@ -1432,11 +1583,18 @@ std::filesystem::path import_library_for(const mcpp::manifest::Target& t,
 // so the tolerant case was hiding the broken one — and "it works on the
 // toolchain we happened to test" is the whole reason this path went unverified
 // for so long.
+//
+// A PLATFORM THAT LINKS WITH THE LINKER ITSELF (`direct`, SPEC-013 §9) takes the
+// file: `-Wl,` is a word of the driver's, `-l` looks for the names of ELF
+// systems and not for the platform's own (`lib<name>.okso`), and its loader
+// reads no run path. Measured: a shared library over another one of the same
+// plan did not link.
 std::vector<std::string> shared_library_link_flags(
     const mcpp::manifest::Target& t,
     const mcpp::toolchain::triple::ArtifactNaming& n,
-    const mcpp::toolchain::triple::Triple& target) {
+    const mcpp::toolchain::triple::Triple& target, bool direct) {
     std::vector<std::string> flags;
+    if (direct) return {target_output(t, n).generic_string()};
     const bool pe    = n.sharedNeedsImportLib;
     // WHICH RPATH SYNTAX, ASKED OF THE OBJECT FORMAT. `target.os == "macos"`
     // used to answer this and missed iOS, which links with the same ld64 and
@@ -1450,7 +1608,7 @@ std::vector<std::string> shared_library_link_flags(
         flags.push_back("-L" + target_output(t, n).parent_path().generic_string());
         flags.push_back(macho ? "-Wl,-rpath,@loader_path"
                               : "-Wl,-rpath,'$$ORIGIN'");
-        flags.push_back("-l" + t.name);
+        flags.push_back("-l" + t.library_word());
     }
     return flags;
 }
@@ -1482,7 +1640,7 @@ expand_manifest_include_entry(const std::filesystem::path& root,
     }
     const auto glob = inc.generic_string();
     auto expanded = mcpp::modgraph::expand_dir_glob(root, glob);
-    if (expanded.empty() && glob.find('*') == std::string::npos) {
+    if (expanded.empty() && !mcpp::modgraph::has_wildcard(glob)) {
         // Same native-spelling rule for the bare join (see above): `root / p`
         // with a multi-segment `generated/inc` is MIXED on MSVC, and this
         // fallback exists precisely for dirs like `generated/` that a later
@@ -1625,6 +1783,9 @@ ResolvedRuntimeContract resolve_runtime_contract(
         if (!duplicate) out.requirements.push_back(std::move(value));
     };
 
+    // The libraries named, each with the height of the package that names it, and whether it stays where it is.
+    struct Named { std::size_t height; std::string library; bool stays; };
+    std::vector<Named> libraries;
     for (auto const& package : packages) {
         const auto id = mcpp::manifest::package_id(package.manifest.package);
         auto const& runtime = package.manifest.runtimeConfig;
@@ -1674,14 +1835,18 @@ ResolvedRuntimeContract resolve_runtime_contract(
             if (!duplicate) out.providers.push_back({capability, id});
         }
 
+        // A WORD OF THE LINKER'S SAYS HOW IT TAKES WHAT FOLLOWS (`-Wl,--start-group`, `--whole-archive`,
+        // `-Bstatic`), so from the first of them on a package's list is one piece.
+        bool stays = false;
         for (auto const& library : runtime.linkIntent.libraries) {
+            stays = stays || library.starts_with('-');
             const std::filesystem::path asPath(library);
             const bool explicitPath = !library.starts_with('-')
                 && (asPath.is_absolute() || asPath.has_parent_path()
                     || asPath.has_extension());
-            append_string(out.linkIntent.libraries,
-                explicitPath ? absolute_from(package.root, asPath).string()
-                             : library);
+            if (!library.empty())
+                libraries.push_back({package.linkHeight, explicitPath ? absolute_from(package.root, asPath).string()
+                                                                      : library, stays});
         }
         for (auto const& framework : runtime.linkIntent.frameworks)
             append_string(out.linkIntent.frameworks, framework);
@@ -1759,6 +1924,15 @@ ResolvedRuntimeContract resolve_runtime_contract(
         // does not enter linkLibraryDirs; callers that need -L must opt into
         // the structured field.
         append_paths(runtime.libraryDirs, out.linkIntent.runtimeSearchDirs);
+    }
+    // A static library answers what stands before it on the line: the libraries of a package come before
+    // those of the packages it depends on, and one that several name stands where the last of them names it.
+    std::ranges::stable_sort(libraries, std::ranges::greater{}, [](auto const& named) { return named.height; });
+    for (std::size_t i = 0; i < libraries.size(); ++i) {
+        auto const& named = libraries[i];
+        const bool again = !named.stays && std::ranges::any_of(libraries | std::views::drop(i + 1),
+            [&](auto const& later) { return later.library == named.library; });
+        if (!again) out.linkIntent.libraries.push_back(named.library);
     }
     return out;
 }
@@ -2324,7 +2498,8 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     for (auto const& p : packages) plan.packageRoots.push_back(p.root);
     for (auto const& p : packages) {
         auto const& pkg = p.manifest.package;
-        if (pkg.virtualRoot) continue;
+        // A package the build program alone uses (a tool) is no part of what is packed.
+        if (pkg.virtualRoot || p.buildTimeOnly) continue;
         plan.licenseSources.push_back({
             pkg.namespace_.empty() ? pkg.name : pkg.namespace_ + "." + pkg.name, p.root,
             pkg.licenseFiles.value_or(mcpp::manifest::default_license_files()),
@@ -2576,6 +2751,29 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         for (auto const& entry : out.linkIntent.deploy) {
             add_deploy(entry.from, entry.to, entry.name);
         }
+        // A SHARED IMAGE A PACKAGE CARRIES (design 2026-12-25, M19). The seal
+        // checks an image against every image it needs, and a platform that
+        // links with ld.lld itself writes no run path, so the loader finds
+        // such an image beside the program. Placed under the name the image
+        // is needed by.
+        const bool directLink = platform && platform->active
+                             && platform->fields.link.driver.value == "lld";
+        const bool sealed = platform && platform->active && !platform->fields.link.seal.empty();
+        if ((directLink || sealed) && naming.sharedLibPrefixSet) {
+            for (auto const& pkg : pkgs) {
+                if (pkg.buildTimeOnly) continue;
+                for (auto const& file : mcpp::build::linked_files(pkg.manifest, pkg.root)) {
+                    if (!file.filename().string().ends_with(naming.sharedLibExt)) continue;
+                    if (std::ranges::find(out.carriedImages, file) != out.carriedImages.end())
+                        continue;
+                    out.carriedImages.push_back(file);
+                    if (!directLink) continue;
+                    const auto facts = mcpp::runtime::elf::inspect_elf_runtime(file);
+                    add_deploy(file, {}, facts ? std::string_view(facts->soname)
+                                               : std::string_view{});
+                }
+            }
+        }
         // A DLL found in a runtime search directory is a DERIVED candidate
         // (SPEC-007 R4.3). The plan lists it and does not decide: which file sits
         // beside the program -- a declaration, the toolset's C++ runtime, or this
@@ -2652,6 +2850,9 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         }
     };
     derive_runtime(packages, std::filesystem::path("bin"), plan);
+    plan.packagedCxxLibrary = std::ranges::any_of(packages, [&](auto const& pkg) {
+        return links_a_shared_cxx_library(pkg, targetTriple);
+    });
     if (!runtimeErrors.empty()) {
         std::string text = "a runtime file cannot be placed:";
         for (auto const& e : runtimeErrors) text += "\n  " + e;
@@ -2786,11 +2987,6 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             if (!scannedSources.contains(projectRoot / source))
                 rootBasenameCount[object_filename_for(projectRoot / source, objExt)]++;
     }
-    auto sanitize = [](const std::string& s) {
-        std::string out; out.reserve(s.size());
-        for (char c : s) out += (c == '.' || c == '/' ? '_' : c);
-        return out;
-    };
     // mcpp#239: fold a source's package-relative directory into an object
     // subdir that is ALWAYS downward AND shell-safe. relPath may be absolute or
     // carry `..` when the source lives outside its package root (e.g. a
@@ -2824,7 +3020,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             safe /= safe_component(s);
         }
         return pkg.empty() ? safe
-                           : std::filesystem::path(sanitize(pkg)) / safe;
+                           : std::filesystem::path(name_in_path(pkg)) / safe;
     };
     // A SOURCE OUTSIDE ITS DECLARING PACKAGE IS ADDRESSED BY WHERE IT IS, NOT
     // BY HOW FAR IT IS FROM THAT PACKAGE (mcpp#641, item 3).
@@ -2864,7 +3060,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         if (auto c = container_of(src)) {
             if (auto rel = places.relative(src, packages[*c].root); !rel.empty())
                 return std::filesystem::path("__pkg")
-                     / sanitize(qualified_package_name(packages[*c].manifest))
+                     / name_in_path(qualified_package_name(packages[*c].manifest))
                      / safe_object_prefix({}, rel.parent_path());
         }
         // The identity of a directory, not its spelling on this code page
@@ -2896,7 +3092,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 if (escapes)
                     return { std::filesystem::path("obj")
                            / (pkg.empty() ? std::filesystem::path{}
-                                          : std::filesystem::path(sanitize(pkg)))
+                                          : std::filesystem::path(name_in_path(pkg)))
                            / outside_prefix(src) / fname,
                              {} };
                 return { std::filesystem::path("obj")
@@ -2906,7 +3102,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             return { std::filesystem::path("obj") / fname, {} };
         }
 
-        auto slug = sanitize(pkg.empty()
+        auto slug = name_in_path(pkg.empty()
             ? qualified_package_name(packages[owner].manifest)
             : pkg);
         auto mirrored = safe_object_prefix({}, relPath.parent_path()) / fname;
@@ -2940,6 +3136,10 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                                 / safe_object_prefix({}, sr.parent_path()) / fname;
                 break;
             }
+            // A file of another package that this one compiles (`embed`) is
+            // addressed by that package, wherever its tree is.
+            if (addr.packageRel.empty())
+                if (auto by = outside_prefix(src); *by.begin() == "__pkg") addr.packageRel = by / fname;
         }
         return addr;
     };
@@ -2953,12 +3153,11 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     // so its value reaches its own units and no one else's. A package's own
     // C++ standard is applied in the same way (`apply_own_standards`).
     //
-    // cl.exe is left as it is. `/std:c11` and `/std:c17` also switch on the
-    // conforming preprocessor, and no CI row builds the index with cl, so the
-    // mapping waits for a measurement (W3b in the #693-#696 record). What cl
-    // does not apply is recorded here and reported once by the backend, rather
-    // than dropped in silence.
-    std::map<std::string, std::string, std::less<>> cStandardFlag;
+    // cl.exe has a level for C11 and for C17 and otherwise its default mode,
+    // which a package that declares none keeps (`msvc_c_level_words`). A level
+    // it does not have is recorded here and reported once by the backend,
+    // rather than dropped in silence.
+    std::map<std::string, std::vector<std::string>, std::less<>> cStandardFlag;
     std::map<std::string, std::string, std::less<>> cStandardNotApplied;
     {
         const auto& cd = mcpp::toolchain::dialect_for(tc);
@@ -2966,14 +3165,14 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         for (auto const& p : packages) {
             const auto& declared = p.manifest.buildConfig.cStandard;
             if (clDialect) {
-                if (!declared.empty())
-                    cStandardNotApplied[qualified_package_name(p.manifest)] = declared;
+                auto words = mcpp::toolchain::msvc_c_level_words(declared);
+                if (!words.empty()) cStandardFlag[qualified_package_name(p.manifest)] = std::move(words);
+                else if (!declared.empty()) cStandardNotApplied[qualified_package_name(p.manifest)] = declared;
                 continue;
             }
             const auto own = mcpp::manifest::effective_c_standard(declared);
             if (own == mcpp::manifest::kDefaultCStandard) continue;
-            cStandardFlag[qualified_package_name(p.manifest)] =
-                std::format("{}{}", cd.stdPrefix, own);
+            cStandardFlag[qualified_package_name(p.manifest)] = {std::format("{}{}", cd.stdPrefix, own)};
         }
     }
     std::set<std::string, std::less<>> cStandardNotAppliedSeen;
@@ -2983,7 +3182,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     auto apply_c_standard = [&](CompileUnit& cu) {
         if (cu.kind != mcpp::SourceKind::C) return;
         if (auto it = cStandardFlag.find(cu.packageName); it != cStandardFlag.end())
-            cu.packageCflags.push_back(it->second);
+            cu.packageCflags.append_range(it->second);
         if (auto it = cStandardNotApplied.find(cu.packageName);
             it != cStandardNotApplied.end()
             && cStandardNotAppliedSeen.insert(it->first).second)
@@ -3096,12 +3295,9 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     struct SharedDepTarget {
         std::size_t                   packageIndex = 0;
         std::string                   packageName;
-        // The target as its files are named: `name` is the file's stem
-        // (`compat_sdl3`), which `declaredName` (`sdl3`) is not for a
-        // dependency's library.
+        // The target as its files are named (`library_word`).
         mcpp::manifest::Target        target;
         std::filesystem::path         output;
-        std::string                   declaredName;
     };
     std::vector<SharedDepTarget> sharedDepTargets;
     std::set<std::string> sharedDepPackages;
@@ -3147,31 +3343,19 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             if (t.kind != mcpp::manifest::Target::SharedLibrary) continue;
             sharedDepPackages.insert(qname);
             const auto targetIndex = sharedDepTargets.size();
-            // A DEPENDENCY'S SHARED LIBRARY IS NAMED BY ITS PACKAGE (mcpp#975),
-            // by the function that names its object directory: `compat.sdl3`
-            // and `mcpplibs.mwrap.sdl3` both made `libsdl3.so` from a target
-            // named `sdl3`, and the plan wrote two rules for one file. The
-            // package is spelled as a dependency key spells it: a package of
-            // the default namespace by its bare name, which is the name its
-            // library always had (`libdepShared.so`), another by its namespace
-            // and name (`libcompat_sdl3.so`). A target named otherwise than its
-            // package keeps its name after the package's
-            // (`libcompat_sdl3_extra.so`). A selected member's library is the
-            // build's own product and keeps its target's name; a stated
-            // `soname` is the name it is loaded by either way.
+            // A DEPENDENCY'S SHARED LIBRARY IS NAMED BY ITS PACKAGE
+            // (`library_word`). A selected member's library is the build's own
+            // product and keeps its target's name; a stated `soname` is the
+            // name it is loaded by either way.
             auto named = t;
-            if (!p.selectedMember) {
-                const auto& spelled = p.manifest.package.namespace_ == mcpp::manifest::kDefaultNamespace
-                    ? p.manifest.package.name : qname;
-                named.name = t.name == p.manifest.package.name || t.name == qname
-                    ? sanitize(spelled) : std::format("{}_{}", sanitize(spelled), t.name);
-            }
+            if (!p.selectedMember) named.libraryWord = library_word(p.manifest, t);
+            say_foreign_soname(t, naming, target_output(named, naming));
+            named.soname = soname_in_form(named, naming);
             sharedDepTargets.push_back(SharedDepTarget{
                 .packageIndex = i,
                 .packageName = qname,
                 .target      = named,
                 .output      = target_output(named, naming),
-                .declaredName = t.name,
             });
             sharedTargetsByPackage[i].push_back(targetIndex);
         }
@@ -3301,6 +3485,67 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             add_edges(i == 0 ? manifest.devDependencies : packages[i].manifest.devDependencies);
     }
 
+    // THE PACKAGES THAT SUPPLY A LAYER OF THE TARGET are beneath every image. A
+    // distribution package's library is already built.
+    //
+    // A KERNEL-ABI PACKAGE UNDER NO C LIBRARY OF THE GRAPH IS NOT A LAYER.
+    // When the C library is the platform's (glibc, libSystem, the Windows
+    // CRT), openkal-linux (-macos, -windows) is a static library over it
+    // that a package (`mcpplibs.os`) depends on like any other. Treated as
+    // a layer, it went into the programs only, and a shared image that
+    // reached it was left with `kal_*` undefined: ELF linked it, and a
+    // host that had not linked the package -- CPython importing an
+    // extension module -- refused to load it (`undefined symbol:
+    // kal_process_close`); Mach-O and PE refuse the link. It is beneath
+    // every image when a C library of the graph (`mcpp:c-abi`, openkal-
+    // musl) sits on it, and placed like any static package otherwise.
+    const bool graphHasCLibrary = std::ranges::any_of(packages, [](const auto& pkg) {
+        return !pkg.buildTimeOnly && std::ranges::any_of(pkg.manifest.provides, [](const std::string& p) {
+            return p.starts_with("mcpp:c-abi");
+        });
+    });
+    std::set<std::size_t> layerPackages;
+    for (std::size_t i = 1; i < packages.size(); ++i)
+        if (std::ranges::any_of(packages[i].manifest.provides, [&](const std::string& p) {
+                if (p.starts_with("mcpp:kernel-abi")) return graphHasCLibrary;
+                return p.starts_with("mcpp:") || p == "hosted-standard-library";
+            }))
+            layerPackages.insert(i);
+    // AND OF EVERY PACKAGE'S IMAGES, WHETHER OR NOT AN EDGE NAMES THEM. The
+    // root declares them, or the platform does for it (`step4b_apply_platform`);
+    // the package of a program shipped through `artifacts`, or of a shared
+    // library, depends on the packages it was written against. Its image was
+    // linked without the C library: `undefined symbol: strlen` on an openkal
+    // row (design 2026-12-25, M79).
+    if (graphHasCLibrary)
+        for (std::size_t i = 1; i < packages.size(); ++i) {
+            if (packages[i].buildTimeOnly || layerPackages.contains(i)) continue;
+            auto& deps = directPackageDeps[i];
+            for (auto layer : layerPackages)
+                if (!packages[layer].buildTimeOnly && !std::ranges::contains(deps, layer)) deps.push_back(layer);
+        }
+
+    // A REQUIREMENT IS AN EDGE TO THE PACKAGE THAT MEETS IT, whoever chose that
+    // package. `requires = ["mcpp:kernel-abi=openkal"]` names no package, and the
+    // requirer's `[defaults]` make a dependency only where nothing of the graph
+    // provides the capability. Where the consumer had chosen the supplier, the
+    // program such a package ships through `artifacts`, and its shared library,
+    // were linked without it: every `kal_*` undefined.
+    const auto met_by = [&](std::size_t i, std::size_t j) {
+        return i != j && !packages[j].buildTimeOnly
+            && std::ranges::any_of(packages[i].manifest.requires_, [&](const std::string& wanted) {
+                   return std::ranges::contains(packages[j].manifest.provides, wanted);
+               });
+    };
+    for (std::size_t i = 1; i < packages.size(); ++i) {
+        if (packages[i].buildTimeOnly || layerPackages.contains(i)) continue;
+        for (std::size_t j = 1; j < packages.size(); ++j) {
+            if (!met_by(i, j)) continue;
+            auto& deps = directPackageDeps[i];
+            if (!std::ranges::contains(deps, j)) deps.push_back(j);
+        }
+    }
+
     // WHERE A STATIC PACKAGE UNDER A SHARED LIBRARY IS LINKED (#646 F1).
     //
     // A dependency's shared library used to be linked from its own package's
@@ -3336,36 +3581,12 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             sharedImages[i] = targets.size();
         // Two kinds of package are neither placed nor walked through. A
         // distribution package's library is already built. A package that
-        // provides a target layer (a C library, a compiler runtime, a C++
-        // runtime: `provides = ["mcpp:..."]`) is beneath every image, and
-        // where its objects go is the runtime contract's decision, which
-        // #641 made (`cxx_runtime = { shared = "self-contained" }`).
-        //
-        // A KERNEL-ABI PACKAGE UNDER NO C LIBRARY OF THE GRAPH IS NOT A LAYER.
-        // When the C library is the platform's (glibc, libSystem, the Windows
-        // CRT), openkal-linux (-macos, -windows) is a static library over it
-        // that a package (`mcpplibs.os`) depends on like any other. Treated as
-        // a layer, it went into the programs only, and a shared image that
-        // reached it was left with `kal_*` undefined: ELF linked it, and a
-        // host that had not linked the package -- CPython importing an
-        // extension module -- refused to load it (`undefined symbol:
-        // kal_process_close`); Mach-O and PE refuse the link. It is beneath
-        // every image when a C library of the graph (`mcpp:c-abi`, openkal-
-        // musl) sits on it, and placed like any static package otherwise.
-        const bool graphHasCLibrary = std::ranges::any_of(packages, [](const auto& pkg) {
-            return std::ranges::any_of(pkg.manifest.provides, [](const std::string& p) {
-                return p.starts_with("mcpp:c-abi");
-            });
-        });
-        std::set<std::size_t> boundaries;
-        for (std::size_t i = 1; i < packages.size(); ++i) {
-            auto const& pm = packages[i].manifest;
-            const bool layer = std::ranges::any_of(pm.provides, [&](const std::string& p) {
-                if (p.starts_with("mcpp:kernel-abi")) return graphHasCLibrary;
-                return p.starts_with("mcpp:") || p == "hosted-standard-library";
-            });
-            if (layer || mcpp::pack::is_distribution_package(pm)) boundaries.insert(i);
-        }
+        // supplies a layer is beneath every image (`layerPackages`), and where
+        // its objects go is the runtime contract's decision, which #641 made
+        // (`cxx_runtime = { shared = "self-contained" }`).
+        auto boundaries = layerPackages;
+        for (std::size_t i = 1; i < packages.size(); ++i)
+            if (mcpp::pack::is_distribution_package(packages[i].manifest)) boundaries.insert(i);
         auto placement = place_static_packages(placementEdges, sharedImages, boundaries);
         for (auto const& [staticIndex, sharedIndex] : placement.intoImage) {
             placedInImage.insert(qualified_package_name(packages[staticIndex].manifest));
@@ -3377,7 +3598,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             c.program = conflict.root;
             for (auto sharedIndex : conflict.images)
                 for (auto targetIndex : sharedTargetsByPackage[sharedIndex])
-                    c.images.push_back(sharedDepTargets[targetIndex].target.name);
+                    c.images.push_back(sharedDepTargets[targetIndex].target.library_word());
             plan.staticPlacementConflicts.push_back(std::move(c));
         }
     }
@@ -3417,7 +3638,8 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 // exiting 127.
                 for (auto const& alias : runtime_aliases_for_target(dep.target, naming))
                     lu.implicitInputs.push_back(alias);
-                auto flags = shared_library_link_flags(dep.target, naming, targetTriple);
+                const bool direct = platform && platform->active && platform->fields.link.driver.value == "lld";
+                auto flags = shared_library_link_flags(dep.target, naming, targetTriple, direct);
                 lu.linkFlags.insert(lu.linkFlags.end(), flags.begin(), flags.end());
                 // A CONSUMER IN ANOTHER DIRECTORY NEEDS THE WAY BACK. The
                 // search path above is the consumer's own directory, which is
@@ -3430,7 +3652,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 // library's directory keeps its link line.
                 const auto libDir = dep.output.parent_path().lexically_normal();
                 const auto unitDir = lu.output.parent_path().lexically_normal();
-                if (!naming.sharedNeedsImportLib && !unitDir.empty() && libDir != unitDir) {
+                if (!direct && !naming.sharedNeedsImportLib && !unitDir.empty() && libDir != unitDir) {
                     const auto rel = libDir.lexically_relative(unitDir).generic_string();
                     const bool macho = targetTriple.empty() ? (mcpplibs::os::host() == mcpplibs::os::platform::macos)
                                                             : targetTriple.is_mach_o();
@@ -3660,7 +3882,8 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
 
     for (auto const& dep : sharedDepTargets) {
         LinkUnit lu;
-        lu.targetName = dep.declaredName;
+        lu.targetName = dep.target.name;
+        lu.libraryWord = dep.target.library_word();
         lu.package    = dep.packageName;
         lu.kind       = LinkUnit::SharedLibrary;
         lu.dependencyOwned = true;
@@ -3669,7 +3892,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         if (msvcTarget && !dep.target.windows_auto_export() && !dep.target.exportPatterns.empty())
             return std::unexpected(exports_without_discovery(dep.target, dep.packageName));
         if (msvcTarget && dep.target.windows_auto_export() && !lu.importLibrary.empty())
-            lu.defFile = std::filesystem::path("bin") / (dep.target.name + ".def");
+            lu.defFile = std::filesystem::path("bin") / (dep.target.library_word() + ".def");
         lu.autoExportStated = dep.target.windowsAutoExportDeclared;
         lu.soname     = dep.target.soname;
         lu.exportPatterns = dep.target.exportPatterns;
@@ -4137,9 +4360,11 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         if (t.kind == mcpp::manifest::Target::Library) {
             lu.kind   = LinkUnit::StaticLibrary;
             lu.output = target_output(t, naming);
+            lu.libraryWord = t.name;
         } else if (t.kind == mcpp::manifest::Target::SharedLibrary) {
             lu.kind   = LinkUnit::SharedLibrary;
             lu.output = target_output(t, naming);
+            lu.libraryWord = t.library_word();
             lu.importLibrary = import_library_for(t, naming);
             // MSVC only: MinGW's linker auto-exports, and generating a second
             // source of truth for what a DLL exports is how the two disagree.
@@ -4148,7 +4373,8 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             if (msvcTarget && t.windows_auto_export() && !lu.importLibrary.empty())
                 lu.defFile = std::filesystem::path("bin") / (t.name + ".def");
             lu.autoExportStated = t.windowsAutoExportDeclared;
-            lu.soname = t.soname;
+            say_foreign_soname(t, naming, lu.output);
+            lu.soname = soname_in_form(t, naming);
             lu.exportPatterns = t.exportPatterns;
             lu.runtimeAliases = runtime_aliases_for_target(t, naming);
         } else if (t.kind == mcpp::manifest::Target::TestBinary) {
@@ -4168,7 +4394,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             lu.kind   = LinkUnit::SharedLibrary;
             lu.output = target_output(t, naming, /*asSharedObject=*/true);
             lu.importLibrary = import_library_for(t, naming);
-            lu.soname = t.soname;
+            lu.soname = soname_in_form(t, naming);
             lu.exportPatterns = t.exportPatterns;
             lu.runtimeAliases = runtime_aliases_for_target(t, naming);
             if (!t.main.empty()) lu.entryMain = projectRoot / t.main;
@@ -4184,6 +4410,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             if (!t.main.empty()) lu.entryMain = projectRoot / t.main;
             lu.windowsSubsystem = t.windowsSubsystem;
             lu.windowsEntry     = t.windowsEntry;
+            if (!t.linkageDefault.empty()) lu.holdsCLibrary = t.linkageDeclaredBy;
             // An executable with no program start exists only where the row's
             // data states how one is linked (mcpp#981); elsewhere the image's
             // starter calls `main`, and the statement is refused naming it.
@@ -4314,7 +4541,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 auto base = std::ranges::find_if(plan.compileUnits,
                     [&](const CompileUnit& cu) { return cu.object == entryObject; });
                 CompileUnit own = base != plan.compileUnits.end() ? *base : main_cu;
-                own.object = std::filesystem::path("obj") / "_entry" / sanitize(t.name)
+                own.object = std::filesystem::path("obj") / "_entry" / name_in_path(t.name)
                            / entryObject.lexically_relative("obj");
                 auto add = [&](const std::vector<std::string>& defines,
                                const std::vector<std::string>& cflags,
@@ -4432,7 +4659,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             if (entryDefinesMain && depMainSources.contains(cu.source)) continue;
             if (t.has_build_variant() && cu.packageName == rootPackage && cu.providesModule.empty()) {
                 CompileUnit v = cu;
-                v.object = std::filesystem::path("obj") / "_variant" / sanitize(t.name)
+                v.object = std::filesystem::path("obj") / "_variant" / name_in_path(t.name)
                          / cu.object.lexically_relative("obj");
                 vary(v);
                 lu.objects.push_back(v.object);
@@ -4476,9 +4703,10 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         // its package's intermediate files and placed beside each member
         // program that ships it (step 6, §15 of the 2026-09-29 design).
         if (manifest.package.virtualRoot)
-            lu.output = std::filesystem::path("obj") / sanitize(owner) / lu.output.filename();
+            lu.output = std::filesystem::path("obj") / name_in_path(owner) / lu.output.filename();
         lu.windowsSubsystem = r.target.windowsSubsystem;
         lu.windowsEntry     = r.target.windowsEntry;
+        if (!r.target.linkageDefault.empty()) lu.holdsCLibrary = r.target.linkageDeclaredBy;
         lu.loaderTagFlag    = loader_tag_flag(lu.kind);
         for (auto const& other : plan.linkUnits)
             if (other.output == lu.output)
@@ -4589,17 +4817,15 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         for (auto i : seen)
             if (links_objects_of(qualified_package_name(packages[i].manifest), r.packageIndex))
                 append_direct_shared_deps(lu, i);
-        // In a workspace plan the plan's own line pools the dependencies'
-        // flags and not a member's, so the program links with its closure's
-        // line, as a member's program does, in a group that places nothing.
-        if (manifest.package.virtualRoot) {
+        // The plan's own line pools the dependencies' flags and holds the
+        // root's own, in a workspace plan not a member's: the program links
+        // with its closure's line, as a member's program and a dependency's
+        // shared library do (SPEC-004 §9.6), in a group that places nothing.
+        {
             BuildPlan::LinkGroup group;
             group.linkOnly   = true;
             group.productDir = lu.output.parent_path();
-            group.ldflags    = manifest.buildConfig.graphLdflags;
-            for (auto i : seen)
-                for (auto const& f : packages[i].linkUsage.ldflags)
-                    group.ldflags.push_back(f);
+            group.ldflags    = closure_ldflags(r.packageIndex, seen);
             std::vector<mcpp::modgraph::PackageRoot> closurePackages;
             for (auto i : seen) closurePackages.push_back(packages[i]);
             derive_runtime(closurePackages, group.productDir, group);
@@ -4735,6 +4961,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             if (t.kind == mcpp::manifest::Target::Library) {
                 lu.kind   = LinkUnit::StaticLibrary;
                 lu.output = place(target_output(t, naming));
+                lu.libraryWord = t.name;
             } else if (t.kind == mcpp::manifest::Target::Application
                        && mcpp::toolchain::triple::application_form(targetTriple)
                           == mcpp::toolchain::triple::ApplicationForm::SharedObject) {
@@ -4742,7 +4969,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 lu.output = place(target_output(t, naming, /*asSharedObject=*/true));
                 lu.importLibrary = import_library_for(t, naming);
                 if (!lu.importLibrary.empty()) lu.importLibrary = place(lu.importLibrary);
-                lu.soname = t.soname;
+                lu.soname = soname_in_form(t, naming);
                 lu.exportPatterns = t.exportPatterns;
                 for (auto const& alias : runtime_aliases_for_target(t, naming))
                     lu.runtimeAliases.push_back(place(alias));
@@ -4754,6 +4981,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                           : place(target_output(t, naming));
                 lu.windowsSubsystem = t.windowsSubsystem;
                 lu.windowsEntry     = t.windowsEntry;
+                if (lu.kind == LinkUnit::Binary && !t.linkageDefault.empty()) lu.holdsCLibrary = t.linkageDeclaredBy;
                 if (lu.kind == LinkUnit::TestBinary) keep_what_tests_reach(lu, pkg.manifest);
             }
             lu.loaderTagFlag = loader_tag_flag(lu.kind);
@@ -5104,7 +5332,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             return digest[pkg] = mcpp::toolchain::hash_string(text).substr(0, 8);
         };
         for (auto const& [pkg, text] : own)
-            instanceDirs[pkg] = sanitize(pkg) + "/" + digest_of(pkg);
+            instanceDirs[pkg] = name_in_path(pkg) + "/" + digest_of(pkg);
         plan.instanceDirs = instanceDirs;
     }
     {
@@ -5114,10 +5342,10 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             if (it == instanceDirs.end()) return std::nullopt;
             auto part = cu.object.begin();
             if (part == cu.object.end() || *part != "obj" || ++part == cu.object.end()
-                || *part != std::filesystem::path(sanitize(cu.packageName)))
+                || *part != std::filesystem::path(name_in_path(cu.packageName)))
                 return std::nullopt;
             return std::filesystem::path("obj") / it->second / cu.object.lexically_relative(
-                std::filesystem::path("obj") / sanitize(cu.packageName));
+                std::filesystem::path("obj") / name_in_path(cu.packageName));
         };
         for (auto& cu : plan.compileUnits)
             if (auto to = instance_object(cu)) {
@@ -5307,6 +5535,33 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
             return it != ownerOfObject.end() && it->second != lu.package;
         });
     }
+    // A PLATFORM THAT HIDES BY DEFAULT (`-fvisibility=hidden` in its compile
+    // convention) left a shared library exporting nothing of its own, with no
+    // diagnostic (design 2026-12-25, M18). Its export list is made from its own
+    // package's objects, as the `.def` is made on MSVC.
+    const auto imageTriple = targetTriple.empty() ? mcpp::toolchain::triple::host_triple()
+                                                  : targetTriple;
+    const bool elfImage = !imageTriple.is_pe() && !imageTriple.is_mach_o()
+                       && !imageTriple.str().starts_with("wasm");
+    auto hides = [](const std::vector<std::string>& flags) {
+        return std::ranges::find(flags, "-fvisibility=hidden") != flags.end();
+    };
+    if (platform && platform->active && elfImage
+        && (hides(platform->flags.cflags) || hides(platform->flags.cxxflags))) {
+        for (auto& lu : plan.linkUnits) {
+            if (lu.kind != LinkUnit::SharedLibrary) continue;
+            for (auto const& o : lu.objects) {
+                const auto it = ownerOfObject.find(o);
+                const bool own = it != ownerOfObject.end()
+                    ? it->second == lu.package
+                    : o.extension() == ".o";   // an `object` action's
+                if (own) lu.exportObjects.push_back(o);
+            }
+            if (lu.exportObjects.empty()) continue;
+            lu.exportScript = std::filesystem::path("obj") / "exports" / lu.output.filename();
+            lu.exportScript += ".ver";
+        }
+    }
     // THE C LIBRARY LEADS A MACH-O IMAGE. This format's loader runs an image's
     // initialisers before its entry, in link order, so a C library of the
     // graph (`mcpp:c-abi`, openkal-musl) is brought up by an initialiser of
@@ -5332,6 +5587,24 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     for (auto& v : artifactVariants) plan.compileUnits.push_back(std::move(v));
     apply_own_standards(plan, packages, tc);
 
+    // A PROGRAM THAT HOLDS ITS C LIBRARY has no loader: it takes no shared
+    // library, and where the C library is the system's own nothing holds it.
+    for (auto const& lu : plan.linkUnits) {
+        if (lu.holdsCLibrary.empty()) continue;
+        if (!mcpp::toolchain::target_supports_full_static(tc.targetTriple,
+                                                          mcpp::toolchain::platform::supports_full_static()))
+            return std::unexpected(std::format(
+                "{}: a program of {} has its C library from the system and cannot hold it\n"
+                "       state it for the systems it is meant for: [target.'cfg(os = \"linux\")'.targets.{}]",
+                lu.holdsCLibrary, tc.targetTriple.empty() ? std::string("this system") : tc.targetTriple,
+                lu.targetName));
+        if (!lu.sharedImages.empty())
+            return std::unexpected(std::format(
+                "{}: '{}' takes the shared library {} of this build, and a program that holds its C library "
+                "has no loader for one\n"
+                "       link that library static (`linkage = \"static\"` on the dependency), or leave the statement out",
+                lu.holdsCLibrary, lu.targetName, lu.sharedImages.front().image.filename().string()));
+    }
     return plan;
 }
 
