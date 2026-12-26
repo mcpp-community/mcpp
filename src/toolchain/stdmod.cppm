@@ -309,18 +309,6 @@ std::string precompile_failure_note(std::string_view diagnostics, std::string_vi
                "toolchain's path has one (the mcpp home, or the tree it was named by).\n"
                "      Put the home on an ASCII path (`mcpp self init --home <dir>`), or build "
                "with llvm, whose modules do not go through that protocol.";
-    // CLANG AND THE MSVC STL OF VISUAL STUDIO 2026 FOR ARM64. clang 23.1.3
-    // stops in the UCRT's malloc.h, which the STL's <exception> includes in
-    // the module's purview and which declares _alloca once: measured with
-    // MSVC 14.52.37025 for aarch64-pc-windows-msvc on x86_64 and ARM64
-    // machines; x86_64 with the same headers, and Visual Studio 2022's STL
-    // for aarch64, build (design 2026-12-18 VW5; an LLVM defect, mcpp#1027).
-    if (diagnostics.find("declaration of '_alloca' in the global module follows declaration in module std")
-        != std::string_view::npos)
-        return "\nnote: clang does not precompile this Visual Studio's std module for "
-               "aarch64-pc-windows-msvc (an LLVM defect, mcpp#1027).\n"
-               "      Build with Visual Studio's compiler (`--toolchain msvc@system`, the "
-               "default of Windows on ARM64), or for `aarch64-windows-gnu`.";
     return {};
 }
 
@@ -601,6 +589,13 @@ std::expected<StdModule, StdModError> ensure_built(
         std::filesystem::create_directories(sm.bmiPath.parent_path(), ec);
         if (ec) return std::unexpected(StdModError{
             std::format("cannot create '{}': {}", sm.bmiPath.parent_path().string(), ec.message())});
+        std::vector<std::pair<std::filesystem::path, std::string>> read;
+        if (is_clang(tc)) read = mcpp::toolchain::clang::std_module_files(tc, sm.cacheDir);
+        for (auto const& [file, content] : read) {
+            std::filesystem::create_directories(file.parent_path(), ec);
+            if (!mcpp::home::write_replacing(file, content))
+                return std::unexpected(StdModError{std::format("cannot write '{}'", file.string())});
+        }
 
         auto out = run_commands(stdCommands, tc);
         if (!out) return std::unexpected(with_coroutine_note(out.error()));

@@ -32,6 +32,10 @@
 - A description that changes the files it writes into its package (`generated_files`), at the same version, has what
   reads them compiled again. The unit cache knew a file of a package by its path alone, and an index that corrected a
   `config.h` had its users keep the objects compiled over the previous one, without a word (SPEC-001 §10.2).
+- On Windows on ARM64, Clang builds `import std` with Visual Studio 2026 (`--toolchain llvm`). Its `std` module did not
+  precompile: "declaration of '_alloca' in the global module follows declaration in module std". The UCRT's `malloc.h`
+  is now read in the module's global fragment, as it is for x86_64 through `intrin.h`; no file of Visual Studio is
+  changed. The default there stays `msvc@system`.
 - NASM sources build beside cl.exe. Their include directories were written `/I<dir>`, cl.exe's spelling, which NASM
   reads as an input file: "more than one input file specified".
 

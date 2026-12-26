@@ -243,17 +243,29 @@ UTest gcc_asks_its_librarys_manifest_where_no_layout_holds{"ToolchainStdmod/GccA
 // names a known cause is decided from them: both streams are read, on every path that precompiles
 // the std module (a build program's as the project's).
 UTest a_known_cause_is_named_after_the_diagnostics{"ToolchainStdmod/AKnownCauseIsNamedAfterTheDiagnostics", [] {
-    const auto alloca_note = mcpp::toolchain::precompile_failure_note(
-        "C:/Program Files (x86)/Windows Kits/10/Include/10.0.26100.0/ucrt/malloc.h:55:15: error: declaration of "
-        "'_alloca' in the global module follows declaration in module std",
-        "clang++.exe -std=c++23 --precompile std.ixx");
-    expect(alloca_note.find("mcpp#1027") != std::string::npos
-           && alloca_note.find("msvc@system") != std::string::npos
-           && alloca_note.find("aarch64-windows-gnu") != std::string::npos) << alloca_note;
     expect(mcpp::toolchain::precompile_failure_note("error: something else", "clang++ std.cppm").empty());
     const auto ascii = mcpp::toolchain::precompile_failure_note(
         "error: malformed string in INCLUDE-TRANSLATE", "g++ -I/tmp/\xe5\xae\xb6/include std.cc");
     expect(ascii.find("outside ASCII") != std::string::npos) << ascii;
+}};
+
+// mcpp#1027 (UP-18): Visual Studio's std.ixx for ARM64 is precompiled with the UCRT's <malloc.h> in the global module
+// fragment, by a header ahead of the UCRT's; every other std module is given what it was.
+UTest visual_studios_std_module_for_arm64_has_malloc_h_first{"ToolchainStdmod/VisualStudiosStdModuleForArm64HasMallocHFirst", [] {
+    const std::filesystem::path cache = "/cache/std/key";
+    auto tc = clang_toolchain();
+    for (auto const& [triple, source, has] : std::initializer_list<std::tuple<std::string_view, std::string_view, bool>>{
+             {"aarch64-pc-windows-msvc", "/vs/modules/std.ixx", true}, {"x86_64-pc-windows-msvc", "/vs/modules/std.ixx", false},
+             {"aarch64-linux-gnu", "/llvm/share/libc++/v1/std.cppm", false}, {"aarch64-pc-windows-msvc", "/pkg/std.cppm", false}}) {
+        tc.targetTriple = triple;
+        tc.stdModuleSource = source;
+        const auto files = clang::std_module_files(tc, cache);
+        const auto commands = clang::std_module_build_commands(tc, cache, cache / "pcm.cache" / "std.pcm", "", "-std=c++23");
+        expect(eq(files.size(), has ? 1u : 0u)) << triple << " " << source;
+        expect(eq(commands[0].contains("ahead") && commands[0].contains(" -isystem "), has)) << commands[0];
+        expect(!commands[1].contains("ahead")) << commands[1];
+        if (has) expect(files[0].first == cache / "ahead" / "assert.h" && files[0].second.starts_with("#include <malloc.h>\n"));
+    }
 }};
 
 // Clang is one binary for every target, so the library its build has is the target's and not the machine's: on Windows

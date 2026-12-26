@@ -13,7 +13,8 @@
 # CANDIDATE_NETWORK_DIR, a directory on a network volume, a project there builds and runs, and the
 # bundle installed there builds it as well. A dependency from a git repository is read by the image
 # itself. The okb runs under the earliest runner a home may have, to its end. On Windows a toolchain
-# named by a path outside every store is probed to its end (mcpp#1120).
+# named by a path outside every store is probed to its end (mcpp#1120), and on ARM64 llvm builds a
+# program that imports std for the MSVC ABI (mcpp#1027, UP-18).
 set -euo pipefail
 fail() { echo "candidate: $*" >&2; exit 1; }
 
@@ -148,6 +149,19 @@ else
     [[ $rc -ne 124 ]] || { cat "$work/named.log"; fail "a toolchain named by a path outside every store: the plan did not end in 180 s"; }
     [[ $rc -ne 0 ]] || { cat "$work/named.log"; fail "a driver that is no compiler was accepted"; }
     echo "candidate: a toolchain named by a path outside every store is probed to its end (exit $rc)"
+  fi
+
+  # Windows on ARM64 builds with Visual Studio's compiler unless told otherwise, and llvm builds for the same ABI:
+  # both std modules of Visual Studio 2026 precompile with it (mcpp#1027, UP-18).
+  if [[ "$os-$arch" == windows-aarch64 ]]; then
+    byllvm="$work/by-llvm"
+    mkdir -p "$byllvm/src"
+    cp "$project/mcpp.toml" "$byllvm/"
+    printf 'import std.compat;\nint main() { try { throw std::runtime_error("one"); } catch (std::exception const& e) { std::println("llvm built this, {} thrown, {}", e.what(), ::strlen("four")); } }\n' > "$byllvm/src/main.cpp"
+    ( cd "$byllvm" && env -u MCPP_HOME "$prefix/bin/mcpp$exe" run --toolchain llvm@23.1.3 --target aarch64-windows-msvc ) > "$work/by-llvm.log" 2>&1 \
+      || { cat "$work/by-llvm.log"; fail "llvm did not build and run a program that imports std for aarch64-windows-msvc"; }
+    grep -q 'llvm built this, one thrown, 4' "$work/by-llvm.log" || { cat "$work/by-llvm.log"; fail "the program llvm built printed nothing"; }
+    echo "candidate: llvm builds import std and std.compat for aarch64-windows-msvc"
   fi
 
   # The image and the end of a run (V4): Ctrl-C reaches the program the image started, and a

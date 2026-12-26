@@ -37,10 +37,10 @@ host-aware:
   MSVC ABI.
 - Windows on ARM64 *(2026.12.20.1+)* with a usable MSVC uses `msvc@system`,
   Visual Studio's own compiler (`Hostarm64/arm64`), for the MSVC ABI
-  (`aarch64-windows-msvc`): clang 23.1.3 does not precompile the `std` module
-  of Visual Studio 2026's STL (MSVC 14.52) for that target (`declaration of
-  '_alloca' in the global module follows declaration in module std`, an LLVM
-  defect); the same STL builds for x86_64. Without usable MSVC it
+  (`aarch64-windows-msvc`). `llvm@23.1.3` builds for the same ABI, `import std`
+  included *(2026.12.27.1+; before, it stopped at Visual Studio 2026's `std`
+  module)*, and assembles GNU-syntax `.S` sources, which `cl.exe` does not.
+  Without usable MSVC it
   uses `llvm@23.1.3`, native, with target `aarch64-windows-gnu` (the MinGW-w64
   base package: UCRT, libc++, static by default); no GCC payload runs there
   unless one is declared (`gcc@17.0.0-<date>`, below).
