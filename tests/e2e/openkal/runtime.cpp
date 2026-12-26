@@ -104,16 +104,20 @@ s::project library(const fs::path& dir) {
                             {"src/counter.c", "#include <tiny.h>\n__attribute__((visibility(\"default\"))) int library_next(void) { return tiny_next(); }\n"}});
 }
 
-// The platform of the target as a package of the test's own at `dir`: a copy of the one this engine
-// uses, which states the test's program as the maker of a library's interface.
-void write_platform(const fs::path& dir, const s::project& asked, std::string_view target) {
+// The platform of the target as a package of the test's own at `dir`: a copy of the one this engine uses.
+s::project copy_platform(const fs::path& dir, const s::project& asked, std::string_view target) {
     const auto env = asked.mcpp({"self", "env", "--target", std::string(target), "--format", "json"});
     expect(fatal(e2e::succeeded(env))) << s::text(env);
     const auto version = s::json(env.out)["data"]["platform"]["version"].get<std::string>();
     const auto found = s::glob(s::shared_home() / "xpkgs/mcpplibs-x-openkal-platform" / version, "*/mcpp.toml");
     expect(fatal(found.size() == 1)) << "the platform " << version << " is not in the home";
     fs::copy(found.front().parent_path(), dir, fs::copy_options::recursive);
-    const s::project platform(dir, {});
+    return s::project(dir, {});
+}
+
+// The same, which states the test's program as the maker of a library's interface.
+void write_platform(const fs::path& dir, const s::project& asked, std::string_view target) {
+    const auto platform = copy_platform(dir, asked, target);
     auto manifest = std::regex_replace(platform.read("mcpp.toml"), std::regex("\ninterface +=[^\n]*"), "");
     const auto add = [&](std::string_view table, std::string_view line) {
         const auto at = manifest.find(table);
@@ -580,6 +584,40 @@ E2E runtimes{"runtimes", s::home_fixture, timeout{std::chrono::minutes{20}}, [] 
         const auto bytes = s::read_file(*library);
         expect(bytes.contains("described for an image")) << s::text(r);
     };
+    "1224 a program over a platform's git revision is packed with that platform's runner"_test[s::llvm][s::git] = [] {
+        // SPEC-014 §4.2. The runner a self-contained package holds is a program built over the target's platform, in a
+        // build of its own. Where the project names the platform by a git revision, that build reads the directory the
+        // revision was read to: it asked the index for the version the revision states, which no index has before the
+        // platform is released. The version here is one that no index has.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        const s::project app(tmp / "app", {{"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n"},
+                                           {"src/main.c", "#include <stdio.h>\nint main(void) { puts(\"packed\"); return 0; }\n"}});
+        const auto platform = copy_platform(tmp / "platform", app, target);
+        platform.write("mcpp.toml", std::regex_replace(platform.read("mcpp.toml"), std::regex("\nversion( *)= *\"[^\"]*\""),
+                                                       "\nversion$1= \"99.0.0\"", std::regex_constants::format_first_only));
+        const auto git = [&](std::vector<std::string> args) {
+            const auto program = s::on_path("git");
+            expect(fatal(program.has_value())) << "no git";
+            args.insert(args.begin(), {"-c", "user.name=t", "-c", "user.email=t@t.invalid", "-c", "core.autocrlf=false"});
+            const auto r = s::run(*program, args, tmp / "platform");
+            expect(fatal(e2e::succeeded(r))) << "git: " << s::text(r);
+            return r.out;
+        };
+        git({"init", "-q", "-b", "main", "."});
+        git({"add", "-A"});
+        git({"commit", "-qm", "a platform"});
+        auto rev = git({"rev-parse", "HEAD"});
+        while (!rev.empty() && std::isspace(static_cast<unsigned char>(rev.back()))) rev.pop_back();
+        app.write("mcpp.toml", std::format("{}\n[target.{}]\nplatform = {{ name = \"openkal-platform\", git = '{}', rev = \"{}\" }}\n",
+                                           app.read("mcpp.toml"), target, (tmp / "platform").generic_string(), rev));
+        const auto r = app.mcpp({"pack", "--target", target, "--mode", "self-contained", "--pkg-format", "dir", "-o", "out"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(s::text(r), "openkal-platform 99.0.0")) << s::text(r);
+        const auto ran = s::run(app.at("target/dist/out/bin/app"), {});
+        expect(e2e::contains(s::text(ran), "packed")) << s::text(ran);
+    };
+
     "1215 a base package gives way whole where a package of the graph supplies one of its layers"_test[s::llvm] = [] {
         // The base is this machine's default. A program over it uses it; one whose dependency is the C library has
         // that one alone, the reports say so, and what asks only for the environment is answered as a build is.

@@ -2778,6 +2778,15 @@ constexpr std::string_view host_system() { return mcpp::toolchain::platform::nam
 // conventions nor the platform -- which no program is built for.
 struct ProgramRow { std::string triple; std::string mode; std::string platform; bool served = true; };
 
+// A platform as `--platform` names it to a build of its own: the release the index holds, or the directory it was
+// read from where the project names a directory or a git revision. By its version a revision that no index has yet was
+// asked of the index, and a pack over it ended there.
+std::string platform_ref_of(const mcpp::platform::Resolved& P) {
+    const auto& source = P.selection.ref.spec;
+    if (!source.path.empty() || !source.git.empty()) return "path:" + P.root.generic_string();
+    return std::format("{}@{}", P.package, P.version);
+}
+
 // The platform a generated program of `triple` is built over, as `--platform`
 // names it: the target's platform where its hosted arrangement serves the
 // triple (SPEC-013 §5.4), else none. A Linux program over the hosted
@@ -2793,15 +2802,7 @@ std::string hosted_platform_for(const mcpp::platform::Resolved* P, std::string_v
         auto h = mcpp::toolchain::triple::parse(x);
         return h && h->str() == t->str();
     });
-    if (!listed) return {};
-    if (!P->selection.ref.spec.path.empty()) return "path:" + P->root.generic_string();
-    return std::format("{}@{}", P->package, P->version);
-}
-
-// The platform a row a platform defines is built over, as `--platform` names it.
-std::string platform_ref_of(const mcpp::platform::Resolved& P) {
-    if (!P.selection.ref.spec.path.empty()) return "path:" + P.root.generic_string();
-    return std::format("{}@{}", P.package, P.version);
+    return listed ? platform_ref_of(*P) : std::string();
 }
 
 ProgramRow program_row(std::string_view system, std::string_view arch, bool single,

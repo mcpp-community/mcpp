@@ -130,6 +130,8 @@
   until it is cleaned: the object is copied after its module interface.
 - Several builds at once renew the roots of one store. On Windows, where a root is exchanged by renames, one of them
   could meet the others at each attempt and report that the store's roots of the build were not registered.
+- `mcpp pack --mode self-contained` over a platform the project names by a git revision builds the package's runner over
+  that revision. It asked the index for the version the revision states and ended where the index has none.
 - The first build for an openkal target no longer warns that the project chose another version of a member of the
   platform's group: the choice was that of the platform's own tool, in its own build (SPEC-013 §7.5).
 - A build without `--target` reads its conditions for the target its toolchain builds for: `cfg(env = "gnu")`
