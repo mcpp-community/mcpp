@@ -80,10 +80,12 @@
 
 ### Changed
 
-- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.0` by default (openkal 0.27.5, openkal-image
-  0.10.2, openkal-musl 0.32.0, openkal-llvm-runtime 0.23.0). Their C library, C++ run-time and compiler's
-  run-time are libokrt 1.0.0, a package already built (`xim:libokrt-dev`), so a project compiles its own sources
-  alone; `sysroot = "source"` builds them with it, as before.
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.1` by default (openkal 0.27.5, openkal-image
+  0.10.2, openkal-musl 0.32.1, openkal-llvm-runtime 0.23.0). Their C library, C++ run-time and compiler's
+  run-time are libokrt 1.0.1, a package already built (`xim:libokrt-dev`), so a project compiles its own sources
+  alone; `sysroot = "source"` builds them with it, as before. A static object of an image that reads a file, asks for
+  the current directory or writes to a stream is answered from its own start. From the second start on, which begins
+  from a snapshot, it found no file, the directory `/` and lost what it wrote.
 - The file named with `mcpp pack -o` states its container where neither `--pkg-format` nor `[pack] format` does, and
   its compression where neither `--compress` nor `[pack] compress` does: `-o app.zip` is a zip, `-o lib.tar.zst` a
   tar compressed with zstd. A package of a Windows target was a zip under any name, `lib.tar.gz` too, which nothing
@@ -140,7 +142,7 @@
   (SPEC-007 R10.7).
 - A runner that a package carries, and a program that carries its image, ask for the features their platform states for
   the carrier's package (`carrier = { package = { ..., features = [...] } }`, SPEC-013 §1.1): they were read and not
-  written. Through openkal-platform 0.34.0 such a program gives the image 8 MiB of stack on Windows, as `okrun` does.
+  written. Through openkal-platform 0.34.1 such a program gives the image 8 MiB of stack on Windows, as `okrun` does.
   It had 1 MiB, and mcpp in its own package ended without a word (status 253) where `mcpp pack` had a host tool to build.
 - The libraries packages name (`[runtime] libraries`) are given to the linker with those of a package before those of
   the packages it depends on, and a word of the linker's among them (`-Wl,--start-group`) stays with its package. They stood in the order the project's dependencies were found, so two static library
