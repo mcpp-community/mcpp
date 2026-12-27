@@ -221,11 +221,14 @@ check_prebuilt(const mcpp::manifest::Manifest& m, const PrebuiltCheck& in)
         // The device dimension is not part of the tag string, so a listing
         // that printed only the tag would show two indistinguishable lines for
         // a package publishing a CPU and a device build of the same triple.
+        // A leg holds an archive and a shared library: its tag is said once.
         std::string tags;
-        for (auto const* a : libraries)
-            if (!a->abi.empty())
-                tags += std::format("\n                   {}", a->accel.empty()
-                                        ? a->abi : std::format("{}  accel={}", a->abi, a->accel));
+        for (auto const* a : libraries) {
+            if (a->abi.empty()) continue;
+            const auto line = std::format("\n                   {}", a->accel.empty()
+                                              ? a->abi : std::format("{}  accel={}", a->abi, a->accel));
+            if (!(tags + '\n').contains(line + '\n')) tags += line;
+        }
         std::string why;
         bool accelOnly = !bestRefusal.empty();
         for (auto const& b : bestRefusal) {
