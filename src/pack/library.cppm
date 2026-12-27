@@ -270,6 +270,7 @@ import mcpp.pack.distribution;
 import mcpp.modgraph.glob;
 import mcpp.build.command_line;
 import mcpp.build.linked_files;
+import mcpp.build.seal;            // what is stripped and sealed again has the published image's build-id
 import mcpp.run;
 import mcpp.ui;
 import mcpp.diag;
@@ -582,8 +583,12 @@ std::expected<PackageLeg, LibraryPackError> stage_leg(const LibraryPackPlan& pla
     // A sealed image cannot be stripped: what is stripped is the link's
     // output, sealed again after step 4.
     const bool reseal = plan.strip && static_cast<bool>(leg.seal);
-    if (auto r = copy_into(reseal ? leg.unsealed : leg.artifact, dst); !r)
+    if (reseal) {
+        if (auto r = mcpp::build::copy_unsealed(leg.unsealed, leg.artifact, dst); !r)
+            return std::unexpected(LibraryPackError{ r.error() });
+    } else if (auto r = copy_into(leg.artifact, dst); !r) {
         return std::unexpected(r.error());
+    }
 
     // The import library travels beside the .dll, and it is what the emitted
     // manifest names as the link input. Refused rather than skipped when

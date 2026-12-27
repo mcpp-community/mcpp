@@ -834,8 +834,11 @@ a tool decides its toolchain once: `--toolchain` when given; otherwise the tool
 package's own declaration, read as its own build reads it (for a workspace
 member, after the workspace root's `[toolchain]`, `[target.<triple>]` and
 `[indices]`), its host row's `toolchain` before `[toolchain]`; otherwise the
-host toolchain the requesting build compiles its build programs with. The
-choice is passed to the tool's sub-build and recorded in the tool store key, so
+host toolchain the requesting build compiles its build programs with. A tool
+of the target's platform (a member of its version group) whose platform states
+a compiler of the other command dialect is built with that one *(2026.12.27.2+)*:
+the platform's tools are written for GCC and Clang, and `cl.exe`, the default
+of Windows on ARM64, does not compile them. The choice is passed to the tool's sub-build and recorded in the tool store key, so
 `mcpp build -p <tool>` in the workspace and the same tool built for a consumer
 use the same compiler. The source digest of a tool package skips directories
 that hold their own `mcpp.toml`, so editing a workspace member does not rebuild

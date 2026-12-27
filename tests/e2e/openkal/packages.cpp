@@ -99,6 +99,13 @@ bool has_symbol_table(const fs::path& image) {
     return s::run(llvm_tool("llvm-readelf"), {"-S", image.string()}).out.contains(".symtab");
 }
 
+// The build-id of an image or of its debug file, as readelf prints it.
+std::string build_id(const fs::path& image) {
+    const auto notes = s::run(llvm_tool("llvm-readelf"), {"-n", image.string()}).out;
+    const auto at = notes.find("Build ID: ");
+    return at == notes.npos ? std::string{} : notes.substr(at + 10, notes.find('\n', at) - at - 10);
+}
+
 // The consumer of a packed mathkit at `package`, by its module.
 s::project consumer(const fs::path& dir, const fs::path& package) {
     return s::project(dir, {{"mcpp.toml", std::format("[package]\nname    = \"use\"\nversion = \"0.1.0\"\n\n"
@@ -193,7 +200,9 @@ E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] 
 
     "1203 a packed program is stripped before it is sealed"_test[s::llvm] = [] {
         // A sealed image cannot be stripped. The package strips the link's own output and seals
-        // what is left, and its program runs; `--no-strip` packs the image as built.
+        // what is left, and its program runs; `--no-strip` packs the image as built. Either way the
+        // image has the build-id the build gave it, and so has the debug file set apart: the link's
+        // own is over the symbol table, which two hosts write in two orders (mcpp 2026.12.27.2).
         const auto target = openkal_target();
         const auto tmp = s::case_dir();
         s::project app(tmp / "app", {{"mcpp.toml", std::format("[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n{}", no_layers)},
@@ -201,11 +210,15 @@ E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] 
                                                     "long kal_stream_write(struct kal_stream, const void*, u);\nunsigned long __stack_chk_guard;\n"
                                                     "__attribute__((noreturn)) void __stack_chk_fail(void) { __builtin_trap(); }\n"
                                                     "int ok_main(void) { kal_stream_write(kal_stdout(), \"stripped\\n\", 9); return 0; }\n"}});
-        auto r = app.mcpp({"pack", "--target", target, "--mode", "vendored", "--pkg-format", "dir", "-o", (tmp / "stripped").string()});
+        auto r = app.mcpp({"pack", "--target", target, "--mode", "vendored", "--pkg-format", "dir", "--debug-symbols", (tmp / "debug").string(), "-o", (tmp / "stripped").string()});
         expect(fatal(e2e::succeeded(r))) << "pack failed\n" << s::text(r);
         const auto image = tmp / "stripped/lib" / host_arch / "app.oke";
         expect(fatal(fs::exists(image))) << "no packed image\n" << s::text(r);
         expect(!has_symbol_table(image)) << "the packed image was not stripped";
+        const auto built = s::glob(app.at("target"), target + "/*/bin/app.oke");
+        expect(fatal(eq(built.size(), 1uz)));
+        expect(!build_id(image).empty() && eq(build_id(image), build_id(built.front()))) << "the package has another build-id than the build";
+        expect(eq(build_id(tmp / "debug/app.oke.debug"), build_id(image))) << "the debug file is of another build-id";
         r = app.mcpp({"self", "env", "--target", target, "--format", "json"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         const auto okrun = s::json(r.out)["data"]["tools"]["okrun"].get<std::string>();
@@ -311,6 +324,9 @@ E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] 
         const auto packed = tmp / "shared/lib" / (target) / "libmathkit-shared.okso";
         expect(fatal(fs::exists(packed))) << manifest;
         expect(!has_symbol_table(packed)) << "the packed image was not stripped";
+        const auto built = s::glob(tmp / "mathkit/target", target + "/*/bin/libmathkit-shared.okso");
+        expect(fatal(eq(built.size(), 1uz)));
+        expect(eq(build_id(packed), build_id(built.front()))) << "the package has another build-id than the build";
         r = consumer(tmp / "use", tmp / "shared").mcpp({"run", "--target", target});
         expect(fatal(e2e::succeeded(r))) << "the consumer of the shared package did not build or run\n" << s::text(r);
         expect(e2e::contains(s::text(r), "mathkit: 5 7")) << s::text(r);

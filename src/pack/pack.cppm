@@ -1759,11 +1759,8 @@ loaded_image(const Plan& plan, const std::filesystem::path& built)
     const auto dir = image.leg.empty() ? plan.projectRoot / "target" / "sealed-pack"
                                        : plan.projectRoot / "target" / "sealed-pack" / image.leg;
     const auto out = dir / built.filename();
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    ec = mcpp::libs::copy::file(image.unsealed, out);
-    if (ec) return std::unexpected(Error{std::format("copy {} failed: {}",
-                                                     image.unsealed.string(), ec.message())});
+    if (auto r = mcpp::build::copy_unsealed(image.unsealed, image.built, out); !r)
+        return std::unexpected(Error{r.error()});
     const auto debugDir = plan.debugDir.empty() || image.leg.empty() ? plan.debugDir
                                                                      : plan.debugDir / image.leg;
     // A shared image too: the link's output holds relocation records the seal
@@ -2912,11 +2909,13 @@ ProgramRow program_row(std::string_view system, std::string_view arch, bool sing
     // machine packs it, needing no SDK and no C run-time of that system.
     // Measured without it: on Linux an aarch64-macos runner needed the macOS
     // SDK no payload carries, and a runner packed on Windows took the MSVC
-    // row and VCRUNTIME140.dll with it.
+    // row and VCRUNTIME140.dll with it. A row that names its environment is
+    // that row on a machine of its system too, hosted or not: the machine's
+    // own is cl.exe's on Windows on ARM64, which compiles no carrier (mcpp#1152).
     const auto triple = std::format("{}-{}", arch, system == "macos" ? "macos" : "windows-gnu");
     const auto mode = system == "macos" || !single ? "vendored" : "system";
     if (auto hosted = hosted_platform_for(P, triple); !hosted.empty()) return { triple, mode, hosted };
-    const bool here = system == host_system() && arch == mcpp::toolchain::platform::host_arch;
+    const bool here = !triple.ends_with("-gnu") && system == host_system() && arch == mcpp::toolchain::platform::host_arch;
     return { here ? std::string() : triple, mode };
 }
 
