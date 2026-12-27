@@ -173,7 +173,7 @@ int main() {
 |---|---|
 | `mcpp::cxxflag(s)` / `mcpp::cflag(s)` | `mcpp:cxxflag=` / `mcpp:cflag=` |
 | `mcpp::link_lib(s)` / `mcpp::link_search(s)` | `mcpp:link-lib=` / `mcpp:link-search=` |
-| `mcpp::define(s)` | `mcpp:cfg=` (i.e. `-D<s>`) |
+| `mcpp::define(s)` | `mcpp:cfg=` (i.e. `-D<s>`, or `/D<s>` for `cl.exe`: the spelling of the toolchain the target is built with, as for `link_lib` and `link_search`) |
 | `mcpp::generated(p)` | `mcpp:generated=` |
 | `mcpp::source(p)` | `mcpp:source=` |
 | `mcpp::include_dir(d)` / `mcpp::include_dir_after(d)` | `mcpp:include-dir=` / `mcpp:include-dir-after=` |

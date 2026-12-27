@@ -162,13 +162,18 @@ else
       || { cat "$work/by-llvm.log"; fail "llvm did not build and run a program that imports std for aarch64-windows-msvc"; }
     grep -q 'llvm built this, one thrown, 4' "$work/by-llvm.log" || { cat "$work/by-llvm.log"; fail "the program llvm built printed nothing"; }
     echo "candidate: llvm builds import std and std.compat for aarch64-windows-msvc"
-    # The default there is cl.exe, which does not compile the tools of the openkal platform (mcpp#1152).
+    # The default there is cl.exe, which does not compile the tools of the openkal platform (mcpp#1152). The build
+    # program is compiled with it, and what it defines is spelled for the image's compiler (SPEC-007 R2.1).
+    cp "$project/src/main.cpp" "$work/main.cpp"
+    printf 'import mcpp;\nint main() { mcpp::define("FROM_PROGRAM=1"); mcpp::link_search("src"); }\n' > "$project/build.mcpp"
+    printf 'static_assert(FROM_PROGRAM == 1);\n' >> "$project/src/main.cpp"
     ( cd "$project" && env -u MCPP_HOME "$prefix/bin/mcpp$exe" run --target aarch64-openkal ) > "$work/image.log" 2>&1 \
       || { cat "$work/image.log"; fail "the project did not build and run as an ok image beside cl.exe"; }
     grep -q 'hello from the candidate' "$work/image.log" || { cat "$work/image.log"; fail "the image printed nothing"; }
     ( cd "$project" && env -u MCPP_HOME "$prefix/bin/mcpp$exe" pack --target aarch64-openkal --pkg-format okb -o "$work/hello.okb" ) > "$work/okb.log" 2>&1 \
       || { cat "$work/okb.log"; fail "the project was not packed as an okb beside cl.exe"; }
     "$prefix/libexec/okrun/$os-$arch/okrun$exe" "$work/hello.okb" | grep -q 'hello from the candidate' || fail "the okb packed beside cl.exe printed nothing"
+    rm "$project/build.mcpp"; mv "$work/main.cpp" "$project/src/main.cpp"
     echo "candidate: an ok image is built, run and packed where the default compiler is cl.exe"
   fi
 

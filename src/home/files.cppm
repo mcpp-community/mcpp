@@ -282,8 +282,13 @@ Attempt lock_file(const std::filesystem::path& file, bool shared) {
     const auto code = taken.error().code;
     if (code == os::errc::again) return {.held = true};
     // Windows refuses an open for a moment while another program renames over the file or a
-    // scanner holds it; retried by the caller, as a read is.
-    const bool transient = os::host() == os::platform::windows && code == os::errc::permission;
+    // scanner holds it; retried by the caller, as a read is. The open creates the file, so "not
+    // found" is its directory, gone since it was made. macOS says "invalid argument" of that as
+    // well (9,165 of 20,000 such opens, 7,817 ENOENT), and "not found" to one of two programs whose
+    // `openat` creates one file at one moment, its directory being there (2,589 of 10,000; none of
+    // them when asked again). Measured on macOS 27.0.1.
+    const bool transient = code == os::errc::not_found || code == os::errc::invalid
+                        || (os::host() == os::platform::windows && code == os::errc::permission);
     return {.transient = transient, .reason = taken.error().message(), .remedy = remedy_for(code, file)};
 }
 
@@ -518,7 +523,6 @@ std::expected<FileLock, LockFailure> FileLock::acquire(
     if (waited) *waited = false;
     contention_point();
     std::error_code ec;
-    fs::create_directories(dir, ec);
     const auto file = dir / std::string(name);
     const auto start = std::chrono::steady_clock::now();
     const auto limit = request.bounded ? wait_limit() : std::nullopt;
@@ -527,6 +531,8 @@ std::expected<FileLock, LockFailure> FileLock::acquire(
     bool reported = false;
     bool heldOnce = false;
     for (;;) {
+        // Before each try: a collection may have removed the entry since the last.
+        fs::create_directories(dir, ec);
         const auto attempt = native::lock_file(file, request.shared);
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - start);
@@ -536,7 +542,7 @@ std::expected<FileLock, LockFailure> FileLock::acquire(
             (void)write_replacing(record, owner_record(request.doing));
             return FileLock{attempt.handle};
         }
-        if (!attempt.held && !(attempt.transient && elapsed < std::chrono::seconds(2)))
+        if (!attempt.held && !(attempt.transient && !ec && elapsed < std::chrono::seconds(2)))
             return std::unexpected(LockFailure{.kind = LockFailure::Kind::Unavailable, .file = file,
                                                .resource = request.resource, .reason = attempt.reason,
                                                .remedy = attempt.remedy, .waited = elapsed});

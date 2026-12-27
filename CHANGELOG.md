@@ -4,6 +4,23 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [2026.12.27.3] - 2026-12-27
+
+### Fixed
+
+- A build program's `define`, `link_lib` and `link_search` are spelled for the toolchain the target is built with. They
+  were spelled for the one the program itself is compiled with: on a machine whose default is `cl.exe`, a define of a
+  cross build reached clang as `/DNAME=1` and was taken for a file (SPEC-007 R2.1).
+- Two builds that find a cache entry missing at one moment both go on. Of two programs that create a lock file together
+  macOS may answer one that it does not exist, and that build ended with `[lock-unavailable]`; so did one whose entry a
+  collection removed at that moment. The directory is made again and the lock asked for once more, for up to two
+  seconds (SPEC-011 §2.2).
+
+### Changed
+
+- The refusal of a prebuilt library that serves no leg of the build lists each published tag once. A leg of an archive
+  and a shared library was listed twice.
+
 ## [2026.12.27.2] - 2026-12-27
 
 ### Fixed

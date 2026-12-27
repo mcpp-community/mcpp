@@ -18,6 +18,7 @@ import mcpp.home.files;  // FileLock, held across a named program's run (mcpp#10
 import mcpp.manifest;
 import mcpp.build.refusal;           // the machine-readable identity of a refusal
 import mcpp.toolchain.model;         // Toolchain, PayloadPaths, is_clang/is_musl_target/is_mingw_target
+import mcpp.toolchain.dialect;       // CommandDialect — gnu vs cl.exe spellings
 import mcpplibs.os;                  // from_utf8: a recorded path back to a path
 
 export namespace mcpp::build {
@@ -133,6 +134,13 @@ struct BuildProgramEnv {
     // `llvm-dlltool` under a GCC toolchain (`sh: 1: llvm-dlltool: not found`).
     // Each package had made the assumption its author's toolchain made true.
     std::string compilerId;
+    // HOW THE RESOLVED TOOLCHAIN SPELLS A DEFINE, A LIBRARY AND ITS DIRECTORY.
+    // `define`, `link_lib` and `link_search` name what the target's compiler
+    // and linker are told, and the program that states them is compiled with
+    // the build machine's own: on Windows on ARM64, whose default is cl.exe,
+    // `define("A=1")` of a cross build reached clang as `/DA=1`, a file it did
+    // not find. Null where the build resolved no toolchain.
+    const mcpp::toolchain::CommandDialect* dialect = nullptr;
     // WHICH C++ STANDARD LIBRARY RESOLVED — "libstdc++" | "libc++" |
     // "msvc-stl" | "".
     //
@@ -561,7 +569,6 @@ import mcpp.run;
 import mcpp.pm.mangle;        // imported_module_names -- what build.mcpp asks for
 import mcpp.pm.compat.registry;   // a deprecated reading a typed reader applied
 import mcpp.toolchain.cppfly;        // std_flag (dialect- and c++fly-aware -std= spelling)
-import mcpp.toolchain.dialect;       // CommandDialect — gnu vs cl.exe spellings
 import mcpp.toolchain.fingerprint;   // hash_file / hash_string (FNV-1a, 16 hex)
 import mcpp.build.cmdlimits;
 import mcpp.build.unit_cache;       // Stamp: how a recorded file is compared
@@ -1526,9 +1533,8 @@ std::expected<void, std::string> run_build_program_impl(
     fs::create_directories(bdir, ec);
     fs::create_directories(outDir, ec);
     const fs::path bin = env.programBinary;
-    // The driver's dialect decides how the program's output is read
-    // (`accept_output`).
-    const auto& dial = mcpp::toolchain::dialect_for(tc);
+    // The dialect of what the program's output is for (`accept_output`).
+    const auto& dial = env.dialect ? *env.dialect : mcpp::toolchain::dialect_for(tc);
 
     // ── Run it; capture stdout(+stderr) and parse directives ────────────────
     // Run with cwd = package root so the program's relative file writes (e.g.

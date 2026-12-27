@@ -495,6 +495,7 @@ void fill_target_build_env(mcpp::build::BuildProgramEnv& e,
         : tc->compiler == mcpp::toolchain::CompilerId::Clang ? "clang"
         : tc->compiler == mcpp::toolchain::CompilerId::MSVC  ? "msvc"
         : std::string{};
+    e.dialect       = tc ? &mcpp::toolchain::dialect_for(*tc) : nullptr;
     e.targetLibc    = tc ? tc->base.package : std::string{};
     // Read from the toolchain the engine resolved, the same field the cache
     // key, the ABI tag and the toolchain fingerprint read. Not re-derived from
