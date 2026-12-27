@@ -287,9 +287,8 @@ Attempt lock_file(const std::filesystem::path& file, bool shared) {
     // well (9,165 of 20,000 such opens, 7,817 ENOENT), and "not found" to one of two programs whose
     // `openat` creates one file at one moment, its directory being there (2,589 of 10,000; none of
     // them when asked again). Measured on macOS 27.0.1.
-    const bool transient = code == os::errc::not_found
-                        || (os::host() == os::platform::windows && code == os::errc::permission)
-                        || (os::host() == os::platform::macos && code == os::errc::invalid);
+    const bool transient = code == os::errc::not_found || code == os::errc::invalid
+                        || (os::host() == os::platform::windows && code == os::errc::permission);
     return {.transient = transient, .reason = taken.error().message(), .remedy = remedy_for(code, file)};
 }
 
