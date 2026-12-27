@@ -283,11 +283,13 @@ Attempt lock_file(const std::filesystem::path& file, bool shared) {
     if (code == os::errc::again) return {.held = true};
     // Windows refuses an open for a moment while another program renames over the file or a
     // scanner holds it; retried by the caller, as a read is. The open creates the file, so "not
-    // found" is its directory, gone since it was made; or, on macOS, another program creating the
-    // file at that moment: of two such opens one was answered ENOENT, the directory being there
-    // (two builds that found the std module missing, 2026-12-27).
+    // found" is its directory, gone since it was made. macOS says "invalid argument" of that as
+    // well (9,165 of 20,000 such opens, 7,817 ENOENT), and "not found" to one of two programs whose
+    // `openat` creates one file at one moment, its directory being there (2,589 of 10,000; none of
+    // them when asked again). Measured on macOS 27.0.1.
     const bool transient = code == os::errc::not_found
-                        || (os::host() == os::platform::windows && code == os::errc::permission);
+                        || (os::host() == os::platform::windows && code == os::errc::permission)
+                        || (os::host() == os::platform::macos && code == os::errc::invalid);
     return {.transient = transient, .reason = taken.error().message(), .remedy = remedy_for(code, file)};
 }
 
