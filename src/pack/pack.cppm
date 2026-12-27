@@ -1759,11 +1759,8 @@ loaded_image(const Plan& plan, const std::filesystem::path& built)
     const auto dir = image.leg.empty() ? plan.projectRoot / "target" / "sealed-pack"
                                        : plan.projectRoot / "target" / "sealed-pack" / image.leg;
     const auto out = dir / built.filename();
-    std::error_code ec;
-    std::filesystem::create_directories(dir, ec);
-    ec = mcpp::libs::copy::file(image.unsealed, out);
-    if (ec) return std::unexpected(Error{std::format("copy {} failed: {}",
-                                                     image.unsealed.string(), ec.message())});
+    if (auto r = mcpp::build::copy_unsealed(image.unsealed, image.built, out); !r)
+        return std::unexpected(Error{r.error()});
     const auto debugDir = plan.debugDir.empty() || image.leg.empty() ? plan.debugDir
                                                                      : plan.debugDir / image.leg;
     // A shared image too: the link's output holds relocation records the seal

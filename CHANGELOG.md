@@ -4,6 +4,20 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [2026.12.27.2] - 2026-12-27
+
+### Fixed
+
+- `mcpp pack` gives a stripped image the build-id the build gave it. A package strips the link's own output and seals
+  what is left, and kept the linker's build-id, which is over the symbol table as well; clang writes that table in
+  another order on another host. One program had another package for each architecture it was built on, and the AUR's
+  source package `mcpp-m`, whose image is compared with the published one, could not follow a release. The debug file
+  set apart has the same build-id (SPEC-013 §9.3).
+- `--target openkal` builds on Windows on ARM64 with Visual Studio. The tools of the platform were compiled with the
+  machine's default, `cl.exe`, and use the builtins of GCC and Clang. A platform's own tool is now built with the
+  toolchain the platform states where the machine's compiler speaks the other command dialect; elsewhere nothing is
+  built again (mcpp#1152, SPEC-004 §10.1).
+
 ## [2026.12.27.1] - 2026-12-27
 
 ### Added

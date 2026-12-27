@@ -1645,17 +1645,27 @@ step6_resolve_tool_key(PrepareState& state, HostToolCtx& ctx) {
     else if (auto own = host_tool_declared_toolchain(
                  depPkg.manifest, depPkg.root, kCurrentPlatform))
         ctx.toolTcSpec = *own;
+    ctx.groupBound = tool_of_group_member(state, ctx.depShort);
     std::string compilerIdentity;
     if (ctx.toolTcSpec.empty()) {
         auto hostTc = state.host_tc_for_build_program();
         if (!hostTc) return std::unexpected(hostTc.error());
-        ctx.toolTcSpec = state.host_spec_for_build_program();
-        compilerIdentity = std::format("{}|{}|{}",
-            hostTc->second.label(), hostTc->second.version,
-            hostTc->first.string());
-    } else {
-        compilerIdentity = "spec|" + ctx.toolTcSpec;
+        // THE PLATFORM'S OWN TOOLS SPEAK THE DIALECT OF THE COMPILER IT STATES (mcpp#1152): `okld` uses the builtins of
+        // GCC and Clang, and cl.exe, which Windows on ARM64 defaults to, refuses every one. Where the machine's compiler
+        // is of the other dialect the platform's builds them, which is installed for the target in any case. Elsewhere
+        // the machine's does, and a tool it built is found under the key it has.
+        const auto& stated = state.platform.fields.toolchain;
+        if (ctx.groupBound && stated.set && state.tc
+            && &mcpp::toolchain::dialect_for(hostTc->second) != &mcpp::toolchain::dialect_for(*state.tc)) {
+            ctx.toolTcSpec = stated.value;
+        } else {
+            ctx.toolTcSpec = state.host_spec_for_build_program();
+            compilerIdentity = std::format("{}|{}|{}",
+                hostTc->second.label(), hostTc->second.version,
+                hostTc->first.string());
+        }
     }
+    if (compilerIdentity.empty()) compilerIdentity = "spec|" + ctx.toolTcSpec;
 
     ctx.key.indexName = ctx.depIdx >= 1 && ctx.depIdx - 1 < state.dep_cache_identities.size()
                   ? state.dep_cache_identities[ctx.depIdx - 1].indexName
@@ -1697,7 +1707,6 @@ step6_resolve_tool_key(PrepareState& state, HostToolCtx& ctx) {
     // with it, and every action that ran the tool ran again.
     ctx.key.upstreamKeys = tool_upstream_keys(state, state.packages[ctx.depIdx].root,
                                               state.packages[ctx.depIdx].manifest);
-    ctx.groupBound = tool_of_group_member(state, ctx.depShort);
     if (ctx.groupBound)
         for (auto const& [name, version] : state.platformGroup)
             ctx.key.upstreamKeys.push_back(std::format("{}@={} (the version group of {})", name, version,
