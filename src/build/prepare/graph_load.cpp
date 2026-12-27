@@ -1180,6 +1180,10 @@ step4a_load_version_dep_fetch(PrepareState& state, LoadVersionDepCtx& ctx) {
                     mcpp::diag::warning("build", applied.error());
                     refreshNote = std::format("refreshing it failed: {}", applied.error());
                 } else if (decision.shouldRefresh) {
+                    // What was read of the entry is of the index before, which had not this version: its manifest, its
+                    // digest, its revision and the prebuilt package it names are read again (a clean machine compiled
+                    // OpenCV 5.0.0.1 for three minutes, "the index names no prebuilt of it", 2026-12-27).
+                    if (auto again = step4a_load_version_dep_locate(state, ctx); !again) return again;
                     r = install_one(target);
                     refreshNote = "refreshed it now, and the version is still not in it";
                 } else {

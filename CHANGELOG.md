@@ -16,7 +16,11 @@
 - `--target openkal` builds on Windows on ARM64 with Visual Studio. The tools of the platform were compiled with the
   machine's default, `cl.exe`, and use the builtins of GCC and Clang. A platform's own tool is now built with the
   toolchain the platform states where the machine's compiler speaks the other command dialect; elsewhere nothing is
-  built again (mcpp#1152, SPEC-004 §10.1).
+  built again. The runner a package carries for Windows is of the MinGW row there, as on every other machine
+  (mcpp#1152, SPEC-004 §10.1).
+- A build that refreshes the index because it lacks a version reads the new entry whole. It installed the version and
+  went on with the entry it had read before: the prebuilt package the new one names was not taken, and its manifest,
+  digest and revision were of the index before.
 
 ## [2026.12.27.1] - 2026-12-27
 

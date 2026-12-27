@@ -2909,11 +2909,13 @@ ProgramRow program_row(std::string_view system, std::string_view arch, bool sing
     // machine packs it, needing no SDK and no C run-time of that system.
     // Measured without it: on Linux an aarch64-macos runner needed the macOS
     // SDK no payload carries, and a runner packed on Windows took the MSVC
-    // row and VCRUNTIME140.dll with it.
+    // row and VCRUNTIME140.dll with it. A Windows program is of the MinGW row
+    // on a Windows machine too, hosted or not: its own row is cl.exe's on
+    // ARM64, which compiles no carrier (mcpp#1152). macOS has one row.
     const auto triple = std::format("{}-{}", arch, system == "macos" ? "macos" : "windows-gnu");
     const auto mode = system == "macos" || !single ? "vendored" : "system";
     if (auto hosted = hosted_platform_for(P, triple); !hosted.empty()) return { triple, mode, hosted };
-    const bool here = system == host_system() && arch == mcpp::toolchain::platform::host_arch;
+    const bool here = system == "macos" && system == host_system() && arch == mcpp::toolchain::platform::host_arch;
     return { here ? std::string() : triple, mode };
 }
 

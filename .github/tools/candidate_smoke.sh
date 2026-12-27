@@ -166,7 +166,10 @@ else
     ( cd "$project" && env -u MCPP_HOME "$prefix/bin/mcpp$exe" run --target aarch64-openkal ) > "$work/image.log" 2>&1 \
       || { cat "$work/image.log"; fail "the project did not build and run as an ok image beside cl.exe"; }
     grep -q 'hello from the candidate' "$work/image.log" || { cat "$work/image.log"; fail "the image printed nothing"; }
-    echo "candidate: an ok image is built and run where the default compiler is cl.exe"
+    ( cd "$project" && env -u MCPP_HOME "$prefix/bin/mcpp$exe" pack --target aarch64-openkal --pkg-format okb -o "$work/hello.okb" ) > "$work/okb.log" 2>&1 \
+      || { cat "$work/okb.log"; fail "the project was not packed as an okb beside cl.exe"; }
+    "$prefix/libexec/okrun/$os-$arch/okrun$exe" "$work/hello.okb" | grep -q 'hello from the candidate' || fail "the okb packed beside cl.exe printed nothing"
+    echo "candidate: an ok image is built, run and packed where the default compiler is cl.exe"
   fi
 
   # The image and the end of a run (V4): Ctrl-C reaches the program the image started, and a
