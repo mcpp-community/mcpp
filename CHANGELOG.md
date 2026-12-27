@@ -11,6 +11,10 @@
 - A build program's `define`, `link_lib` and `link_search` are spelled for the toolchain the target is built with. They
   were spelled for the one the program itself is compiled with: on a machine whose default is `cl.exe`, a define of a
   cross build reached clang as `/DNAME=1` and was taken for a file (SPEC-007 R2.1).
+- Two builds that find a cache entry missing at one moment both go on. Of two programs that create a lock file together
+  macOS may answer one that it does not exist, and that build ended with `[lock-unavailable]`; so did one whose entry a
+  collection removed at that moment. The directory is made again and the lock asked for once more, for up to two
+  seconds (SPEC-011 §2.2).
 
 ### Changed
 

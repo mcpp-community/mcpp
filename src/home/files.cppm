@@ -282,8 +282,12 @@ Attempt lock_file(const std::filesystem::path& file, bool shared) {
     const auto code = taken.error().code;
     if (code == os::errc::again) return {.held = true};
     // Windows refuses an open for a moment while another program renames over the file or a
-    // scanner holds it; retried by the caller, as a read is.
-    const bool transient = os::host() == os::platform::windows && code == os::errc::permission;
+    // scanner holds it; retried by the caller, as a read is. The open creates the file, so "not
+    // found" is its directory, gone since it was made; or, on macOS, another program creating the
+    // file at that moment: of two such opens one was answered ENOENT, the directory being there
+    // (two builds that found the std module missing, 2026-12-27).
+    const bool transient = code == os::errc::not_found
+                        || (os::host() == os::platform::windows && code == os::errc::permission);
     return {.transient = transient, .reason = taken.error().message(), .remedy = remedy_for(code, file)};
 }
 
@@ -518,7 +522,6 @@ std::expected<FileLock, LockFailure> FileLock::acquire(
     if (waited) *waited = false;
     contention_point();
     std::error_code ec;
-    fs::create_directories(dir, ec);
     const auto file = dir / std::string(name);
     const auto start = std::chrono::steady_clock::now();
     const auto limit = request.bounded ? wait_limit() : std::nullopt;
@@ -527,6 +530,8 @@ std::expected<FileLock, LockFailure> FileLock::acquire(
     bool reported = false;
     bool heldOnce = false;
     for (;;) {
+        // Before each try: a collection may have removed the entry since the last.
+        fs::create_directories(dir, ec);
         const auto attempt = native::lock_file(file, request.shared);
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::steady_clock::now() - start);
@@ -536,7 +541,7 @@ std::expected<FileLock, LockFailure> FileLock::acquire(
             (void)write_replacing(record, owner_record(request.doing));
             return FileLock{attempt.handle};
         }
-        if (!attempt.held && !(attempt.transient && elapsed < std::chrono::seconds(2)))
+        if (!attempt.held && !(attempt.transient && !ec && elapsed < std::chrono::seconds(2)))
             return std::unexpected(LockFailure{.kind = LockFailure::Kind::Unavailable, .file = file,
                                                .resource = request.resource, .reason = attempt.reason,
                                                .remedy = attempt.remedy, .waited = elapsed});
