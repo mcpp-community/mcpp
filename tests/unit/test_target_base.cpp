@@ -175,6 +175,19 @@ UTest versions_compare_numerically{"TargetBaseMeasure/VersionsCompareNumerically
     expect(eq(tb::highest_glibc({"GLIBC_2.2.5", "GLIBC_2.38", "GLIBC_PRIVATE", "GLIBC_2.34"}), "2.38"));
 }};
 
+// A driver answers a run-time library its payload lacks with the machine's file, so the
+// libraries asked for are those of the C++ library the build uses.
+UTest the_runtime_asked_for_is_the_builds{"TargetBaseMeasure/TheRuntimeAskedForIsTheBuilds", [] {
+    const auto names = tb::runtime_sonames_of("libc++");
+    expect(std::ranges::contains(names, std::string_view("libc++.so.1")));
+    expect(!std::ranges::contains(names, std::string_view("libstdc++.so.6")));
+    expect(std::ranges::contains(tb::runtime_sonames_of("libstdc++"), std::string_view("libstdc++.so.6")));
+    for (auto stdlib : {"libc++", "libstdc++"})
+        for (auto name : tb::runtime_sonames_of(stdlib))
+            expect(std::ranges::contains(tb::kCompilerRuntimeSonames, name)) << name;
+    expect(tb::runtime_sonames_of("msvc-stl").empty());
+}};
+
 UTest multiarch_tuples_are_debians_table{"TargetBaseMeasure/MultiarchTuplesAreDebiansTable", [] {
     expect(eq(tb::multiarch_tuple(*parse("x86_64-linux-gnu")), "x86_64-linux-gnu"));
     expect(eq(tb::multiarch_tuple(*parse("aarch64-linux-gnu")), "aarch64-linux-gnu"));

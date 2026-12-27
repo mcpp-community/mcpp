@@ -47,6 +47,7 @@ import mcpp.pack.strip;
 import mcpp.pack.compress;
 import mcpplibs.os.platform;
 import mcpp.toolchain.platform;
+import mcpp.toolchain.model;
 import mcpp.run;
 import mcpp.manifest;
 import mcpp.toolchain.target_rows;   // the rows of a system a platform defines (G10)
@@ -698,8 +699,19 @@ std::vector<std::string> shared_library_floors(const std::filesystem::path& arti
 // compiler's run-time nor one of `supplied` (a dependency's library),
 // `<prefix> >=<highest version>`, and `<major+1` where that major is the major of
 // the soname (`libx.so.1`, `libx-1.okso`) that carries it.
+//
+// `platform`: the image stands for an archive, and these are the directories its link
+// found the platform's libraries in. An archive's references carry no version: the link
+// of its consumer gives each the default one of the C library it finds. A name counts
+// with the oldest node its library defines it under, which is the oldest C library that
+// has the name. Measured: FFmpeg's archives over glibc 2.44 name `acosf`, which
+// that glibc defines as GLIBC_2.43 and as GLIBC_2.2.5, and nothing newer than 2.38 by name.
 std::expected<std::vector<std::string>, std::string>
-version_ranges(const std::filesystem::path& image, const std::vector<std::string>& supplied);
+version_ranges(const std::filesystem::path& image, const std::vector<std::string>& supplied,
+               std::span<const std::filesystem::path> platform = {});
+
+// The directories a build finds the shared libraries of its C library in.
+std::vector<std::filesystem::path> platform_library_dirs(const mcpp::toolchain::Toolchain& tc);
 
 // WHAT THE PLATFORM SAYS OF AN ARTIFACT, by the tool it names for that (SPEC-013
 // §10 `floor`): the release of its runner the artifact needs, and the interfaces
@@ -733,6 +745,7 @@ import mcpp.toolchain.triple;
 import mcpp.toolchain.target_schema;
 import mcpp.toolchain.base;
 import mcpp.toolchain.base_probe;
+import mcpp.toolchain.linkmodel;
 import mcpp.diag;
 import mcpp.runtime.elf;
 import mcpplibs.os.fs;            // a path as text for a tool
@@ -765,14 +778,66 @@ std::string soname_major(std::string_view soname) {
 
 } // namespace
 
+std::vector<std::filesystem::path> platform_library_dirs(const mcpp::toolchain::Toolchain& tc) {
+    const auto model = mcpp::toolchain::resolve_link_model(tc);
+    auto dirs = model.libDirs;
+    dirs.insert(dirs.end(), model.multiarchLibDirs.begin(), model.multiarchLibDirs.end());
+    if (!model.sysroot.empty())
+        dirs.append_range(mcpp::toolchain::base::library_dirs(model.sysroot, tc.base.multiarchTuple));
+    return dirs;
+}
+
+namespace {
+
+// The oldest node a library defines a name under, asked of the libraries in `dirs`. The one the link
+// bound where the library is not there, or where the object named the node itself (`.symver`).
+class OldestNodes {
+public:
+    explicit OldestNodes(std::span<const std::filesystem::path> dirs) : dirs_(dirs) {}
+
+    std::string of(const mcpp::runtime::elf::VersionedImport& symbol) {
+        auto const& names = library(symbol.library);
+        const auto found = names.find(symbol.name);
+        if (found == names.end() || found->second.version != symbol.version) return symbol.version;
+        const auto prefix = std::string_view(symbol.version).substr(0, symbol.version.rfind('_') + 1);
+        std::string oldest = symbol.version;
+        for (auto const& node : found->second.versions)
+            if (node.starts_with(prefix) && !node.ends_with("_PRIVATE")
+                && mcpp::toolchain::base::compare_versions(std::string_view(node).substr(prefix.size()),
+                                                           std::string_view(oldest).substr(prefix.size())) < 0)
+                oldest = node;
+        return oldest;
+    }
+
+private:
+    using Exports = std::map<std::string, mcpp::runtime::elf::DynamicExport>;
+
+    const Exports& library(const std::string& soname) {
+        auto [at, anew] = read_.try_emplace(soname);
+        if (!anew || soname.empty()) return at->second;
+        std::error_code ec;
+        const auto dir = std::ranges::find_if(dirs_, [&](auto const& d) { return std::filesystem::exists(d / soname, ec); });
+        if (dir != dirs_.end()) at->second = mcpp::runtime::elf::versioned_dynamic_exports(*dir / soname).value_or(Exports{});
+        return at->second;
+    }
+
+    std::span<const std::filesystem::path> dirs_;
+    std::map<std::string, Exports>         read_;
+};
+
+} // namespace
+
 std::expected<std::vector<std::string>, std::string>
-version_ranges(const std::filesystem::path& image, const std::vector<std::string>& supplied) {
+version_ranges(const std::filesystem::path& image, const std::vector<std::string>& supplied,
+               std::span<const std::filesystem::path> platform) {
     auto imports = mcpp::runtime::elf::versioned_dynamic_imports(image);
     if (!imports) return std::unexpected(imports.error());
     struct Range { std::string version; bool bounded = true; };
     std::map<std::string, Range> ranges;
+    OldestNodes oldest(platform);
     for (auto const& symbol : *imports) {
-        const std::string_view node = symbol.version;
+        const std::string read = oldest.of(symbol);
+        const std::string_view node = read;
         const auto cut = node.rfind('_');
         if (cut == node.npos || cut + 1 == node.size() || node[cut + 1] < '0' || node[cut + 1] > '9') continue;
         if (node.ends_with("_PRIVATE")

@@ -655,8 +655,8 @@ struct BuildPlan {
     // place, which the compiler executor reads a path of as its identity.
     std::filesystem::path              unitCacheDir;
     std::vector<std::filesystem::path> immutableRoots;
-    // The payloads under them packaged again (mcpp#1140), each with the word that names its revision; an empty
-    // directory for the toolchain's, which every compile reads.
+    // The payloads under them packaged again (mcpp#1140), or into which the package's description writes files, each
+    // with the word that names what it holds; an empty directory for the toolchain's, which every compile reads.
     std::vector<std::pair<std::filesystem::path, std::string>> payloadRevisions;
     // One immutable snapshot selected before workspace member substitution.
     // Build/run/test and cache fast paths consume this value; none may re-read

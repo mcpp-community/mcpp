@@ -459,7 +459,9 @@ jobs:
     name: hermetic e2e (no host toolchain, container)
     runs-on: ubuntu-24.04
     container: debian:stable-slim
-    timeout-minutes: 60
+    # The first run after xlings.toml names another mcpp has no object the cache holds for that one: it compiles mcpp
+    # whole (42 minutes, 2026-12-26), and a run cut at its limit keeps nothing for the next.
+    timeout-minutes: 90
     env:
       XLINGS_NON_INTERACTIVE: '1'
     steps:

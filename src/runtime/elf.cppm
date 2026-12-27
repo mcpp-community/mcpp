@@ -205,8 +205,9 @@ versioned_dynamic_imports(const std::filesystem::path& image);
 // (the default one where there are several; empty for none) and whether its visibility is protected,
 // so that the image's own references do not reach another definition.
 struct DynamicExport {
-    std::string version;
-    bool        isProtected = false;
+    std::string              version;
+    bool                     isProtected = false;
+    std::vector<std::string> versions;   // every node it is defined under, the one above among them
 };
 std::expected<std::map<std::string, DynamicExport>, std::string>
 versioned_dynamic_exports(const std::filesystem::path& image);
@@ -1092,10 +1093,13 @@ versioned_dynamic_exports(const std::filesystem::path& image) {
         if (!entry || entry->shndx == 0 || entry->bind == detail::kStbLocal) continue;
         const auto it = versionName.find(static_cast<std::uint16_t>(entry->version & 0x7fff));
         const bool isDefault = !(entry->version & 0x8000);
-        const DynamicExport found{it == versionName.end() ? std::string{} : it->second,
-                                  entry->visibility == 3 /* STV_PROTECTED */};
-        auto [at, anew] = out.emplace(std::move(entry->name), found);
-        if (!anew && isDefault) at->second = found;
+        auto version = it == versionName.end() ? std::string{} : it->second;
+        auto [at, anew] = out.try_emplace(std::move(entry->name));
+        auto& found = at->second;
+        found.versions.push_back(version);
+        if (!anew && !isDefault) continue;
+        found.version = std::move(version);
+        found.isProtected = entry->visibility == 3;   // STV_PROTECTED
     }
     return out;
 }
