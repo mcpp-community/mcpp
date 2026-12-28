@@ -597,7 +597,8 @@ int main() {
     mcpp::action a;
     a.id = "protoc:foo";
     a.role = mcpp::roles::source;   // source | check | object | artifact | prepare
-    a.arg(mcpp::dep_bin("protobuf", "protoc"))
+    a.cwd(".")   // 下面的相对路径以包的目录为准
+     .arg(mcpp::dep_bin("protobuf", "protoc"))
      .arg("--cpp_out=...").arg("proto/foo.proto")
      .input("proto/foo.proto")
      .output(out.c_str())

@@ -23,7 +23,7 @@ programs, or a library two of them share, make a workspace:
 
 ```toml
 [workspace]
-members = ["apps/*", "modules/*"]
+members = ["apps/hello", "modules/net"]
 
 [workspace.dependencies]
 mcpplibs.mtest = "0.11.3"

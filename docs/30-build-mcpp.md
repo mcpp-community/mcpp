@@ -710,7 +710,8 @@ int main() {
     mcpp::action a;
     a.id = "protoc:foo";
     a.role = mcpp::roles::source;   // source | check | object | artifact | prepare
-    a.arg(mcpp::dep_bin("protobuf", "protoc"))
+    a.cwd(".")   // the relative path below is the package's
+     .arg(mcpp::dep_bin("protobuf", "protoc"))
      .arg("--cpp_out=...").arg("proto/foo.proto")
      .input("proto/foo.proto")
      .output(out.c_str())

@@ -37,15 +37,8 @@ members = [
 ]
 ```
 
-`members` 列出各成员包的相对路径，每个路径下必须包含各自的 `mcpp.toml`。
-
-可选字段 `exclude` 排除特定路径：
-
-```toml
-[workspace]
-members = ["libs/*"]
-exclude = ["libs/experimental"]
-```
+`members` 列出各成员包的相对路径，每个路径下必须包含各自的 `mcpp.toml`。路径逐个写出，`libs/*`
+这样的模式不展开。
 
 ### 2.2 虚拟工作空间与带根包的工作空间
 

@@ -37,15 +37,7 @@ members = [
 ]
 ```
 
-`members` lists the relative path of each member package; every such path must contain its own `mcpp.toml`.
-
-The optional `exclude` field excludes specific paths:
-
-```toml
-[workspace]
-members = ["libs/*"]
-exclude = ["libs/experimental"]
-```
+`members` lists the relative path of each member package; every such path must contain its own `mcpp.toml`. Each path is written out: a pattern such as `libs/*` is not expanded.
 
 ### 2.2 Virtual Workspaces vs. Root-Package Workspaces
 

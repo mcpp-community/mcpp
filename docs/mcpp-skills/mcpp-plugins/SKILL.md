@@ -50,7 +50,7 @@ int main() {
     const auto out = std::string(mcpp::out_dir()) + "/api.cpp";
     mcpp::action gen;                    // a step of the graph, run when its input changed
     gen.id = "api";
-    gen.arg(mcpp::dep_bin("acme.idl", "idlc")).arg("schema/api.json").arg(out.c_str())
+    gen.cwd(".").arg(mcpp::dep_bin("acme.idl", "idlc")).arg("schema/api.json").arg(out.c_str())
        .input("schema/api.json").output(out.c_str()).submit();
     mcpp::define("HAS_API");
 }
@@ -59,7 +59,8 @@ int main() {
 - It plans and does not build: work is an `mcpp::action` with its inputs and outputs, so it is
   incremental and parallel.
 - `import std; import mcpp;`, no header, no printed `mcpp:` line; paths are relative to the
-  package, and generated files go under `mcpp::out_dir()`.
+  package, those among a command's arguments to its `cwd`, and generated files go under
+  `mcpp::out_dir()`.
 - A tool comes from a dependency (`mcpp::dep_bin`) or from the project environment
   (`mcpp add xim:<name>`), never from what this machine happens to have.
 - `mcpp::place_products("out/bin")` puts the products in one more directory.
