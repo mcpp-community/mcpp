@@ -209,6 +209,24 @@ UTest a_file_nobody_placed_is_not_written_over{"Products/AFileNobodyPlacedIsNotW
     expect(eq(read(p.root / "out/app"), "mine"));
 }};
 
+// One file that cannot be placed leaves those before it recorded: they are replaced once it can be.
+UTest a_placement_that_stopped_goes_on_when_its_cause_is_gone{"Products/APlacementThatStoppedGoesOnWhenItsCauseIsGone", [] {
+    Project p;
+    auto plan = plan_of(p, kA, {"a", "b", "c"});
+    plan.productPlaces.push_back({"bin", "out", "app"});
+    expect(fatal(products::declare(plan, graph_of(plan)).has_value()));
+    for (auto const& u : plan.linkUnits) write(plan.outputDir / u.output, "one");
+    fs::path last;   // the one the walk comes to last, so that the others are placed
+    for (auto const& e : fs::directory_iterator(plan.outputDir / "bin")) last = e.path().filename();
+    write(p.root / "out" / last, "mine");
+    expect(fatal(!products::publish(p.root, plan.outputDir, plan.state_dir()).has_value()));
+    expect(products::shown(p.root).empty()) << "a placement that stopped shows no configuration";
+    fs::remove(p.root / "out" / last);
+    const auto again = build(p, plan, "second");
+    expect(fatal(again.has_value())) << again.error();
+    for (const std::string name : {"a", "b", "c"}) expect(eq(read(p.root / "out" / name), "second")) << name;
+}};
+
 UTest two_places_of_one_file_are_refused_when_the_graph_is_written{"Products/TwoPlacesOfOneFileAreRefusedWhenTheGraphIsWritten", [] {
     Project p;
     auto plan = plan_of(p, kA, {});

@@ -381,31 +381,21 @@ std::expected<void, std::string> declare(const BuildPlan& plan, std::string_view
     return {};
 }
 
-std::expected<void, std::string> publish(const fs::path& project, const fs::path& configuration,
-                                         const fs::path& state) {
-    const auto plan = read(state / kPlaces);
-    if (!plan.contains("places")) return {};
-    const auto target = project / "target";
-    const auto held = turn(target);
-    if (held.failure()) return std::unexpected(held.failure()->message());
+namespace {
 
-    const auto declared = read(configuration / kDeclared);
-    const auto dirs = declared.value("dirs", json::object());
+// Places what `plan` states and takes away what it placed before and places no
+// longer. `record` says what stands where at every return, that of a refusal too.
+std::expected<void, std::string> place_all(const fs::path& project, const fs::path& configuration,
+                                           const json& plan, json& record) {
+    const auto dirs = read(configuration / kDeclared).value("dirs", json::object());
     const auto key = configuration.filename().string();
     const auto of = of_entry(plan, "of");
-    auto record = read(target / kPlaced);
-    record["schemaVersion"] = 1;
     auto& files = record["files"];
-    if (!files.is_object()) files = json::object();
-    auto& builds = record["builds"][of];
 
     std::set<std::string> placed, covered;
-    std::set<std::pair<std::string, std::string>> stated;
     for (auto const& place : plan["places"]) {
         const auto from = of_entry(place, "from"), to = of_entry(place, "to"), by = of_entry(place, "by");
         covered.insert(from);
-        stated.emplace(from, to);
-        builds[from] = key;
         const auto entry = dirs.value(from, json::object());
         auto left_out = names(entry, "retired");
         if (!by.empty()) left_out.insert_range(names(entry, "tests"));
@@ -480,9 +470,29 @@ std::expected<void, std::string> publish(const fs::path& project, const fs::path
         if (untouched(file, entry) && take_away(file, entry)) remove_empty_above(file, project);
         it = files.erase(it);
     }
-    if (!write(target / kPlaced, record))
-        return std::unexpected(std::format("cannot write {}", mcpplibs::os::fs::utf8(target / kPlaced)));
+    for (auto const& from : covered) record["builds"][of][from] = key;
     return {};
+}
+
+} // namespace
+
+std::expected<void, std::string> publish(const fs::path& project, const fs::path& configuration,
+                                         const fs::path& state) {
+    const auto plan = read(state / kPlaces);
+    if (!plan.contains("places")) return {};
+    const auto target = project / "target";
+    const auto held = turn(target);
+    if (held.failure()) return std::unexpected(held.failure()->message());
+
+    auto record = read(target / kPlaced);
+    record["schemaVersion"] = 1;
+    if (!record["files"].is_object()) record["files"] = json::object();
+    // WRITTEN WHERE ONE FILE COULD NOT BE PLACED AS WELL: those placed before it
+    // are this program's, and the build after the cause is gone replaces them.
+    const auto done = place_all(project, configuration, plan, record);
+    if (!write(target / kPlaced, record) && done)
+        return std::unexpected(std::format("cannot write {}", mcpplibs::os::fs::utf8(target / kPlaced)));
+    return done;
 }
 
 Paths::Paths(const fs::path& configuration, const fs::path& state) : configuration_(configuration) {
