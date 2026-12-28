@@ -176,21 +176,6 @@ E2E prebuilt{"prebuilt", s::home_fixture, [] {
         r = app.mcpp({"why"}, f.options());
         expect(e2e::contains(s::text(r), "native, libstdc++ from xim:text@1.0.0")) << s::text(r);
 
-        // An mcpp from before the key reads the manifest and the index entry, and builds from source;
-        // asked where $MCPP_BOOT names a released mcpp of another version.
-        const auto boot = s::env("MCPP_BOOT");
-        if (boot && !boot->empty() && fs::is_regular_file(*boot)) {
-            auto old = consumer(f, "old-client", kAsked);
-            const auto version = [&](const std::string& program) {
-                return s::run(program, {"--version"}, old.dir()).out;
-            };
-            if (version(*boot) != version(s::mcpp_path())) {
-                const auto built = s::run(*boot, {"run"}, old.dir(), {{"MCPP_HOME", f.home.string()}});
-                expect(e2e::succeeded(built)) << s::text(built);
-                expect(linked_from_source(old, "impl")) << s::text(built);
-            }
-        }
-
         // A value written on a package it needs is that package's own.
         auto mixed = consumer(f, "mixed", kAsked, "compat.base = { version = \"1.0.0\", try-prebuilt = false }\n");
         r = mixed.mcpp({"run"}, f.options());

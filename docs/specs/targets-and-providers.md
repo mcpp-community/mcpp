@@ -4,9 +4,9 @@
 |---|---|
 | 规范编号 | SPEC-016 |
 | 标题 | 目标与提供者：行、提供者、选择、平台定义的行、报告与锁 |
-| 状态 | 评审中 v1.13 |
-| 版本 | 1.13 |
-| 最后修改 | 2026-12-21 |
+| 状态 | 评审中 v1.14 |
+| 版本 | 1.14 |
+| 最后修改 | 2026-12-27 |
 | 对应实现 | mcpp >= 2026.11.9.1；v1.1 条款 mcpp >= 2026.11.10.1；v1.2 条款 mcpp >= 2026.11.12.1；v1.3 条款 mcpp >= 2026.11.16.1；v1.4 条款 mcpp >= 2026.11.17.1；v1.5 条款 mcpp >= 2026.11.18.1；v1.7 条款 mcpp >= 2026.11.20.1；v1.8 条款 mcpp >= 2026.11.22.1；v1.9 条款 mcpp >= 2026.11.23.1；v1.10 条款 mcpp >= 2026.11.27.1；v1.12 条款 mcpp >= 2026.12.20.1；v1.13 条款 mcpp >= 2026.12.22.1 |
 | 相关设计文档 | `.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`、`.agents/docs/2026-11-09-target-model-design.md`、`.agents/docs/2026-11-10-cross-platform-ecosystem-design.md`、`.agents/docs/2026-11-12-ecosystem-architecture-optimization-design.md`、`.agents/docs/2026-11-22-kernel-interface-and-derived-state-ecosystem-design.md` |
 | 相关 issue | mcpp#911、mcpp#913 |
@@ -96,7 +96,7 @@
   `i686-windows-msvc` 同一探测；`aarch64-windows-gnu` 由 `mingw-llvm` 服务，声明的编译器族为 gcc 时由 `mingw-gcc-aarch64` 服务（优先级在 `mingw-llvm` 之下，只与 gcc 配对，宿主为 Windows on ARM64（Arm 的交叉工具链依赖宿主的库，不作为载荷）；工具链 `arm-mingw-gcc` 载荷，即 Arm 的 Windows on Arm64 GNU 工具链的周快照，自带 MinGW-w64 CRT 与 libstdc++，异常为 SJLJ；也可以 `path:` 指名其他自有排布的 GCC）。x86_64 的 MinGW GCC 载荷（`mingw-gcc`、`mingw-cross-gcc`）只为 `x86_64-windows-gnu` 构建。没有 `aarch64-windows-musl` 行：openkal-musl
   的 C 环境（`presents = "posix"`、LP64）在 PE 上靠 clang 的 `x86_64-pc-cygwin`，clang 23 在 aarch64 COFF 上没有 LP64 的
   环境，该身份不能实现。宿主 `windows-aarch64` 的缺省工具链：有可用 MSVC 时是 `msvc@system`（MSVC ABI，Visual Studio
-  自己的编译器；clang 23.1.3 对 aarch64 预编译不了 Visual Studio 2026 的 STL 的 `std` 模块），否则是 `llvm@23.1.3`，
+  自己的编译器；clang 23.1.3 自 mcpp 2026.12.27.1 起也能预编译 Visual Studio 2026 的 STL 的 `std` 模块），否则是 `llvm@23.1.3`，
   以 `aarch64-windows-gnu` 为目标。
 
 ### 2.3 系统表（v1.2）
@@ -318,3 +318,4 @@
 | 1.11 | 2026-12-13 | `[package] observes = ["mcpp:kernel-abi"]`：构建程序被告知该层而不需求它；`MCPP_KERNEL_ABI` 与 `MCPP_KERNEL_ABI_PROVIDER` |
 | 1.12 | 2026-12-20 | mcpp 2026.12.20.1（设计 2026-12-18 §11.1）：`aarch64-windows-msvc` 为 preview 行；宿主 `windows-aarch64` 的缺省工具链；`aarch64-windows-musl` 不能实现的理由；`aarch64-windows-gnu` 上与 gcc 配对的 `mingw-gcc-aarch64` 提供者（§2.2；unit `TargetSelect/AGccServesWindowsOnArm64BesideTheMingwBase`）；平台陈述的工具链载荷 `[[platform.payload]]`，先于内置条目被询问（§5；unit `PlatformManifest/APayloadIsRead`、`PlatformMerge/APlatformsPayloadIsReadBeforeTheTable`，e2e `targets/1108 a platform states the package its toolchain is`）；皆不可得时取与声明的族配对的候选，以路径指名的工具链不因此被拒绝（§4 第 4 条；unit `TargetSelect/AGccServesWindowsOnArm64BesideTheMingwBase`） |
 | 1.13 | 2026-12-21 | mcpp 2026.12.22.1（设计 2026-12-21 D5）：§5 载荷的工具按角色，角色 `scan-deps`，载荷条目的 `tools`（emsdk 写明 `scan-deps`、`ar`、`ranlib`）；扫描后端的三种驱动由一个组装器给出，规划与构建共用，MSVC 在规划时扫描，程序驱动的记录取自标准输出（unit `P1689Scan/*`；e2e `modules/1197`） |
+| 1.14 | 2026-12-27 | mcpp 2026.12.27.1（mcpp#1027 UP-18）：`aarch64-windows-msvc` 上 llvm 也预编译 Visual Studio 2026 的 `std` 模块；缺省工具链不变 |

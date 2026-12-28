@@ -13,7 +13,8 @@
 # CANDIDATE_NETWORK_DIR, a directory on a network volume, a project there builds and runs, and the
 # bundle installed there builds it as well. A dependency from a git repository is read by the image
 # itself. The okb runs under the earliest runner a home may have, to its end. On Windows a toolchain
-# named by a path outside every store is probed to its end (mcpp#1120).
+# named by a path outside every store is probed to its end (mcpp#1120), and on ARM64 llvm builds a
+# program that imports std for the MSVC ABI (mcpp#1027, UP-18), and an ok image is built and run.
 set -euo pipefail
 fail() { echo "candidate: $*" >&2; exit 1; }
 
@@ -148,6 +149,32 @@ else
     [[ $rc -ne 124 ]] || { cat "$work/named.log"; fail "a toolchain named by a path outside every store: the plan did not end in 180 s"; }
     [[ $rc -ne 0 ]] || { cat "$work/named.log"; fail "a driver that is no compiler was accepted"; }
     echo "candidate: a toolchain named by a path outside every store is probed to its end (exit $rc)"
+  fi
+
+  # Windows on ARM64 builds with Visual Studio's compiler unless told otherwise, and llvm builds for the same ABI:
+  # both std modules of Visual Studio 2026 precompile with it (mcpp#1027, UP-18).
+  if [[ "$os-$arch" == windows-aarch64 ]]; then
+    byllvm="$work/by-llvm"
+    mkdir -p "$byllvm/src"
+    cp "$project/mcpp.toml" "$byllvm/"
+    printf 'import std.compat;\nint main() { try { throw std::runtime_error("one"); } catch (std::exception const& e) { std::println("llvm built this, {} thrown, {}", e.what(), ::strlen("four")); } }\n' > "$byllvm/src/main.cpp"
+    ( cd "$byllvm" && env -u MCPP_HOME "$prefix/bin/mcpp$exe" run --toolchain llvm@23.1.3 --target aarch64-windows-msvc ) > "$work/by-llvm.log" 2>&1 \
+      || { cat "$work/by-llvm.log"; fail "llvm did not build and run a program that imports std for aarch64-windows-msvc"; }
+    grep -q 'llvm built this, one thrown, 4' "$work/by-llvm.log" || { cat "$work/by-llvm.log"; fail "the program llvm built printed nothing"; }
+    echo "candidate: llvm builds import std and std.compat for aarch64-windows-msvc"
+    # The default there is cl.exe, which does not compile the tools of the openkal platform (mcpp#1152). The build
+    # program is compiled with it, and what it defines is spelled for the image's compiler (SPEC-007 R2.1).
+    cp "$project/src/main.cpp" "$work/main.cpp"
+    printf 'import mcpp;\nint main() { mcpp::define("FROM_PROGRAM=1"); mcpp::link_search("src"); }\n' > "$project/build.mcpp"
+    printf 'static_assert(FROM_PROGRAM == 1);\n' >> "$project/src/main.cpp"
+    ( cd "$project" && env -u MCPP_HOME "$prefix/bin/mcpp$exe" run --target aarch64-openkal ) > "$work/image.log" 2>&1 \
+      || { cat "$work/image.log"; fail "the project did not build and run as an ok image beside cl.exe"; }
+    grep -q 'hello from the candidate' "$work/image.log" || { cat "$work/image.log"; fail "the image printed nothing"; }
+    ( cd "$project" && env -u MCPP_HOME "$prefix/bin/mcpp$exe" pack --target aarch64-openkal --pkg-format okb -o "$work/hello.okb" ) > "$work/okb.log" 2>&1 \
+      || { cat "$work/okb.log"; fail "the project was not packed as an okb beside cl.exe"; }
+    "$prefix/libexec/okrun/$os-$arch/okrun$exe" "$work/hello.okb" | grep -q 'hello from the candidate' || fail "the okb packed beside cl.exe printed nothing"
+    rm "$project/build.mcpp"; mv "$work/main.cpp" "$project/src/main.cpp"
+    echo "candidate: an ok image is built, run and packed where the default compiler is cl.exe"
   fi
 
   # The image and the end of a run (V4): Ctrl-C reaches the program the image started, and a

@@ -2,4 +2,4 @@
 # mcpp is the release this one is built from: a version already released, mirrored and indexed (docs/92-release.md §4).
 
 [dependencies]
-mcpp = "2026.12.24.1"
+mcpp = "2026.12.26.1"

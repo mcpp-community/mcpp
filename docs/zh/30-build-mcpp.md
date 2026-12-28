@@ -154,7 +154,7 @@ int main() {
 |---|---|
 | `mcpp::cxxflag(s)` / `mcpp::cflag(s)` | `mcpp:cxxflag=` / `mcpp:cflag=` |
 | `mcpp::link_lib(s)` / `mcpp::link_search(s)` | `mcpp:link-lib=` / `mcpp:link-search=` |
-| `mcpp::define(s)` | `mcpp:cfg=`（即 `-D<s>`） |
+| `mcpp::define(s)` | `mcpp:cfg=`（即 `-D<s>`，对 `cl.exe` 为 `/D<s>`：按构建目标所用的工具链拼写，`link_lib` 与 `link_search` 同此） |
 | `mcpp::generated(p)` | `mcpp:generated=` |
 | `mcpp::source(p)` | `mcpp:source=` |
 | `mcpp::include_dir(d)` / `mcpp::include_dir_after(d)` | `mcpp:include-dir=` / `mcpp:include-dir-after=` |
