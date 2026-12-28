@@ -41,7 +41,7 @@ default = "gcc@16.1.0"
                             capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
     assert list((root / 'target').rglob('*.completion-race')), 'the completion race was not exercised'
-    programs = list((root / 'target').glob('*/*/bin/completion-observation'))
+    programs = list((root / 'target').glob('.build/*/bin/completion-observation'))
     assert len(programs) == 1, programs
     subprocess.run([str(programs[0])], check=True, timeout=10)
     result = subprocess.run([str(mcpp), 'build'], cwd=root,

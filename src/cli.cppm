@@ -1041,7 +1041,7 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                     .help("Age threshold (e.g. 30d)"))
                 .action(cmd_cache_prune))
             .subcommand(cl::App("gc")
-                .description("Collect entries now, to config.toml's limits or these")
+                .description("Collect entries by config.toml's limits")
                 .option(cl::Option("max-size").takes_value().value_name("size")
                     .help("Hold the cache to this size (e.g. 5GiB)"))
                 .option(cl::Option("older-than").takes_value().value_name("duration")

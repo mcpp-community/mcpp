@@ -47,7 +47,7 @@ Look for one before writing one: `mcpp search <word>`, in this order.
 | `mcpp.plugins` | build plugins: CMake and vcpkg packages, CUDA, Qt, installers | `[build-dependencies]` |
 
 - `mcpp add` writes a dependency as a dotted key: `mcpplibs.cmdline = "0.8.0"`.
-- Read `mcpp info <package> --agent-skill-doc` before using its interface: its
+- Read `mcpp --agent-skill-doc <package>` before using its interface: its
   author's account of it, read as its documentation.
 - A key mcpp does not know is reported, never ignored; fix it, do not mute it.
 

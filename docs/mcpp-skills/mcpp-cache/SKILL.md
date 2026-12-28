@@ -19,7 +19,7 @@ mcpp cache stats
 mcpp cache list
 mcpp cache info mcpplibs.cmdline
 mcpp cache gc
-mcpp cache gc --max-size 5GiB --dry-run
+mcpp cache gc --max-size 5GiB
 mcpp cache prune --older-than 30d
 mcpp cache clean --all
 mcpp cache verify
