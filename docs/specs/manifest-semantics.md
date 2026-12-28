@@ -5,10 +5,10 @@
 | **规范编号** | SPEC-004 |
 | **标题** | `mcpp.toml` 的平面划分、条件化形状、解析轴与命名规约 |
 | **状态** | **草案(Draft)** |
-| **版本** | 1.45 |
+| **版本** | 1.46 |
 | **最后修改** | 2026-12-28 |
 | **最低实现版本** | 条件化形状:mcpp **2026.8.29.1**(`[target.<selector>.build-dependencies]` 起齐备);目标轴:mcpp **2026.9.6.4** |
-| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38 至 v1.40 条款 mcpp >= 2026.12.22.1;v1.41 条款 mcpp >= 2026.12.22.3;v1.42 条款 mcpp >= 2026.12.24.1;v1.43 条款 mcpp >= 2026.12.26.1;v1.45 条款 mcpp >= 2026.12.28.1 |
+| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38 至 v1.40 条款 mcpp >= 2026.12.22.1;v1.41 条款 mcpp >= 2026.12.22.3;v1.42 条款 mcpp >= 2026.12.24.1;v1.43 条款 mcpp >= 2026.12.26.1;v1.45 条款 mcpp >= 2026.12.28.1;v1.46 条款 mcpp >= 2026.12.28.1 |
 | **作者/维护** | mcpp-community |
 | **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24)<br>`.agents/docs/2026-12-06-cli-surface-people-and-agents-design.md`(§4.6、§4.8)<br>`.agents/docs/2026-12-08-package-identity-defines-and-program-env-design.md`(§8.2、§9 第 18 条) |
 | **相关使用文档** | [docs/04 —— mcpp.toml 字段参考](../04-mcpp-toml.md) |
@@ -1175,8 +1175,13 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
    一个配置,使用者看到的头文件与宏**必须**属于同一个配置。
 4. 一个目录若顶替另一个包的头文件(兼容层),它对整个程序是排他的,由 `provides` 与能力的排他检查表达,不由目录的
    传播范围表达。
+5. **`sources`。** 特性的源文件在特性激活时编译,`mcpp build` 与 `mcpp test` 相同,因此同一组特性在两个命令中是同一份
+   构建。例外只有一种:包自己也列出、定义了 `main`、而其特性未激活的源文件(GoogleTest 的 `gtest_main.cc`)是包提供给测试的
+   起点,`mcpp test` **必须**编译它,并只把它链接到没有自己的 `main` 的测试,与到达该包的依赖表无关。
+6. 特性的集合按名字排序,与图中各条边的访问次序无关;同一集合**必须**得到同一组命令、同一个构建程序输出与同一个包实例。
 
-**状态:已实现**(第 1 条的 `sources`、`defines`、`flags` 见 mcpp 0.0.95、0.0.101;`include_dirs` mcpp 2026.12.22.1,v1.39)。
+**状态:已实现**(第 1 条的 `sources`、`defines`、`flags` 见 mcpp 0.0.95、0.0.101;`include_dirs` mcpp 2026.12.22.1,v1.39;第 5、6 条
+mcpp 2026.12.28.1,mcpp#1157;此前 `mcpp test` 编译包列出的全部受特性控制的源文件)。
 
 ## 20. 包的 C++ 标准
 
@@ -1280,3 +1285,4 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 | 1.43 | 2026-12-25 | mcpp 2026.12.26.1(设计 2026-12-25):§3.1 未写 `--target` 时条件针对所选工具链自己的目标;§4.2 `sysroot` 接受 `source`,并在条件选择器下生效;新增 §21 依赖条目的 `try-prebuilt`;§3.1.1 程序目标上的 `linkage = "static"`;§10.3 被携带的程序以它自己的闭包链接,`requires` 到达的包在其中;§15 第 2 条的 `?` 与第 9 条:store 的记录不是包的文件;新增 §22 包的元数据:条件的形式与描述符的键 `metadata`。 |
 | 1.44 | 2026-12-27 | mcpp 2026.12.27.2:§10.1 目标平台自己的工具在宿主工具链属于另一种命令方言时以平台所陈述的工具链构建(mcpp#1152;候选检查 `candidate_smoke.sh` 在 ARM64 的 Windows 上)。 |
 | 1.45 | 2026-12-28 | mcpp 2026.12.28.1:§9 第 17 条:选择的计划有自己的终点,没有构建记录写明且窗口内未被使用的计划被删除;计划写明它使用的包实例,保留的计划写明的实例不论窗口都保留;清理时排他持有构建目录锁(mcpp#1159)。 |
+| 1.46 | 2026-12-28 | mcpp 2026.12.28.1:§19 第 5、6 条:特性的源文件在 `mcpp build` 与 `mcpp test` 中同样只在特性激活时编译,包提供的 `main` 只链接到没有自己的 `main` 的测试;特性的集合按名字排序(mcpp#1157)。 |

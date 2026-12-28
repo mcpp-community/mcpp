@@ -6,8 +6,21 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `mcpp test` compiles the sources of a package's active features, as `mcpp build` does. It also compiled those of an
+  inactive feature that the package lists in `sources` as well: a library of a hundred gated modules was compiled whole
+  for the tests of a program that uses twenty. A test that needs a feature asks for it, in `[test] features` or in its
+  `[dev-dependencies]` entry (mcpp#1157).
+
 ### Fixed
 
+- A test begins at the `main` its framework offers whichever way the framework is reached. Where GoogleTest came through
+  an ordinary dependency, as beneath a library of test support, a test with a `main` of its own did not link: `main` was
+  defined twice (mcpp#1157).
+- One set of features is one configuration. A package's features were kept in the order in which the edges of the graph
+  were visited, so that two selections of a workspace that ask for the same ones ran its build program twice and
+  compiled two instances of it (mcpp#1157).
 - The plan of a selection has an end. `target/<triple>/<configuration>/plans/<key>/` was removed only with its
   configuration, and its `uses.list` counted the build-cache entries, generated sources and build programs it named as
   used for as long. `mcpp clean --stale` and the sweep after a build remove a plan no recorded build names and no build

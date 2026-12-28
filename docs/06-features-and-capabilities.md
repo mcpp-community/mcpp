@@ -147,6 +147,13 @@ simd       = { sources = ["src/simd/**"], flags = [
   free-form compile flags are not among them, since two consumers that enable different
   features share one build of the package; link flags come from a provider dependency (see
   *`provides` / `requires`* below), not from a feature.
+- `sources` are compiled while the feature is active, under `mcpp build` and `mcpp test`
+  alike (mcpp 2026.12.28.1+; before, `mcpp test` also compiled the sources of an inactive
+  feature that the package lists in `[build] sources` as well). A test that needs a feature
+  asks for it: `[test] features`, or the entry in `[dev-dependencies]`. One source is
+  compiled for tests with its feature inactive: one the package lists itself and that
+  defines `main`, as `gtest_main.cc` of GoogleTest. It is the beginning of the tests that
+  define no `main`, and no other program links it.
 - `defines` are **bare** macro names (no `-D`); each desugars to `-D<x>` on the
   package's own compile when the feature is active — exactly like `[targets.*]
   defines` — and reaches its consumers, restricted by convention to the package's

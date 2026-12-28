@@ -3389,7 +3389,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     // Inlining + dropping only the entry object is portable and minimal — it
     // leaves every other dependency's linkage byte-for-byte unchanged.
     //
-    // SCOPE: only DEV-dependencies are considered. Test frameworks (gtest, future
+    // SCOPE: DEV-dependencies, and what a package offers. Test frameworks (gtest, future
     // mcpplibs/native frameworks) are dev-deps; regular deps (libarchive, lzma,
     // …) must NEVER be touched — a false-positive there would drop a needed
     // object (e.g. archive_entry.o) and break normal binaries like xlings. Dev-
@@ -3421,7 +3421,11 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         if (p.devOnly) devOnlyPackages.insert(qualified_package_name(p.manifest));
     std::set<std::string> testPackages = devDepPackages;
     testPackages.insert(devOnlyPackages.begin(), devOnlyPackages.end());
+    // With them the mains the packages offer behind an inactive feature, of an
+    // ordinary dependency too: a test-support library that depends on gtest
+    // makes it one, and the tests beside it still begin where they did.
     std::set<std::filesystem::path> depMainSources;
+    for (auto const& p : packages) depMainSources.insert_range(p.offeredMains);
     auto has_tests = [](const mcpp::manifest::Manifest& m) {
         return std::ranges::any_of(m.targets, [](auto const& t) {
             return t.kind == mcpp::manifest::Target::TestBinary;
@@ -5105,8 +5109,9 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
                 // A main-providing object beneath the dev-dependencies
                 // (gtest_main.o) only for a test with no main of its own, as
                 // for a root.
-                if (entryDefinesMain && (ownDevDeps.contains(cu.packageName) || devOnlyPackages.contains(cu.packageName))
-                    && source_defines_main(cu.source)) continue;
+                if (entryDefinesMain
+                    && (depMainSources.contains(cu.source)
+                        || (ownDevDeps.contains(cu.packageName) && source_defines_main(cu.source)))) continue;
                 lu.objects.push_back(cu.object);
             }
             if (lu.kind != LinkUnit::StaticLibrary) {

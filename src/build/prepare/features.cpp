@@ -708,116 +708,49 @@ static void apply_package_features(PrepareState& state,
     // The same set, in the same order, gives the package's include directories: the
     // headers a consumer is handed belong to the configuration its macros name.
     joinFeatureIncludeDirs(state, pkg, named);
-    // Feature-gated sources (e.g. gtest's gtest_main.cc behind "main"):
-    // drop EVERY feature-listed glob from the default build, then add
-    // back only the ones whose feature is active. Runs even when no
-    // feature is active, so a gated source is excluded by default.
+    // A FEATURE'S SOURCES ARE COMPILED WHEN IT IS ACTIVE, under `mcpp build` and
+    // `mcpp test` alike, so the two compile one instance of the package. An
+    // inactive feature's glob is an exclusion: erasing it from the lists gates
+    // nothing where a broader base glob (the inferred `src/**`) matches the
+    // file too. A descriptor may name a glob under `features` alone (xpkg's
+    // `features.X.sources`), so the active ones are added in both modes.
     //
-    // The DROP is build-mode only (!state.includeDevDeps). `mcpp test`
-    // (state.includeDevDeps) keeps the full surface so the dev-dependency
-    // track's per-test main detection (run_tests / make_plan) still sees
-    // gtest_main.cc and prunes it per test — the two tracks stay
-    // decoupled; gtest's descriptor keeps gtest_main.cc in base `sources`
-    // too, so skipping the drop leaves it visible.
-    //
-    // The ADD runs in BOTH modes. A descriptor may list a glob ONLY under
-    // `features` and never in base `sources` (xpkg's `features.X.sources`
-    // lands in featureSources alone — compat.spdlog's `compiled`,
-    // compat.cjson's `utils`, compat.eigen's `eigen_blas`). Gating the add
-    // on !state.includeDevDeps meant those sources were never compiled under
-    // `mcpp test` → link-time `undefined reference` (the eigen_blas
-    // `dgemm_` failure, long misread as a linking follow-up: it was
-    // source-set resolution, not linking). Add is dedup'd so gtest's
-    // doubly-listed gtest_main.cc cannot land twice.
+    // A TEST MAY BEGIN AT A MAIN ITS PACKAGES OFFER. gtest lists gtest_main.cc
+    // itself and gates it with `main`: under `mcpp test` such a source is
+    // compiled with the feature inactive, and the plan links it to the tests
+    // that have no main of their own. The package lists it, which tells it from
+    // a source only the feature brings (riscv-virt-rt's `src/kal/**`, whose
+    // headers arrive with the feature's dependencies).
     auto& bc = pkg.manifest.buildConfig;
     if (!bc.featureSources.empty()) {
-        // WHETHER A FEATURE *GATES* A SOURCE OR *PROVIDES* IT, AND
-        // THE ANSWER IS WRITTEN IN THE MANIFEST ALREADY.
-        //
-        // Two families of package reach this code and they want
-        // opposite things under `mcpp test`:
-        //
-        //   gtest         lists `*/googletest/src/gtest_main.cc` in
-        //                 base `sources` AND under `features.main`.
-        //                 The package provides the file unconditionally;
-        //                 the feature is a gate over it. The
-        //                 dev-dependency track's per-test main detection
-        //                 must still SEE it in order to prune it per
-        //                 test, so an inactive gate must not make it
-        //                 vanish.
-        //
-        //   riscv-virt-rt names `src/kal/**` under `features.openkal`
-        //                 and nowhere else. The package does not provide
-        //                 those files at all without the feature — the
-        //                 headers they include arrive through that
-        //                 feature's `[feature-deps]` — so compiling them
-        //                 fails on `'openkal/abort.h' file not found`.
-        //
-        // The discriminator is membership in base `sources`, evaluated
-        // BEFORE the drop below removes it. A glob in both places is a
-        // gate; a glob in one place is a provider.
-        //
-        // THIS IS THE FOURTH ATTEMPT, AND THE THIRD WAS ABANDONED ON
-        // A MISTAKEN READING. It was recorded as failing because
-        // "gtest's base entry is a glob that MATCHES the file rather
-        // than the same string". Measured against the descriptor the
-        // index actually carries, the two entries are byte-identical
-        // (`compat.gtest.lua` lines 71 and 90). The criterion was
-        // sound; what it was applied to was not — the earlier attempt
-        // compared against `bc.sources` AFTER `drop()` had already
-        // removed the entry, so the membership test could only ever be
-        // false.
         std::set<std::string> baseGlobs(bc.sources.begin(), bc.sources.end());
         baseGlobs.insert(pkg.manifest.modules.sources.begin(),
                          pkg.manifest.modules.sources.end());
-        if (!state.includeDevDeps) {
-            // glob → owned by at least one ACTIVE feature?
-            std::set<std::string> activeNow(active.begin(), active.end());
-            std::map<std::string, bool> gated;
-            for (auto& [f, globs] : bc.featureSources)
-                for (auto& g : globs)
-                    gated[g] = gated[g] || activeNow.contains(f);
-            auto drop = [&](std::vector<std::string>& v) {
-                std::erase_if(v, [&](const std::string& s) { return gated.contains(s); });
-            };
-            drop(bc.sources);
-            drop(pkg.manifest.modules.sources);
-            // Dropping the glob STRING is not enough: files it matches
-            // may still be covered by a broader base glob (the default
-            // src/** — the mcpp.toml G5 case). An inactive gate becomes
-            // a `!` exclusion so the gate actually gates; active gates
-            // are re-added below.
-            for (auto& [g, isActive] : gated) {
-                if (isActive || g.starts_with("!")) continue;
-                bc.sources.push_back("!" + g);
-                pkg.manifest.modules.sources.push_back("!" + g);
-            }
+        // glob → owned by at least one ACTIVE feature?
+        const std::set<std::string> activeSet(active.begin(), active.end());
+        std::map<std::string, bool> gated;
+        for (auto& [f, globs] : bc.featureSources)
+            for (auto& g : globs)
+                gated[g] = gated[g] || activeSet.contains(f);
+        pkg.offeredMains.clear();
+        if (state.includeDevDeps)
+            std::erase_if(gated, [&](const auto& gate) {
+                if (gate.second || !baseGlobs.contains(gate.first)) return false;
+                auto files = mcpp::modgraph::expand_glob(pkg.root, gate.first);
+                std::erase_if(files, std::not_fn(mcpp::build::source_defines_main));
+                pkg.offeredMains.insert_range(files);
+                return !files.empty();
+            });
+        auto drop = [&](std::vector<std::string>& v) {
+            std::erase_if(v, [&](const std::string& s) { return gated.contains(s); });
+        };
+        drop(bc.sources);
+        drop(pkg.manifest.modules.sources);
+        for (auto& [g, isActive] : gated) {
+            if (isActive || g.starts_with("!")) continue;
+            bc.sources.push_back("!" + g);
+            pkg.manifest.modules.sources.push_back("!" + g);
         }
-        else {
-            // `mcpp test`. The gate that build mode applies wholesale is
-            // applied here only to the globs the package provides
-            // NOWHERE ELSE, which leaves gtest's doubly-listed source
-            // visible and stops riscv-virt-rt's feature-only sources
-            // from being compiled without their feature.
-            //
-            // THE `!` EXCLUSION IS THE WHOLE MECHANISM, NOT THE GLOB
-            // REMOVAL. `src/kal/**` is never IN `bc.sources` — the
-            // package declares no `sources` at all and its files are
-            // matched by the inferred `src/**`. Erasing the string
-            // erases nothing; only an exclusion gates.
-            std::set<std::string> activeNow(active.begin(), active.end());
-            std::map<std::string, bool> gated;
-            for (auto& [f, globs] : bc.featureSources)
-                for (auto& g : globs)
-                    gated[g] = gated[g] || activeNow.contains(f);
-            for (auto& [g, isActive] : gated) {
-                if (isActive || g.starts_with("!")) continue;
-                if (baseGlobs.contains(g)) continue;   // a gate, not a provider
-                bc.sources.push_back("!" + g);
-                pkg.manifest.modules.sources.push_back("!" + g);
-            }
-        }
-        std::set<std::string> activeSet(active.begin(), active.end());
         auto add = [](std::vector<std::string>& v, const std::string& g) {
             if (std::ranges::find(v, g) == v.end()) v.push_back(g);
         };

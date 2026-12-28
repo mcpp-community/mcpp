@@ -205,6 +205,10 @@ struct PackageRoot {
     // serves the tests and does not change the configuration of the shipped
     // graph (docs/08 "Dev-dependencies").
     bool                            devOnly = false;
+    // Its sources that define `main` behind a feature that is not active
+    // (gtest_main.cc), which `mcpp test` compiles: a test with no main of its
+    // own begins at one, and nothing else links them.
+    std::set<std::filesystem::path> offeredMains;
     // A selected workspace member that the plan builds (workspace design
     // 2026-09-29 §15), and the directory below `bin/` its products are placed
     // in (empty: `bin/` itself). False on the plan's root and on every

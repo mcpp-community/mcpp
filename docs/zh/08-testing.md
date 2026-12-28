@@ -212,7 +212,8 @@ main = { from = "fw/main" }
 的测试文件以它为起点，定义了 `main` 的文件保留自己的。mtest 的入口与其 GoogleTest 适配的入口都提供
 自己，测试只需写 dev-dependency。选择以文件为单位：包提供模块的入口，在文件导入其中某个模块时属于该测试，
 一个也未导入时被搁置；因此同一个包中，mtest 用例的文件以 mtest 的入口为起点，GoogleTest 用例的文件以
-GoogleTest 的为起点。依赖中定义 `main` 的源文件（`gtest_main.cc`）照旧作为测试的起点。同一测试仍有两个
+GoogleTest 的为起点。依赖中定义 `main` 的源文件（`gtest_main.cc`）照旧作为测试的起点，
+与该依赖写在哪张表中无关（2026.12.28.1+；此前，框架经 `[dependencies]` 到达时，自带 `main` 的测试无法链接）。同一测试仍有两个
 起点时，构建被拒绝并指出它们，由 `[test] main` 选择。
 
 ## 运行测试
