@@ -53,7 +53,7 @@ case "$seen" in
     *xim-x-llvm*) fail "the toolchain's library path reached a shell ninja started: $seen" build.log ;;
 esac
 echo "ok L1 ($seen)"
-[ "$(find target -path '*/bin/lw' -type f -exec {} \;)" = ran ] || fail "the program did not run" build.log
+[ "$(find target/x86_64-linux-gnu -path '*/bin/lw' -type f -exec {} \;)" = ran ] || fail "the program did not run" build.log
 echo "ok L2"
 
 echo "PASS: 901_the_toolchain_library_path_stays_with_the_tools"

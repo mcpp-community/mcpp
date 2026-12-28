@@ -77,7 +77,7 @@ assert toolchain['family']=='clang' and toolchain['version']=='23.1.3',toolchain
 assert toolchain['target'] in ('aarch64-linux-gnu','aarch64-unknown-linux-gnu'),toolchain
 pathlib.Path(toolchain['driver']).resolve().relative_to(pathlib.Path(sys.argv[3]).resolve())
 PYDEFAULT
-mapfile -t native_bins < <(find target -type f -path "*/bin/$project")
+mapfile -t native_bins < <(find target -type f -path "*/bin/$project" -not -path "target/.build/*")
 [[ "${#native_bins[@]}" == 1 ]] || exit 1
 readelf -hW "${native_bins[0]}" | tee "$work/native-header.txt"
 grep -q 'Machine:.*AArch64' "$work/native-header.txt"
@@ -152,7 +152,7 @@ sha256sum "$work/mcpp-source/tests/fixtures/openkal-hosted-threads/src/main.cpp.
 for target in x86_64-linux-gnu aarch64-macos x86_64-windows-gnu; do
     rm -rf target
     "$MCPP" build --target "$target" --toolchain llvm@23.1.3 | tee "$work/cross/$target.build.log"
-    mapfile -t artifacts < <(find target -type f \( -name openkal-same-source -o -name openkal-same-source.exe \))
+    mapfile -t artifacts < <(find target -type f \( -name openkal-same-source -o -name openkal-same-source.exe \) -not -path "target/.build/*")
     [[ "${#artifacts[@]}" == 1 ]] || { echo 'cross artifact missing or ambiguous'; exit 1; }
     "$readobj" --file-headers "${artifacts[0]}" > "$work/cross/$target.headers.txt"
     case "$target" in
