@@ -138,7 +138,7 @@ int main() {
         progs = s::glob(app.at("target"), "*/*/bin/app.over");
         expect(fatal(!progs.empty())) << "G: no program: " << s::text(r);
         const auto prog = progs.front();
-        fs::remove_all(prog.parent_path().parent_path() / "obj");
+        for (const auto& objects : s::glob(app.at("target"), ".build/*/obj")) fs::remove_all(objects);
         r = app.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << "G: build after the objects were removed: " << s::text(r);
         expect(fatal(tail_bytes(prog, 11) == "DEMO-SEALED")) << "G: the program was not sealed again: " << s::text(r);

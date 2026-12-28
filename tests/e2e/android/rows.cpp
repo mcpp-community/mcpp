@@ -185,7 +185,7 @@ E2E rows{"rows", s::home_fixture, [] {
                      {"src/tool.cpp", "int main() { return 0; }\n"}};
         auto r = p.mcpp({"build", "--target", t});
         expect(fatal(e2e::succeeded(r))) << "the Android build failed: " << s::text(r);
-        const auto ninja = s::newest_file(p.at("target") / t, "build.ninja");
+        const auto ninja = s::newest_file(p.at("target/.build"), "build.ninja");
         expect(fatal(ninja.has_value())) << "no build.ninja under target/" << t;
         const auto out = ninja->parent_path();
         expect(fatal(fs::is_regular_file(out / "bin/libmyapp.so"))) << "1: libmyapp.so was not linked: " << s::text(r);
@@ -265,7 +265,7 @@ int main() {
                      {"src/jni.cpp", "extern \"C\" __attribute__((visibility(\"default\"))) int myapp_value() { return 7; }\n"}};
         auto r = p.mcpp({"build", "--target", t});
         expect(fatal(e2e::succeeded(r))) << "1: the Android build failed: " << s::text(r);
-        const auto ninja = s::newest_file(p.at("target") / t, "build.ninja");
+        const auto ninja = s::newest_file(p.at("target/.build"), "build.ninja");
         expect(fatal(ninja.has_value())) << "no build.ninja under target/" << t;
         const auto lib = ninja->parent_path() / "bin/libmyapp.so";
         expect(fatal(shared_object(lib))) << "1: bin/libmyapp.so was not linked as a shared object: " << s::text(r);

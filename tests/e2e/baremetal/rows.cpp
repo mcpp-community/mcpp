@@ -139,7 +139,7 @@ E2E rows{"rows", s::home_fixture, [] {
             const auto h = s::read_header(*exe);
             expect(fatal(h.kind == s::format::elf && !h.wide)) << what << ": the artifact is not ELF32";
             expect(fatal(h.machine == s::elf_machine::x86)) << what << ": the artifact is not for i386 (machine " << h.machine << ")";
-            const auto ninja = s::find_file(app.at("target/i686-none-elf"), "build.ninja");
+            const auto ninja = s::find_file(app.at("target/.build"), "build.ninja");
             expect(fatal(ninja.has_value())) << what << ": no build.ninja";
             const auto text = s::read_file(*ninja);
             expect(fatal(s::has_line(text, std::format("^c_ldflags += {}", link_line)))) << what << " does not link: " << text;

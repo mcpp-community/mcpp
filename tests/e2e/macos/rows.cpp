@@ -252,9 +252,9 @@ int main() {
             return s::text(r);
         };
         const auto out_dir = [&] {
-            for (const auto& d : s::glob(p.at("target/aarch64-macos"), "*"))
+            for (const auto& d : s::glob(p.at("target/.build"), "*"))
                 if (fs::is_directory(d)) return d;
-            expect(fatal(false)) << "no target/aarch64-macos/<fp>/ directory written";
+            expect(fatal(false)) << "no target/.build/<key>/ directory written";
             return fs::path{};
         };
         manifest("11.0");

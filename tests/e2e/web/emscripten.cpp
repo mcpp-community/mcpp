@@ -102,7 +102,7 @@ E2E emscripten{"emscripten", s::home_fixture, [] {
         r = noent.mcpp({"build", "--target", "wasm32-emscripten"});
         expect(fatal(e2e::succeeded(r))) << "a main()-less bin with --no-entry did not link: " << s::text(r);
         std::optional<fs::path> ninja;
-        for (const auto& f : s::find_files(noent.at("target/wasm32-emscripten"), R"(build\.ninja)"))
+        for (const auto& f : s::find_files(noent.at("target/.build"), R"(build\.ninja)"))
             if (!f.generic_string().contains("/.build-mcpp/")) { ninja = f; break; }
         expect(fatal(ninja && e2e::contains(s::read_file(*ninja), "--no-entry"))) << "--no-entry did not reach build.ninja";
     };
@@ -183,7 +183,7 @@ E2E emscripten{"emscripten", s::home_fixture, [] {
         // The newest build.ninja of the row (`ls -t | head -1`).
         auto ninja = [&] {
             std::optional<fs::path> newest;
-            for (const auto& f : s::find_files(app.at("target/wasm32-emscripten"), R"(build\.ninja)"))
+            for (const auto& f : s::find_files(app.at("target/.build"), R"(build\.ninja)"))
                 if (!f.generic_string().contains("/.build-mcpp/") && (!newest || fs::last_write_time(f) > fs::last_write_time(*newest))) newest = f;
             expect(fatal(newest.has_value())) << "no build.ninja";
             return s::read_file(*newest);
@@ -282,7 +282,7 @@ E2E emscripten{"emscripten", s::home_fixture, [] {
         expect(fatal(launcher.has_value())) << "1: no app.js";
         const auto module = launcher->parent_path() / "app.wasm";
         expect(fatal(fs::exists(module))) << "1: no app.wasm beside app.js";
-        const auto graph = s::newest_file(app.at("target/wasm32-emscripten"), "build.ninja");
+        const auto graph = s::newest_file(app.at("target/.build"), "build.ninja");
         expect(fatal(graph.has_value() && e2e::contains(s::read_file(*graph), "--no-entry"))) << "1: the link does not take --no-entry";
         const auto js = std::format("const fs=require('fs');WebAssembly.compile(fs.readFileSync('{}')).then(m=>"
                                     "console.log('exports:'+WebAssembly.Module.exports(m).map(e=>e.name).join(',')))",
@@ -298,7 +298,7 @@ E2E emscripten{"emscripten", s::home_fixture, [] {
         r = app.mcpp({"run", "--target", "wasm32-emscripten"});
         expect(fatal(r.started && r.status != 0)) << "3: mcpp run started a module with no program start: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "has no program start on wasm32-emscripten"))) << "3: the refusal: " << s::text(r);
-        const auto record = s::json_file(launcher->parent_path().parent_path() / "result.json")["data"];
+        const auto record = s::json_file(graph->parent_path() / "result.json")["data"];
         bool seen = false;
         for (const auto& a : record["artifacts"]) {
             if (a.value("name", "") != "app") continue;

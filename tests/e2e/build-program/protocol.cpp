@@ -274,7 +274,7 @@ int main() {
             {"mcpp.toml", "[package]\nname    = \"imaging\"\nversion = \"1.2.0\"\n[build]\n"
                           "sources = [\"src/*.cpp\"]\n[targets.imaging]\nkind = \"lib\"\n"}}};
         expect(fatal(e2e::succeeded(lib.mcpp({"build"}))));
-        const auto archive = s::find_files(lib.at("target"), R"(libimaging\.a)");
+        const auto archive = s::find_files(lib.at("target/.build"), R"(libimaging\.a)");
         expect(fatal(archive.size() == 1)) << "one archive from the library's build";
         const auto prefix = tmp / "prefix";
         fs::create_directories(prefix / "lib/cps/Imaging");
@@ -997,7 +997,7 @@ int main() {
         auto out = s::find_file(p.at("target"), "generated.h");
         expect(fatal(out.has_value())) << "B: the generated header is not under target/";
         fs::remove_all(out->parent_path());
-        for (const auto& d : s::glob(p.at("target"), "*/*/bin")) fs::remove_all(d);
+        for (const auto& d : s::glob(p.at("target"), ".build/*/bin")) fs::remove_all(d);
         for (const auto& d : s::glob(p.at("target"), ".build/*/obj")) fs::remove_all(d);
         auto b = p.mcpp({"run", "-v"});
         expect(fatal(e2e::succeeded(b))) << "B: the build after the output was deleted";

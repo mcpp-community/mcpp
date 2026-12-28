@@ -365,7 +365,7 @@ E2E resources{"resources", s::home_fixture, [] {
         const auto script = s::read_file(gen.front());
         expect(fatal(e2e::contains(script, "FILEVERSION    1,2,3,0"))) << "R2 cli's FILEVERSION is not cli's [package].version: " << script;
         expect(fatal(e2e::contains(script, "\"CompanyName\", \"Cli Corp\""))) << "R2 cli's CompanyName: " << script;
-        const auto ninja = cli.front().parent_path().parent_path().parent_path() / "build.ninja";
+        const auto ninja = gen.front().parent_path().parent_path().parent_path() / "build.ninja";
         const auto lines = s::lines_with(s::read_file(ninja), "");
         bool with_includes = false;
         for (std::size_t i = 0; i < lines.size(); ++i)

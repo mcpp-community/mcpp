@@ -123,7 +123,7 @@ E2E pack{"pack", s::home_fixture, [] {
         expect(fatal(exe.has_value())) << "no .exe produced";
         const auto h = s::read_header(*exe);
         expect(fatal(h.kind == s::format::pe && h.wide)) << "not a PE32+ image";
-        const auto nj = s::find_file(app.at("target/x86_64-windows-gnu"), "build.ninja");
+        const auto nj = s::find_file(app.at("target/.build"), "build.ninja");
         expect(fatal(nj.has_value())) << "no build.ninja";
         std::set<std::string> legs;
         const auto text = s::read_file(*nj);

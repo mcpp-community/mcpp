@@ -177,7 +177,7 @@ E2E layers{"layers", s::home_fixture, [] {
         auto r = app.mcpp({"build", "--target", arch + "-openkal"});
         expect(fatal(e2e::succeeded(r))) << "the build: " << s::text(r);
         // `find <root> -maxdepth 2 -name mcpp-contract.json | head -1`
-        const auto root = app.at("target/" + arch + "-openkal");
+        const auto root = app.at("target/.build");
         auto found = s::glob(root, "mcpp-contract.json");
         for (const auto& f : s::glob(root, "*/mcpp-contract.json")) found.push_back(f);
         expect(fatal(!found.empty())) << "no contract: " << s::text(r);

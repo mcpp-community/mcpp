@@ -123,7 +123,7 @@ E2E images{"images", s::home_fixture, [] {
         expect(fatal(e2e::succeeded(r))) << "the first cross build failed: " << s::text(r);
         const auto art = s::glob(p.at("target") / t, "*/bin/relinkprobe*");
         expect(fatal(!art.empty())) << "no artifact produced under target/" << t;
-        const auto ninja = s::find_file(p.at("target") / t, "build.ninja");
+        const auto ninja = s::find_file(p.at("target/.build"), "build.ninja");
         expect(fatal(ninja.has_value())) << "no build.ninja found";
         std::string declared;
         for (const auto& l : s::lines_with(s::read_file(*ninja), "bin/relinkprobe")) {

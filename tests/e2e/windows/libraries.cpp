@@ -72,7 +72,7 @@ E2E libraries{"libraries", s::home_fixture, [] {
         expect(fatal(e2e::succeeded(r))) << "the probe build failed: " << s::text(r);
         std::string host_triple;
         for (const auto& e : fs::directory_iterator(lib.at("target")))
-            if (e.is_directory() && e.path().filename() != "dist") host_triple = e.path().filename().string();
+            if (e.is_directory() && e.path().filename() != "dist" && !e.path().filename().string().starts_with(".")) host_triple = e.path().filename().string();
         expect(fatal(host_triple.contains("windows"))) << "expected a windows host triple, read '" << host_triple << "'";
         const auto arch = host_triple.substr(0, host_triple.find('-'));
         const auto msvc_leg = arch + "-windows-msvc", mingw_leg = arch + "-windows-gnu";
