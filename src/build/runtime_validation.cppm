@@ -1127,6 +1127,16 @@ check_and_record_loader_tags(const mcpp::build::BuildPlan& plan,
     return findings;
 }
 
+namespace {
+// The kinds of shared definition the check counts and does not report, as the
+// record names them (SPEC-002 §7.7).
+constexpr std::pair<const char*, std::size_t mcpp::build::symbol_provision::Report::*> kNotReported[] = {
+    {"vague_linkage",       &mcpp::build::symbol_provision::Report::sharedWeak},
+    {"one_object",          &mcpp::build::symbol_provision::Report::sharedPlanDefinitions},
+    {"replaced_allocation", &mcpp::build::symbol_provision::Report::replacedAllocation},
+};
+}  // namespace
+
 std::vector<SymbolProvisionFinding>
 check_symbol_provision(const mcpp::build::BuildPlan& plan,
                        const ArtifactSnapshot& before) {
@@ -1291,6 +1301,9 @@ check_symbol_provision(const mcpp::build::BuildPlan& plan,
                 kept.exported = prev->value("exported", std::size_t{0});
                 kept.total    = prev->value("dynamic_symbols", std::size_t{0});
                 kept.reason   = prev->value("reason", "");
+                if (auto n = prev->find("not_reported"); n != prev->end() && n->is_object())
+                    for (auto const& [name, count] : kNotReported)
+                        kept.*count = n->value(name, std::size_t{0});
                 if (auto c = prev->find("conflicts");
                     c != prev->end() && c->is_array()) {
                     for (auto const& entry : *c) {
@@ -1404,6 +1417,7 @@ check_symbol_provision(const mcpp::build::BuildPlan& plan,
         if (unit && !all.empty())
             report.sharedPlanDefinitions = sp::drop_shared_plan_definitions(
                 all, shared_plan_definitions(*unit, resolution));
+        report.replacedAllocation = sp::drop_replaced_allocation(all, *exported);
         report.conflicts = std::move(all);
         report.status = report.conflicts.empty() ? sp::Status::Clean
                                                  : sp::Status::Conflict;
@@ -1436,6 +1450,9 @@ check_symbol_provision(const mcpp::build::BuildPlan& plan,
                     };
                     if (!finding.report.reason.empty())
                         entry["reason"] = finding.report.reason;
+                    for (auto const& [name, count] : kNotReported)
+                        if (auto n = finding.report.*count; n > 0)
+                            entry["not_reported"][name] = n;
                     if (!finding.report.conflicts.empty()) {
                         nlohmann::json conflicts = nlohmann::json::array();
                         for (auto const& conflict : finding.report.conflicts)

@@ -6,7 +6,7 @@
 
 ## [Unreleased]
 
-## [2026.12.28.1] - 2026-12-28
+## [2026.12.29.1] - 2026-12-29
 
 ### Added
 
@@ -59,6 +59,9 @@
   inactive feature that the package lists in `sources` as well: a library of a hundred gated modules was compiled whole
   for the tests of a program that uses twenty. A test that needs a feature asks for it, in `[test] features` or in its
   `[dev-dependencies]` entry (mcpp#1157).
+- The specification and the guide state whose `cxx_runtime` a build reads, its root's: a program's statement is that of
+  every shared library it is built with, and a dependency's own statement acts in the builds it is the root of
+  (SPEC-002 §7.6; mcpp#1168).
 
 ### Fixed
 
@@ -100,6 +103,14 @@
 - The headers of the target side's layers are searched from the highest layer down, whichever dependency names them.
   Where a C++ library was read by path over a C library of an index, or the C library was the first of two
   dependencies, the C library's `<stdlib.h>` stood before libc++'s and no unit compiled.
+- A program that replaces the global `operator new` and `operator delete`, to use an allocator of its own, was reported
+  as displacing the C++ runtime's and failed under `--strict`. The C++ standard makes a program's definitions those of
+  the whole process, so the check counts them and reports none. A `new` without the `delete` of its form is reported as
+  before, and so is another library that defines them (SPEC-002 §7.7; mcpp#1167).
+- A tool a project uses keeps its command when the shell, which had installed it first, removes its own, and a home no
+  longer registers a payload its last project removed (libxlings 2026.12.29.1).
+- `runtime.symbol_provision` of `resolution.json` holds under `not_reported` what the check counted and did not report.
+  The counts appeared in the text of a finding alone, and a build that linked nothing lost them.
 
 ## [2026.12.27.3] - 2026-12-27
 

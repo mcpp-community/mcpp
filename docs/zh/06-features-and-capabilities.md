@@ -127,7 +127,7 @@ simd       = { sources = ["src/simd/**"], flags = [
 - **特性表接受 `[build]` 中值可叠加、且只说包自己的树的键：** `sources`、`defines`、`flags` 与
   `include_dirs`。链接参数与自由的编译参数不在其中，因为启用不同特性的两个使用者共享同一份包的构建；
   链接旗标来自 provider 依赖（见下文 *`provides` / `requires`*），而不是来自 feature。
-- `sources` 在特性激活时编译，`mcpp build` 与 `mcpp test` 相同（mcpp 2026.12.28.1+；此前，未激活特性的源文件若也列在包的
+- `sources` 在特性激活时编译，`mcpp build` 与 `mcpp test` 相同（mcpp 2026.12.29.1+；此前，未激活特性的源文件若也列在包的
   `[build] sources` 中，`mcpp test` 仍会编译它）。需要某个特性的测试应请求它：`[test] features`，或 `[dev-dependencies]` 中的
   条目。只有一种源文件在特性未激活时仍为测试编译：包自己也列出、并且定义了 `main` 的，例如 GoogleTest 的 `gtest_main.cc`。
   它是没有定义 `main` 的测试的起点，其他程序都不链接它。
@@ -211,7 +211,7 @@ device_extensions = [".comp", ".vert", ".frag", ".glsl"]
 移除，现在正是经由这条路到达的。
 
 `rule_module` 给出消费方的构建程序为够到这条规则而 import 的模块，以及它要调用
-的 `compile()` 所在；特性不写 `device_extensions` 时，每次构建调用它的 `apply()`（2026.12.28.1+）。它是**声明**出来的，而不是从源码扫描出来的，因为那个程序
+的 `compile()` 所在；特性不写 `device_extensions` 时，每次构建调用它的 `apply()`（2026.12.29.1+）。它是**声明**出来的，而不是从源码扫描出来的，因为那个程序
 必须在任何东西被编译**之前**写出来，而一次为了决定写什么、去扫描依赖源码的构建，
 会把两者的先后顺序颠倒。
 

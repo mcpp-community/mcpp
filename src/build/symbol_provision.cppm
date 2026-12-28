@@ -119,6 +119,9 @@ struct Report {
     // `std.o` is the case that exists: every C++ image that imports `std`
     // links it, and the function is empty. See `drop_shared_plan_definitions`.
     std::size_t           sharedPlanDefinitions = 0;
+    // Allocation functions this program replaces for the C++ runtime it loads,
+    // counted and not listed. See `drop_replaced_allocation`.
+    std::size_t           replacedAllocation = 0;
     // Why, for the two non-answers. Empty for Clean and Conflict.
     std::string           reason;
 
@@ -163,6 +166,21 @@ std::size_t drop_shared_plan_definitions(
     std::vector<Conflict>& conflicts,
     const std::map<std::string, std::set<std::string>>& sharedDefinitions);
 
+// Remove the replacement the C++ standard defines, and return the number of
+// symbols it concerned.
+//
+// A program may define the global `operator new` and `operator delete`, and its
+// definitions are then those of the whole process, the C++ runtime included
+// ([new.delete], [replacement.functions]); a program with an allocator of its
+// own is that shape (mcpp#1167). So the C++ runtime is no second provider of
+// them. Any other library is: it brought an allocator of its own.
+//
+// A HALF REPLACEMENT STAYS A FINDING. Where the program defines a `new` and not
+// the `delete` that frees it, or the reverse, one allocator is handed the
+// memory of another, and nothing is removed.
+std::size_t drop_replaced_allocation(std::vector<Conflict>& conflicts,
+                                     std::span<const Export> exports);
+
 // The report an image with no dynamic symbol table gets, and the one an image
 // whose author asked for exports gets. Named constructors rather than raw
 // struct literals so every non-answer carries its reason.
@@ -173,7 +191,36 @@ Report not_evaluated(std::string reason);
 
 module :private;
 
+import mcpp.build.cxx_runtime;
+
 namespace mcpp::build::symbol_provision {
+
+namespace {
+
+bool allocation_function(std::string_view name) {
+    return name.starts_with("_Znw") || name.starts_with("_Zna")
+        || name.starts_with("_Zdl") || name.starts_with("_Zda");
+}
+
+// Every `new` the program defines beside the `delete` of its form. The other
+// forms, sized and nothrow, are defined by the runtime over these.
+bool replaces_whole_forms(std::span<const Export> exports) {
+    const auto defines = [&](std::string_view name) {
+        return std::ranges::contains(exports, name, &Export::name);
+    };
+    struct Form { std::string_view make32, make64, free; };
+    static constexpr Form kForms[] = {
+        {"_Znwj", "_Znwm", "_ZdlPv"},
+        {"_Znaj", "_Znam", "_ZdaPv"},
+        {"_ZnwjSt11align_val_t", "_ZnwmSt11align_val_t", "_ZdlPvSt11align_val_t"},
+        {"_ZnajSt11align_val_t", "_ZnamSt11align_val_t", "_ZdaPvSt11align_val_t"},
+    };
+    return std::ranges::all_of(kForms, [&](const Form& form) {
+        return (defines(form.make32) || defines(form.make64)) == defines(form.free);
+    });
+}
+
+} // namespace
 
 std::string_view to_string(Status status) {
     switch (status) {
@@ -254,6 +301,20 @@ std::size_t drop_shared_plan_definitions(
     return removed;
 }
 
+std::size_t drop_replaced_allocation(std::vector<Conflict>& conflicts,
+                                     std::span<const Export> exports) {
+    if (!replaces_whole_forms(exports)) return 0;
+    std::size_t replaced = 0;
+    for (auto& conflict : conflicts) {
+        if (!allocation_function(conflict.name)) continue;
+        replaced += std::erase_if(conflict.alsoProvidedBy, [](const std::string& label) {
+            return cxx_runtime::runtime_named_by(label) != cxx_runtime::Runtime::None;
+        }) > 0;
+    }
+    std::erase_if(conflicts, [](const Conflict& c) { return c.alsoProvidedBy.empty(); });
+    return replaced;
+}
+
 Report not_applicable(std::string reason) {
     return Report{ .status = Status::NotApplicable, .reason = std::move(reason) };
 }
@@ -300,6 +361,12 @@ std::string Report::explain(std::string_view artifact) const {
             "  {} NOT part of this finding either.)\n",
             sharedPlanDefinitions, sharedPlanDefinitions == 1 ? "" : "s",
             sharedPlanDefinitions == 1 ? "is" : "are");
+    if (replacedAllocation > 0)
+        body += std::format(
+            "  ({} allocation function{} this program replaces for the C++ runtime\n"
+            "  {} NOT part of this finding either.)\n",
+            replacedAllocation, replacedAllocation == 1 ? "" : "s",
+            replacedAllocation == 1 ? "is" : "are");
 
     // WHY it matters, then what to do — IN THE ORDER THAT ACTUALLY WORKS.
     //

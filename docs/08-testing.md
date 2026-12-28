@@ -145,7 +145,7 @@ commands on N machines, each with the same store, run every test once. A shard
 reads no run of a shard of its own group (`GITHUB_RUN_ID`, or none), so the
 shards of one run started one after another on one store read it as the first
 of them did. A shard builds only its own programs where each program runs whole
-(2026.12.28.1+): the assignment is then made before the build, from the
+(2026.12.29.1+): the assignment is then made before the build, from the
 programs' names and the store. It is made after the build of every selected
 program where the run learns its tests from them: a program of several files that
 the run divides (`[test] split`), a selection of cases, a workspace or several
@@ -306,7 +306,7 @@ file imports one of them and is set aside when it imports none, so in one
 package a file of mtest's cases begins at mtest's entry and a file of
 GoogleTest's at GoogleTest's. A dependency's source that defines `main`
 (`gtest_main.cc`) begins a test as it always has, whichever table names the
-dependency *(2026.12.28.1+; before, a test with a `main` of its own did not link where the
+dependency *(2026.12.29.1+; before, a test with a `main` of its own did not link where the
 framework was reached through `[dependencies]`)*. Where two beginnings remain
 for one test, the build is refused, naming them, and `[test] main` chooses.
 
@@ -321,7 +321,7 @@ mcpp test --list          # what would run, without building or running it
 mcpp test -- --verbose    # everything after `--` goes to each test binary
 ```
 
-A pattern selects tests by name, in one of three ways (2026.12.28.1+):
+A pattern selects tests by name, in one of three ways (2026.12.29.1+):
 
 | The pattern | Selects |
 |---|---|
@@ -331,7 +331,7 @@ A pattern selects tests by name, in one of three ways (2026.12.28.1+):
 
 A program and another whose name contains the first one's are thus told apart:
 `mcpp test io` runs `io` and not `asio`, and `'*io*'` names both. Before
-2026.12.28.1 every pattern was read the third way. A pattern that begins with `!`
+2026.12.29.1 every pattern was read the third way. A pattern that begins with `!`
 leaves out what the rest of it would select, as a `!` glob of `[test] discover`
 leaves out files (since 2026.12.20.1): beside other patterns it narrows what they
 select (`mcpp test unit/ '!slow/'`), and alone it selects everything else.

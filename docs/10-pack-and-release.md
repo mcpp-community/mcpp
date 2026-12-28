@@ -546,7 +546,7 @@ Mach-O and MSVC PE keep their debug information beside the image, so nothing is
 stripped there, and the `Packing` line says "stripped" only on a row that strips.
 On the MSVC ABI that is the program database a profile with `debug` leaves beside
 a program or a library (`<name>.pdb`): the package does not carry it, and
-`--debug-symbols <dir>` copies it there (2026.12.28.1+).
+`--debug-symbols <dir>` copies it there (2026.12.29.1+).
 `--no-strip` and `--debug-symbols` reach every stripped file. A build program
 that stages libraries of its own reads the same decision through
 `mcpp::pack_strip()` and `mcpp::pack_debug_symbols_dir()`

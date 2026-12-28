@@ -148,7 +148,7 @@ simd       = { sources = ["src/simd/**"], flags = [
   features share one build of the package; link flags come from a provider dependency (see
   *`provides` / `requires`* below), not from a feature.
 - `sources` are compiled while the feature is active, under `mcpp build` and `mcpp test`
-  alike (mcpp 2026.12.28.1+; before, `mcpp test` also compiled the sources of an inactive
+  alike (mcpp 2026.12.29.1+; before, `mcpp test` also compiled the sources of an inactive
   feature that the package lists in `[build] sources` as well). A test that needs a feature
   asks for it: `[test] features`, or the entry in `[dev-dependencies]`. One source is
   compiled for tests with its feature inactive: one the package lists itself and that
@@ -252,7 +252,7 @@ this way.
 
 `rule_module` names the module a consumer's build program imports to reach the
 rule, and whose `compile()` it calls -- or, of a feature that states no
-`device_extensions`, whose `apply()` it calls in every build (2026.12.28.1+). Declared rather than scanned out of the
+`device_extensions`, whose `apply()` it calls in every build (2026.12.29.1+). Declared rather than scanned out of the
 source, because the program has to be **written** before anything is compiled
 and a build that scanned a dependency to decide what to write would order the
 two the wrong way round.
