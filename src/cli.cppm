@@ -92,6 +92,13 @@ int usage_error(const mcpplibs::cmdline::ParseError& e, std::span<char*> words) 
         text += std::format("\n  help: the closest {}{}: {}", unknownCommand ? "command" : "option",
                             e.suggestions.size() == 1 ? "" : "s", names);
     }
+    // A word that is a topic or a package has a sheet, and an agent that typed it as a command
+    // was looking for one.
+    if (unknownCommand && command == "mcpp") {
+        const auto word = std::ranges::find_if(words, [](std::string_view w) { return !w.starts_with('-'); });
+        if (word != words.end() && mcpp::cli::answers_word(*word))
+            text += std::format("\n  help: `mcpp --agent-skill-doc {}` prints how to use it", *word);
+    }
     text += std::format("\n  help: `{} --help` lists its {}", command,
                         unknownCommand ? "commands" : argument ? "arguments" : "options");
     mcpp::ui::error(text);
@@ -302,8 +309,8 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             .help("Alias for --locked"))
         .option(cl::Option("managed-only").global().level(cl::Level::more)
             .help("Refuse a tool that does not come from the indices"))
-        .option(cl::Option("reproducibility").takes_value().value_name("level").global().level(cl::Level::more)
-            .help("strict, default or relaxed (MCPP_REPRODUCIBILITY)"))
+        .option(cl::Option("reproducibility").takes_value().value_name("strict|default|relaxed").global().level(cl::Level::more)
+            .help("How fixed a build's inputs are (MCPP_REPRODUCIBILITY)"))
         .option(cl::Option("lock-wait").takes_value().value_name("duration").global().level(cl::Level::more)
             .help("Wait this long for another mcpp's lock (MCPP_LOCK_WAIT)"))
 

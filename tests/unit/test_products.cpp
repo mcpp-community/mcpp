@@ -5,6 +5,7 @@ import mcpplibs.mtest;
 import mcpp.build.plan;
 import mcpp.build.products;
 import mcpp.build.target_layout;
+import mcpp.home.files;
 
 using namespace mcpplibs::mtest;
 namespace products = mcpp::build::products;
@@ -157,6 +158,31 @@ UTest a_build_programs_place_has_the_products_and_not_the_tests{"Products/ABuild
     expect(fatal(build(p, plan, "one").has_value()));
     expect(!fs::exists(p.root / "build"));
     expect(fs::exists(p.root / kDev / "app"));
+}};
+
+// SPEC-011 §3: the file a running program keeps on Windows has a name of its own.
+UTest a_file_set_aside_is_no_product_and_goes_when_nothing_holds_it{"Products/AFileSetAsideIsNoProductAndGoesWhenNothingHoldsIt", [] {
+    Project project;
+    const auto file = project.root / "app.exe";
+    write(file, "first");
+    mcpp::home::set_aside(file);
+    expect(!fs::exists(file));
+    expect(eq(read(project.root / "app.exe.old-1"), std::string("first")));
+    write(file, "second");
+    write(project.root / "app.exe.old-new", "a file of the user");
+    mcpp::home::drop_set_aside(file);
+    expect(!fs::exists(project.root / "app.exe.old-1"));
+    expect(fs::exists(file) && fs::exists(project.root / "app.exe.old-new"));
+    expect(mcpp::home::is_set_aside("app.exe.old-12"));
+    for (std::string_view other : {"app.exe", "app.exe.old-", "app.old-1.exe", ".old-1"}) expect(!mcpp::home::is_set_aside(other)) << other;
+    // One left in a configuration is not placed.
+    const auto plan = plan_of(project, kA, {"app"});
+    expect(fatal(products::declare(plan, graph_of(plan)).has_value()));
+    write(plan.outputDir / "bin/app", "program");
+    write(plan.outputDir / "bin/app.old-1", "an earlier program that runs");
+    expect(fatal(products::publish(project.root, plan.outputDir, plan.state_dir()).has_value()));
+    expect(fs::exists(project.root / plan.productRoot / "bin/app"));
+    expect(!fs::exists(project.root / plan.productRoot / "bin/app.old-1"));
 }};
 
 UTest a_file_nobody_placed_is_not_written_over{"Products/AFileNobodyPlacedIsNotWrittenOver", [] {

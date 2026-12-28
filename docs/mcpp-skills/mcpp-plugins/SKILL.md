@@ -47,10 +47,11 @@ import std;
 import mcpp;
 
 int main() {
-    mcpp::rerun_if_changed("schema/api.json");
-    mcpp::action gen;                               // a step of the graph, run when its input changed
-    gen.id("api").arg(mcpp::dep_bin("acme.idl", "idlc")).arg("schema/api.json")
-       .input("schema/api.json").output("api.cpp").submit();
+    const auto out = std::string(mcpp::out_dir()) + "/api.cpp";
+    mcpp::action gen;                    // a step of the graph, run when its input changed
+    gen.id = "api";
+    gen.arg(mcpp::dep_bin("acme.idl", "idlc")).arg("schema/api.json").arg(out.c_str())
+       .input("schema/api.json").output(out.c_str()).submit();
     mcpp::define("HAS_API");
 }
 ```

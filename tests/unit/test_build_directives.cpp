@@ -1133,13 +1133,13 @@ UTest deploy_row_is_protocol_eleven_with_link_global_scope_and_a_tag{"BuildDirec
     expect(eq(def->scope, dirs::Scope::LinkGlobal));
     expect(eq(def->sinceProtocol, 11));
     expect(!(def->tag.empty()));
-    expect(eq(dirs::kProtocolVersion, 22));
+    expect(eq(dirs::kProtocolVersion, 23));
 }};
 
-UTest protocol_twenty_two_is_accepted_and_twenty_three_is_not{"BuildDirectives/ProtocolTwentyTwoIsAcceptedAndTwentyThreeIsNot", [] {
-    auto ok = parse("mcpp:protocol=22\n");
+UTest protocol_twenty_three_is_accepted_and_twenty_four_is_not{"BuildDirectives/ProtocolTwentyThreeIsAcceptedAndTwentyFourIsNot", [] {
+    auto ok = parse("mcpp:protocol=23\n");
     expect(!(dirs::protocol_error(ok).has_value()));
-    auto no = parse("mcpp:protocol=23\n");
+    auto no = parse("mcpp:protocol=24\n");
     expect(dirs::protocol_error(no).has_value());
 }};
 

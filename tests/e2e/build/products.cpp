@@ -27,11 +27,13 @@ fs::path products(const s::project& p, std::string_view profile) {
     expect(fatal(found.size() == 1u)) << found.size() << " directories of products for " << profile;
     return found.front();
 }
+// The programs of a directory of products: the program database of the MSVC ABI beside each is
+// asserted by windows/msvc.cpp.
 std::vector<std::string> names(const fs::path& dir) {
     std::vector<std::string> out;
     std::error_code ec;
     for (const auto& e : fs::recursive_directory_iterator(dir, ec))
-        if (!e.is_directory()) out.push_back(e.path().lexically_relative(dir).generic_string());
+        if (!e.is_directory() && e.path().extension() != ".pdb") out.push_back(e.path().lexically_relative(dir).generic_string());
     std::ranges::sort(out);
     return out;
 }
@@ -108,6 +110,34 @@ E2E products_suite{"products", s::home_fixture, [] {
                                                       "\n[targets.three]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n");
         build_ok(p.mcpp({"build"}), "the renamed target");
         expect(eq(names(dir), std::vector{s::exe("one"), s::exe("three")})) << "C: the product of a target that is gone stayed";
+    };
+
+    "a program that runs does not hold back the build that replaces it"_test = [] {
+        // SPEC-011 §3: Windows refuses to write over the file of a running program, and lets it be renamed.
+        s::project p{{"mcpp.toml", kManifest}};
+        // With an argument the program runs until its input ends.
+        const auto source = [](std::string_view word) {
+            return std::format("#include <cstdio>\nint main(int argc, char**) {{\n    std::puts(\"{}\");\n    std::fflush(stdout);\n"
+                               "    while (argc > 1 && std::getchar() != EOF) {{}}\n}}\n", word);
+        };
+        p.write("src/main.cpp", source("first"));
+        build_ok(p.mcpp({"build"}), "build");
+        const auto dev = products(p, "dev") / s::exe("hello");
+        auto running = e2e::session::start({.argv = {dev.string(), "wait"}, .cwd = p.dir()});
+        expect(fatal(running.started()));
+        expect(fatal(running.saw("first", std::chrono::seconds{30}))) << "C: the program did not start";
+        p.write("src/main.cpp", source("second"));
+        const auto r = p.mcpp({"build"});
+        const auto now = s::run(dev);
+        running.close_input();
+        const auto first = running.finish(std::chrono::minutes{1});
+        build_ok(r, "C: the build beside the running program");
+        expect(e2e::contains(now.out, "second")) << "C: the product is the earlier program\n" << s::text(now);
+        expect(e2e::succeeded(first)) << "C: the running program did not end well\n" << running.transcript();
+        // What was set aside goes with the next placement.
+        p.write("src/main.cpp", source("third"));
+        build_ok(p.mcpp({"build"}), "C: the build after it ended");
+        expect(eq(names(products(p, "dev")), std::vector{s::exe("hello")})) << "C: the file of the ended program stayed";
     };
 
     "members in two configurations each have their products"_test = [] {
@@ -209,7 +239,9 @@ E2E products_suite{"products", s::home_fixture, [] {
         build_ok(p.mcpp({"build", "--reproducibility", "strict"}), "a strict build");
         expect(eq(configurations(p), std::size_t{2})) << "F: a strict build has a directory of its own";
         expect(eq(products(p, "dev") / s::exe("hello"), dev)) << "F: the path states the level";
-        expect(!e2e::contains(s::read_file(dev), p.dir().generic_string())) << "F: a strict product names where it was built";
+        // `trim_paths` is on. The debug map of a Mach-O program names its objects, which no prefix map reaches.
+        if (!s::on_macos())
+            expect(!e2e::contains(s::read_file(dev), p.dir().generic_string())) << "F: a strict product names where it was built";
         // The project states it, and a word that names no level is refused.
         p.write("mcpp.toml", p.read("mcpp.toml") + "\n[build]\nreproducibility = \"tight\"\n");
         r = p.mcpp({"build"});

@@ -2203,22 +2203,7 @@ int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
         if (!text.empty()) return run_linker(std::vector<std::string>(command.begin(), command.end()));
         return mcpp::run::run_exec(std::vector<std::string>(command.begin(), command.end()));
     }
-    const auto dir = out.parent_path().empty() ? fs::path(".") : out.parent_path();
-    const auto stem = out.filename().string() + ".old-";
-    for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
-        if (it->path().filename().string().starts_with(stem)) {
-            std::error_code rm;
-            fs::remove(it->path(), rm);   // still held by a running program: kept
-        }
-    if (fs::exists(out, ec)) {
-        for (int n = 1; n < 10000; ++n) {
-            auto aside = out;
-            aside += std::format(".old-{}", n);
-            if (fs::exists(aside, ec)) continue;
-            fs::rename(out, aside, ec);
-            break;
-        }
-    }
+    mcpp::home::set_aside(out);
     if (!text.empty()) return run_linker(std::vector<std::string>(command.begin(), command.end()));
     return mcpp::run::run_exec(std::vector<std::string>(command.begin(), command.end()));
 }

@@ -87,6 +87,22 @@ E2E usage{"usage", [] {
         const auto build = s::mcpp({"build", "--agent-skill-doc"}, here, noHome);
         expect(e2e::succeeded(build) && build.out.starts_with("# mcpp build\n")) << s::text(build);
         // A subcommand with no sheet of its own answers with its nearest ancestor's.
+        // Design 2026-12-28 §5.2: a topic is asked by its word, a word that is none is refused with
+        // the closest, and one typed as a command is told where its sheet is.
+        expect(e2e::contains(root.out, "| `mcpp --agent-skill-doc project` |")) << "the index has no topics";
+        for (const auto& [topic, title] : std::vector<std::pair<std::string, std::string>>{
+                 {"project", "# The layout and the style of a project\n"}, {"plugins", "# Build programs and plugins\n"},
+                 {"openkal", "# Building for other systems\n"}}) {
+            const auto sheet = s::mcpp({"--agent-skill-doc", topic}, here, noHome);
+            expect(e2e::succeeded(sheet) && sheet.out.starts_with(title)) << s::text(sheet);
+        }
+        const auto same = s::mcpp({"--agent-skill-doc", "build"}, here, noHome);
+        expect(e2e::succeeded(same) && same.out == s::mcpp({"build", "--agent-skill-doc"}, here, noHome).out) << s::text(same);
+        const auto none = s::mcpp({"--agent-skill-doc", "projekt"}, here, noHome);
+        expect(e2e::exited(none, 2) && e2e::contains(s::text(none), "mcpp --agent-skill-doc project")) << s::text(none);
+        e2e::expect_diagnostic("unknown command");
+        const auto command = s::mcpp({"openkal"}, here, noHome);
+        expect(!e2e::succeeded(command) && e2e::contains(s::text(command), "`mcpp --agent-skill-doc openkal` prints how to use it")) << s::text(command);
         const auto env = s::mcpp({"self", "env", "--agent-skill-doc"}, here, noHome);
         expect(e2e::succeeded(env) && env.out.starts_with("# mcpp self\n")) << s::text(env);
         expect(!fs::exists(unused)) << "answering a sheet made the home";

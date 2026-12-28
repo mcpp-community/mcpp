@@ -195,6 +195,15 @@ bool replace_file(const std::filesystem::path& source, const std::filesystem::pa
 bool replace_file_within(const std::filesystem::path& source, const std::filesystem::path& destination,
                          std::error_code& ec, std::chrono::milliseconds patience);
 
+// THE FILE OF A PROGRAM THAT RUNS, ON WINDOWS (SPEC-011 §3): it may be neither
+// written nor replaced, and may be renamed. `set_aside` renames `file` to
+// `<file>.old-<n>`, which the program keeps, and gives that path, or an empty one
+// where nothing was renamed; `drop_set_aside` removes those that nothing holds any
+// more, and tells whether none is left; `is_set_aside` tells a file name of that form.
+std::filesystem::path set_aside(const std::filesystem::path& file);
+bool drop_set_aside(const std::filesystem::path& file);
+bool is_set_aside(std::string_view name);
+
 // `text` written beside `file` under a name of this writer's own and renamed over
 // it (replace_file): a process reading the file while this one writes it sees the
 // previous copy or the new one, never a part. False when it could not be written,
@@ -633,6 +642,39 @@ bool replace_file(const std::filesystem::path& source, const std::filesystem::pa
     // config.toml, and a writer that tried a dozen times in two seconds found
     // it held at each (unit Config/ConfigValueIsReplacedWhole, 2026-11-14).
     return replace_file_within(source, destination, ec, std::chrono::seconds{2});
+}
+
+bool is_set_aside(std::string_view name) {
+    const auto at = name.rfind(".old-");
+    if (at == std::string_view::npos || at == 0) return false;
+    const auto number = name.substr(at + 5);
+    return !number.empty() && std::ranges::all_of(number, [](char c) { return c >= '0' && c <= '9'; });
+}
+
+bool drop_set_aside(const std::filesystem::path& file) {
+    std::error_code ec;
+    const auto name = mcpplibs::os::fs::utf8(file.filename()) + ".old-";
+    const auto dir = file.has_parent_path() ? file.parent_path() : std::filesystem::path(".");
+    std::vector<std::filesystem::path> found;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+        if (const auto other = mcpplibs::os::fs::utf8(it->path().filename()); other.starts_with(name) && is_set_aside(other))
+            found.push_back(it->path());
+    // One a program that runs holds is kept.
+    return std::ranges::count_if(found, [](auto const& f) { std::error_code e; return !std::filesystem::remove(f, e); }) == 0;
+}
+
+std::filesystem::path set_aside(const std::filesystem::path& file) {
+    drop_set_aside(file);
+    std::error_code ec;
+    if (!std::filesystem::exists(file, ec)) return {};
+    for (int n = 1; n < 10000; ++n) {
+        auto aside = file;
+        aside += std::format(".old-{}", n);
+        if (std::filesystem::exists(aside, ec)) continue;
+        std::filesystem::rename(file, aside, ec);
+        return ec ? std::filesystem::path{} : aside;
+    }
+    return {};
 }
 
 bool replace_file_within(const std::filesystem::path& source, const std::filesystem::path& destination,

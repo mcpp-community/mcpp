@@ -114,6 +114,11 @@ MCPP_CLIENT=my-agent mcpp build
 工程、home 与网络，描述的就是打印它的那个发布。面向某个具体 agent 的指令可以只有一句
 「运行 `mcpp --agent-skill-doc`」。
 
+`mcpp --agent-skill-doc <词>` 给出一份说明 *（2026.12.28.1+）*：一个命令的（`pack`）、一个不属于任何命令的主题的，或一个包的
+（`mcpplibs.mwrap`）。主题有 `project`（工程的布局与写法）、`plugins`（构建程序与插件）、`openkal`（为其他系统构建，以及供各系统
+使用的一份二进制）。根说明的索引先列主题，每个附有说明何时适用的一句话。三者都不是的词被拒绝，并给出最接近的词，退出码 2。
+新工程的 `mcpp.toml` 在第一行写出这条命令。
+
 有一种写法在运行时应答 *（2026.12.6.1+）*：`mcpp info <包> --agent-skill-doc` 输出包的作者写的说明，即
 `[package] agent_skill_doc` 或其 `README.md` 的开头（[04](04-mcpp-toml.md)），前面一段写明包、文件与行的范围。它读
 home，并取回所需的那一个载荷；离线时输出 home 持有的某个版本并写明，一个都没有时以退出码 5 结束。根说明的索引列出

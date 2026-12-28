@@ -98,6 +98,7 @@ namespace {
 constexpr const char* kDeclared = "products.json";    // in a configuration's directory
 constexpr const char* kPlaces   = "places.json";      // in a plan's
 constexpr const char* kPlaced   = ".products.json";   // in target/
+constexpr const char* kAside    = "aside";            // an entry whose earlier file was set aside
 
 // A name in the records: UTF-8, with `/` on every system.
 std::string text(const fs::path& p) { return mcpplibs::os::fs::generic_utf8(p.lexically_normal()); }
@@ -161,9 +162,19 @@ std::string dir_of(const std::string& name, const std::set<std::string>& dirs) {
     return best;
 }
 
-// A step's own mark beside a program, not a file of the product: the stamp of
-// the placed DLLs, the lock of a unit two plans may write.
-bool is_mark(const std::string& name) { return name.ends_with(".dlls") || name.contains(".mcpp-"); }
+// A file beside a program that is not of the product: the stamp of the placed
+// DLLs, the lock of a unit two plans may write, the file a running program keeps.
+bool is_mark(const std::string& name) {
+    return name.ends_with(".dlls") || name.contains(".mcpp-") || mcpp::home::is_set_aside(name);
+}
+
+// Whether the linker writes over the file it finds, so that a second name of it
+// would change with the next build before that build succeeds: link.exe does so
+// for what it writes beside the image. The image itself is set aside first.
+bool written_in_place(const fs::path& file) {
+    const auto ext = mcpplibs::os::fs::utf8(file.extension());
+    return ext == ".pdb" || ext == ".lib" || ext == ".exp" || ext == ".ilk";
+}
 
 // The files below `from` that are not in another product directory: by name
 // relative to `from`, links to directories as links.
@@ -192,7 +203,8 @@ std::optional<fs::path> inner_link(const fs::path& from, const fs::path& file) {
     return to;
 }
 
-std::expected<void, std::string> put(const fs::path& from, const fs::path& to, const std::optional<fs::path>& link) {
+// Places one file; true when the earlier one was set aside (mcpp::home::set_aside).
+std::expected<bool, std::string> put(const fs::path& from, const fs::path& to, const std::optional<fs::path>& link) {
     std::error_code ec;
     fs::create_directories(to.parent_path(), ec);
     auto tmp = to;
@@ -200,20 +212,36 @@ std::expected<void, std::string> put(const fs::path& from, const fs::path& to, c
     if (link) {
         fs::create_symlink(*link, tmp, ec);
     } else {
-        fs::create_hard_link(from, tmp, ec);
-        if (ec) ec = mcpp::libs::copy::file(from, tmp);
+        const bool copied = written_in_place(from);
+        if (!copied) fs::create_hard_link(from, tmp, ec);
+        if (copied || ec) ec = mcpp::libs::copy::file(from, tmp);
     }
     // A directory an earlier product left where a file is placed now.
     std::error_code dec;
     if (!ec && fs::is_directory(fs::symlink_status(to, dec))) fs::remove_all(to, dec);
-    if (!ec && mcpp::home::replace_file(tmp, to, ec)) return {};
     std::error_code rec;
+    if (!ec) {
+        if (mcpp::home::replace_file_within(tmp, to, ec, std::chrono::milliseconds{100})) return false;
+        // A program that runs may keep its file under another name only.
+        const auto aside = mcpp::home::set_aside(to);
+        if (mcpp::home::replace_file(tmp, to, ec)) return true;
+        if (!aside.empty()) fs::rename(aside, to, rec);
+    }
     fs::remove(tmp, rec);
     return std::unexpected(std::format(
         "cannot place {}: {}\n"
         "  from: {}\n"
-        "  help: a program that is running, or a debugger that holds it, keeps the file: end it and build again",
+        "  help: another program holds the file open: end it and build again",
         mcpplibs::os::fs::utf8(to), ec.message(), mcpplibs::os::fs::utf8(from)));
+}
+
+// Removes a placed file; the name goes at least, where a running program keeps the file.
+bool take_away(const fs::path& file, const json& entry) {
+    std::error_code ec;
+    if (entry.value(kAside, false)) mcpp::home::drop_set_aside(file);
+    if (fs::remove(file, ec)) return true;
+    mcpp::home::set_aside(file);
+    return !fs::exists(fs::symlink_status(file, ec));
 }
 
 // Whether a placed file is as it was placed.
@@ -386,6 +414,8 @@ std::expected<void, std::string> publish(const fs::path& project, const fs::path
             json entryNow{{"of", of}, {"from", from}, {"to", to}, {"by", by}, {"key", key}, {"source", now}};
             if (link) entryNow["link"] = text(*link);
             placed.insert(shownAt);
+            // What an earlier placement set aside goes once nothing holds it.
+            if (was != files.end() && was->value(kAside, false) && !mcpp::home::drop_set_aside(dst)) entryNow[kAside] = true;
             if (was != files.end() && untouched(dst, *was)) {
                 const bool same = link ? was->contains("link") && (*was)["link"] == entryNow["link"]
                                        : !was->contains("link") && of_entry(*was, "key") == key
@@ -412,8 +442,11 @@ std::expected<void, std::string> publish(const fs::path& project, const fs::path
                         : std::format("`{}` was not placed by mcpp, and the build program of `{}` places a product there.\n"
                                       "       Move the file, or place the products in another directory.", shownAt, by));
             }
-            if (!identical)
-                if (auto done = put(src, dst, link); !done) return done;
+            if (!identical) {
+                const auto aside = put(src, dst, link);
+                if (!aside) return std::unexpected(aside.error());
+                if (*aside) entryNow[kAside] = true;
+            }
             entryNow["placed"] = link ? json(nullptr) : stamp(dst);
             files[shownAt] = std::move(entryNow);
         }
@@ -425,8 +458,7 @@ std::expected<void, std::string> publish(const fs::path& project, const fs::path
         const bool here = of_entry(entry, "of") == of && covered.contains(of_entry(entry, "from"));
         if (!here || placed.contains(it.key())) { ++it; continue; }
         const auto file = project / path(it.key());
-        std::error_code ec;
-        if (untouched(file, entry) && fs::remove(file, ec)) remove_empty_above(file, project);
+        if (untouched(file, entry) && take_away(file, entry)) remove_empty_above(file, project);
         it = files.erase(it);
     }
     if (!write(target / kPlaced, record))
@@ -469,7 +501,7 @@ Removed remove_placed(const fs::path& project) {
         std::error_code ec;
         if (!fs::exists(fs::symlink_status(file, ec))) continue;
         if (!untouched(file, it.value())) { out.kept.push_back(path(name)); continue; }
-        if (fs::remove(file, ec)) ++out.files;
+        if (take_away(file, it.value())) ++out.files;
         remove_empty_above(file, project);
     }
     return out;

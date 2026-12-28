@@ -72,9 +72,10 @@ E2E blobs{"cache-blobs", s::home_fixture, [] {
     };
 
     "1153 the entries a build writes share their bytes"_test = [] {
-        // Two packages whose keys differ and whose unit is one: the object is kept once.
-        const s::options home{.where = s::home::linked};
-        const auto cache = s::case_home(s::home::linked) / "build-cache/v1";
+        // Two packages whose keys differ and whose unit is one: the object is kept once. A cache of
+        // the case beside the machine's payloads: the unit cache holds what a compiler of a store made.
+        const s::options home{.where = s::home::registry};
+        const auto cache = s::case_home(s::home::registry) / "build-cache/v1";
         const auto work = s::case_dir();
         const auto package = [&](std::string_view define) {
             s::project p(work / "app", {

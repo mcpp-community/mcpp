@@ -6,8 +6,49 @@
 
 ## [Unreleased]
 
+## [2026.12.28.1] - 2026-12-28
+
+### Added
+
+- The products of a build stand in `target/<target>/<profile>/bin/`, which the target and the profile asked for decide
+  and nothing else does. The directory that held them was named after a digest of the configuration: a change of a flag
+  or of the compiler left the old program beside the new one, and a script or a debugger that named either was wrong
+  sooner or later. They are placed once a build has succeeded, so a build that fails changes none, and one no target
+  makes any more is removed. The engine's own directories moved to `target/.build/<key>/`; those of an earlier mcpp are
+  taken over by the first build. `Finished` ends with the path, and the records state it as `productPath`
+  (SPEC-004 §9 item 26; mcpp#1156, mcpp#1163).
+- `mcpp::place_products(dir)` (protocol 23) places the products of a package in one more directory of the project.
+  The layouts of Cargo and xmake are plugins over it, `mcpp.plugins` with the feature `layout-cargo` or `layout-xmake`
+  (SPEC-007 R2.6).
+- A feature that states a `rule_module` and no `device_extensions` needs no `build.mcpp` in the project: the engine calls
+  the module's `apply()` in every build. It was refused (SPEC-007 R9.11).
+- `[build] reproducibility`, `--reproducibility` and `MCPP_REPRODUCIBILITY` state how fixed the inputs of a build are:
+  `strict` accepts the packages and tools of the ecosystem at the versions of `mcpp.lock` alone, `default` is what mcpp
+  did, and `relaxed` keeps of each target and profile the last configuration alone. No level changes what is compiled
+  or where the products are (SPEC-004 §9 item 27).
+- `mcpp clean --keep-latest` removes every configuration but the last one of each target and profile.
+- The build cache holds to a size, `[cache] max_size` in config.toml (`50GiB`; 0 for none; `mcpp self config
+  --cache-max-size`): over it, the entries used least recently go, once a day after a build, and those of the last day
+  and the std modules stay. `mcpp cache gc` without an option applies the limits at once; it asked for one before.
+  `mcpp cache stats` states what the cache holds and occupies, and `mcpp cache info` answers for an entry of any kind
+  (SPEC-004 §9 item 28; mcpp#1153, after the proposal and the measurements of mcpp#1155).
+- `mcpp --agent-skill-doc <word>` prints the sheet of a command, of a package, or of a topic no command is about:
+  `project`, `plugins`, `openkal`. A new project's `mcpp.toml` names the command in its first line.
+- docs/27, one binary on every system; docs/09, where a build leaves its files; docs/13, the directories of a project.
+
 ### Changed
 
+- Entries of the build cache whose files hold the same bytes share one copy. In a cache of 5 GiB a quarter was such
+  copies. The entries of an earlier mcpp are shared a little each day, or by `mcpp cache gc` (mcpp#1153).
+- A pattern of `mcpp test` that is a program's name selects that program and no other, and one with `*` or `?` matches
+  whole names; any other is a part of a name, as before. `mcpp test io` ran every program with the two letters in its
+  name (SPEC-017 P4.4; mcpp#1137).
+- `mcpp test --shard` builds the programs of its shard alone where each program runs whole. Each shard built them all
+  (SPEC-017 O10; mcpp#1137).
+- A profile that is neither built in nor stated by the project is refused with the closest name; `--profile relase` was
+  built with the knobs of `release`. `debug` is another spelling of `dev`, with one directory.
+- The first build after the upgrade runs each step of a project's graph once, since the steps name the engine in its new
+  place; units whose inputs did not change come from the build cache.
 - `mcpp test` compiles the sources of a package's active features, as `mcpp build` does. It also compiled those of an
   inactive feature that the package lists in `sources` as well: a library of a hundred gated modules was compiled whole
   for the tests of a program that uses twenty. A test that needs a feature asks for it, in `[test] features` or in its
@@ -15,6 +56,16 @@
 
 ### Fixed
 
+- A program or a shared library of the MSVC ABI keeps its debug information: a profile that has some links with `/DEBUG`
+  and leaves `<name>.pdb` beside the file, with cl.exe and with clang. The link kept none in any profile, and a debugger
+  or a crash dump named no function. The program names the database without a directory, an optimising profile states
+  `/OPT:REF,ICF`, and `mcpp pack` leaves the database out unless `--debug-symbols` asks for it (mcpp#1144).
+- With GCC, a module with a private fragment and an import inside `#if` is scanned as it is compiled, as two units; the
+  source as written was given to the compiler's scan, which refused it (SPEC-019 §5; mcpp#1151).
+- `mcpp test <name>` does not compile the files of the programs it leaves out. Of a program of several files all but the
+  first were taken for the package's own, and were built whatever was selected.
+- A project on another drive than the home, or in the root of a drive, builds with the mcpp of an ok image on Windows
+  (openkal-llvm-runtime 0.23.1, mcpplibs.os 0.4.26).
 - A test begins at the `main` its framework offers whichever way the framework is reached. Where GoogleTest came through
   an ordinary dependency, as beneath a library of test support, a test with a `main` of its own did not link: `main` was
   defined twice (mcpp#1157).

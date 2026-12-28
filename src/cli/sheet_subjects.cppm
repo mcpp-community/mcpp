@@ -15,6 +15,13 @@ export namespace mcpp::cli {
 
 std::vector<mcpplibs::cmdline::agent_skills::subject> sheet_subjects();
 
+// The sheets that are about no command (design 2026-12-28 §5.2), asked as
+// `mcpp --agent-skill-doc <topic>`: docs/mcpp-skills/mcpp-<topic>.
+inline constexpr std::array<std::string_view, 3> kTopics{"project", "plugins", "openkal"};
+// Whether `mcpp --agent-skill-doc <word>` answers a word that is no command: a
+// topic, or a package by its identity, which has a dot or a colon.
+bool answers_word(std::string_view word);
+
 // The flag on `app`, its root index listing `rootCommands` in the order the help does.
 void install_sheets(mcpplibs::cmdline::App& app, std::vector<std::string> rootCommands);
 
@@ -39,7 +46,19 @@ std::vector<mcpplibs::cmdline::agent_skills::subject> sheet_subjects() {
             if (p.positional(0).empty()) return std::nullopt;
             return mcpp::pm::package_sheet(p.positional(0), p.value("lines"));
         },
+    }, {
+        .command = "",
+        .form    = "mcpp --agent-skill-doc <package>",
+        .what    = "the same sheet, asked at the root",
+        .answer  = [](const mcpplibs::cmdline::ParsedArgs& p) -> std::optional<int> {
+            if (!answers_word(p.positional(0))) return std::nullopt;
+            return mcpp::pm::package_sheet(p.positional(0), std::nullopt);
+        },
     }};
+}
+
+bool answers_word(std::string_view word) {
+    return std::ranges::contains(kTopics, word) || word.find_first_of(".:") != std::string_view::npos;
 }
 
 void install_sheets(mcpplibs::cmdline::App& app, std::vector<std::string> rootCommands) {
@@ -47,6 +66,7 @@ void install_sheets(mcpplibs::cmdline::App& app, std::vector<std::string> rootCo
         {.help = "Print how to use the command, for agents",
          .root_commands = std::move(rootCommands),
          .subjects = sheet_subjects(),
+         .topics = {kTopics.begin(), kTopics.end()},
          .level = mcpplibs::cmdline::Level::more});
 }
 

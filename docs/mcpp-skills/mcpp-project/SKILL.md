@@ -18,8 +18,8 @@ build.mcpp                    a build program, only when mcpp.toml cannot say it
 target/                       mcpp's; never committed
 ```
 
-`mcpp new app` makes the first form, `mcpp new --lib acme.net` a library. Two programs, or
-a library two of them share, make a workspace:
+`mcpp new app` makes the first form, `mcpp new acme.net --template lib` a library. Two
+programs, or a library two of them share, make a workspace:
 
 ```toml
 [workspace]

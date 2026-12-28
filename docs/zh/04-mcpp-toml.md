@@ -677,7 +677,7 @@ target       = "x86_64-linux-musl" # Default build target when no --target is pa
 macos_deployment_target = "14.0"   # Minimum supported OS version for macOS artifacts (macOS only)
 dependency_linkage = "static"     # How dependencies arrive: static (default) | shared (§ below)
 cache        = "global"           # Global dependency cache: global (default) | local | off (§2.10)
-reproducibility = "default"       # 构建的输入固定到什么程度:strict | default | relaxed(见下)
+reproducibility = "default"       # 构建输入的固定程度:strict | default | relaxed(见下)
 jobs         = "auto"             # Concurrent compiles: a positive number, or "auto" (§ below)
 bmi_schedule = "auto"             # Module-edge scheduling: auto (= off) | on | off (§ below)
 private_fragment = "unit"         # A private module fragment: unit (default) | conservative (a unit; any purview directive refuses) | as-written (chapter 26)
@@ -1362,16 +1362,16 @@ exception: [json.exception.type_error.316]` 失败；在 Windows 上，每个非
 的工程路径或主目录都会这样失败，包括系统代码页能拼出的名字（mcpp#693）。
 跳过 Windows ANSI 代码页之外的名字始于 mcpp#516。
 
-### `reproducibility` —— 构建的输入固定到什么程度（mcpp 2026.12.28.1+）
+### `reproducibility` —— 构建输入的固定程度（mcpp 2026.12.28.1+）
 
 ```toml
 [build]
 reproducibility = "strict"
 ```
 
-| 级别 | 构建读取什么 | 引擎的目录 |
+| 级别 | 构建的输入 | 引擎的目录 |
 |---|---|---|
-| `"strict"` | 只取生态中的包与工具，各为 `mcpp.lock` 所记录的版本；警告即错误，产物不含本机的路径（`trim_paths`） | 每一组完全相同的输入一个 |
+| `"strict"` | 只取生态中的包与工具，各为 `mcpp.lock` 所记录的版本；警告即错误，`trim_paths` 开启，除非 profile 自行陈述 | 每一组完全相同的输入一个 |
 | `"default"` | 生态优先；其他来源逐项报告 | 每个配置一个，随时间接续（[§2.9](#29-profilename--构建档案)） |
 | `"relaxed"` | 同 `"default"` | 每个目标与 profile 只留最近一次构建使用的一个 |
 
@@ -1936,9 +1936,11 @@ CI 运行，只要库的源码相同就复用同一个条目，与源码树检�
 ```
 mcpp cache dir                      # where the cache lives
 mcpp cache list [--json]            # entries, sizes, last use
+mcpp cache stats                    # what the cache holds, by kind, and what it occupies
 mcpp cache info <pkg>@<ver>         # one entry, including the key inputs it was built with
 mcpp cache verify                   # every entry's file list against the disk
-mcpp cache gc --max-size 5GiB       # LRU-collect package and host tool entries to a budget
+mcpp cache gc                       # collect now, by config.toml's [cache] limits
+mcpp cache gc --max-size 5GiB       # ...or to this size, the least recently used first
 mcpp cache gc --older-than 30d      # ...or by how long since they were last used
 mcpp cache clean [--deps|--std|--tools|--all|--legacy]
 ```

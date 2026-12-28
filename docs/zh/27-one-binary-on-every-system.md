@@ -24,7 +24,7 @@ mcpp pack --target openkal --pkg-format okb           # 只有映像，以 `okru
 | 某一个系统的可执行文件 | `mcpp pack --target x86_64-openkal --pkg-format single-file` | 无 |
 | 每个系统的原生程序 | [24](24-openkal-cross.md) | 无 |
 
-## 它是什么：`<arch>-openkal`（mcpp 2026.10.26.2）
+## 目标 `<arch>-openkal`（mcpp 2026.10.26.2）
 
 上面每个 target 都是每个操作系统一个产物：源码共享，程序不共享。target
 `<arch>-openkal` 每种**架构**产出一个产物 —— *ok 映像*（openkal SPEC 第 12 章）——

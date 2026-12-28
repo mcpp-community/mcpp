@@ -20,7 +20,7 @@ mcpp pack --target openkal --pkg-format okb           # the images alone, for `o
 Nothing is written in `mcpp.toml` and no source is changed. The machine that
 builds needs no toolchain of the other systems.
 
-| to deliver | command | what a user needs |
+| to deliver | command | requirement on the user's machine |
 |---|---|---|
 | one file that starts itself | `mcpp pack --target openkal --pkg-format polyglot` | nothing |
 | the images | `mcpp pack --target openkal --pkg-format okb` | `okrun` (`xlings install okrun`) |

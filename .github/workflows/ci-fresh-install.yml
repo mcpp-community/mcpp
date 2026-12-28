@@ -276,6 +276,8 @@ jobs:
         if: matrix.toolchain == 'default'
         shell: bash
         run: |
+          # The packed tree names the runner of its images and does not carry it.
+          xlings install okrun -y -g
           cd "$(mktemp -d)"
           mcpp new carried
           cd carried

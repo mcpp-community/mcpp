@@ -1576,9 +1576,9 @@ dates from mcpp#516.
 reproducibility = "strict"
 ```
 
-| level | what a build reads | the engine's directories |
+| level | the inputs of a build | the engine's directories |
 |---|---|---|
-| `"strict"` | packages and tools of the ecosystem alone, each at the version `mcpp.lock` records; a warning is an error, and no product carries a path of this machine (`trim_paths`) | one for each exact set of inputs |
+| `"strict"` | packages and tools of the ecosystem alone, each at the version `mcpp.lock` records; a warning is an error, and `trim_paths` is on unless the profile states it | one for each exact set of inputs |
 | `"default"` | the ecosystem first; every other source is reported | one for each configuration, kept over time ([§2.9](#29-profilename--build-profiles)) |
 | `"relaxed"` | as `"default"` | of each target and profile, the one its last build used |
 

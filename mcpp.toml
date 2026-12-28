@@ -1,6 +1,6 @@
 [package]
 name        = "mcpp"
-version     = "2026.12.27.3"
+version     = "2026.12.28.1"
 description = "Modern C++ build & package management tool"
 license     = "Apache-2.0"
 authors     = ["mcpp-community"]
@@ -57,7 +57,7 @@ linkage = "static"
 
 # `agent-skills` answers `--agent-skill-doc` from docs/mcpp-skills, which build.mcpp renders.
 [dependencies]
-mcpplibs.cmdline = { version = "0.6.0", features = ["agent-skills"] }
+mcpplibs.cmdline = { version = "0.8.0", features = ["agent-skills"] }
 nlohmann.json = "3.12.0"
 # The collection of module wrappers, one feature per library: the C library's macros (`stdout`,
 # `errno`, ...) as C++ names, which `import std` carries none of; a container's codecs (SPEC-014

@@ -6559,7 +6559,9 @@ std::string default_template(std::string_view packageName) {
     // M5.0: minimal mcpp.toml — convention over configuration.
     // sources / target / standard are all auto-inferred. Users add fields as
     // they grow out of the defaults.
-    return std::format(R"([package]
+    return std::format(R"(# For agents: mcpp --agent-skill-doc
+
+[package]
 name        = "{}"
 version     = "0.1.0"
 description = "A modular C++23 package"

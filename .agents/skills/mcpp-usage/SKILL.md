@@ -12,6 +12,7 @@ the binary:
 ```
 mcpp --agent-skill-doc             # the root sheet and an index of the commands' sheets
 mcpp <command> --agent-skill-doc   # one command's sheet
+mcpp --agent-skill-doc <word>      # a command, a topic (project, plugins, openkal) or a package
 ```
 
 Install mcpp with `xlings install mcpp -y`, or on Linux and macOS with

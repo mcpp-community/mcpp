@@ -8868,7 +8868,7 @@ export int clean_project(bool wipe_bmi) {
         // record of it lies inside.
         const auto outside = mcpp::build::products::remove_placed(*root);
         for (auto const& file : outside.kept)
-            mcpp::ui::note(std::format("{} was changed since it was placed, and is kept", file.generic_string()));
+            mcpp::diag::note("clean", std::format("{} was changed since it was placed, and is kept", file.generic_string()));
         if (outside.files)
             mcpp::ui::status("Removed", std::format("{} product{} placed outside target/", outside.files,
                                                     outside.files == 1 ? "" : "s"));
@@ -9155,7 +9155,7 @@ export int keep_latest(const std::filesystem::path& root, bool afterBuild) {
         auto alone = mcpp::home::FileLock::try_acquire(dir, dirlock::kLockName);
         if (!alone) {
             ++held;
-            mcpp::ui::note(std::format("{} is kept: a build holds it", name));
+            mcpp::diag::note("clean", std::format("{} is kept: a build holds it", name));
             continue;
         }
         if (auto retired = mcpp::build::schedule::detach::retire_compiler_runs(dir); !retired) {

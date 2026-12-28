@@ -32,7 +32,8 @@ UTest sheets_agree_with_the_tree{"CliDocuments/SheetsAgreeWithTheCommandTree", [
     // The help's examples are in the sheets' `## Examples`, its related commands in their
     // `## Related`, and each subject's form in its command's sheet (design 2026-12-06 §4.2.2).
     const auto problems = mcpplibs::cmdline::agent_skills::check(
-        app, mcpp::skills::sheets, {.ascii_only = true, .max_lines = 100, .subjects = mcpp::cli::sheet_subjects()});
+        app, mcpp::skills::sheets, {.ascii_only = true, .max_lines = 100, .subjects = mcpp::cli::sheet_subjects(),
+                                     .topics = {mcpp::cli::kTopics.begin(), mcpp::cli::kTopics.end()}});
     for (const auto& problem : problems) expect(false) << problem;
 }};
 

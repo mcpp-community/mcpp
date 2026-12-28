@@ -95,6 +95,25 @@ that target (`[target.'cfg(...)'.build] sources`, [04](04-mcpp-toml.md)).
 A macro that has to exist — an assertion that names its line, a library's own API —
 stays in a header, included in the global module fragment of the units that use it.
 
+## The directories of a project
+
+What a project has where nothing else is stated:
+
+```text
+mcpp.toml   src/              one program or one library
+apps/<name>/                  a program, a member of the workspace
+modules/<name>/               a library of modules, a member of the workspace
+tests/unit/ e2e/ cts/ bench/  the tests; the directory is their kind
+build.mcpp                    a build program, only when mcpp.toml cannot say it
+target/                       mcpp's own, not committed
+```
+
+- Two programs, or a library two of them share, make a workspace
+  ([07](07-workspace.md)); a single program stays in `src/`.
+- The four directories of tests are mtest's: units of the program on their own, the
+  program as its users run it, conformance to a specification, measurements. A file
+  directly in `tests/` is a unit test, which is where `mcpp new` puts the first one.
+
 ## Names and layout
 
 - A module's name starts with the package's namespace: `acme.net.io` in package
