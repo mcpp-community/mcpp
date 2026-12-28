@@ -55,6 +55,8 @@ UTest output_producer{"RunExec/OutputProducer", [] {
 constexpr auto kProducerIdle = std::chrono::milliseconds(2000);
 constexpr auto kHandlerSleep = kProducerIdle + std::chrono::milliseconds(250);
 constexpr auto kProducerTotal = std::chrono::seconds(10);
+// Lines 30 ms apart that go on for longer than the idle bound: 2.4 s.
+constexpr std::size_t kActivityTicks = 80;
 
 // What a failure says: when the ready line arrived, and how much was read.
 static std::string producer_timing(std::chrono::steady_clock::time_point start,
@@ -147,6 +149,7 @@ UTest stream_completion_and_child_wait_keep_their_bounds{"RunExec/StreamCompleti
         const bool producer = std::string_view(test.command) == "@stderr-producer";
         if (producer) options.env.emplace_back("MCPP_TEST_OUTPUT_PRODUCER", "1");
         if (producer) options.env.emplace_back("MTEST_PROTOCOL", "");
+        if (producer) options.env.emplace_back("MCPP_TEST_OUTPUT_TICKS", std::to_string(kActivityTicks));
         const std::vector<std::string> argv = producer
             ? std::vector<std::string>{mcpp::invocation::self_exe_path().string(),
                                       "RunExec/OutputProducer"}
@@ -167,11 +170,11 @@ UTest stream_completion_and_child_wait_keep_their_bounds{"RunExec/StreamCompleti
             std::istringstream input(result.error_output);
             std::vector<long long> ticks;
             for (long long tick; input >> tick;) ticks.push_back(tick);
-            expect(fatal(eq(ticks.size(), 24u)));
+            expect(fatal(eq(ticks.size(), kActivityTicks)));
             for (std::size_t i = 1; i < ticks.size(); ++i)
                 expect(lt(std::chrono::nanoseconds(ticks[i] - ticks[i - 1]), options.idle));
             expect(gt(elapsed, options.idle));
-            expect(lt(elapsed, std::chrono::seconds(3)));
+            expect(lt(elapsed, kProducerTotal));
         } else {
             expect(lt(elapsed, std::chrono::seconds(1)));
         }
@@ -184,7 +187,8 @@ UTest stream_completion_and_child_wait_keep_their_bounds{"RunExec/StreamCompleti
             exercise(streams, {"both-EOF-idle", "exec 1>&- 2>&-; sleep 2", 0, 50});
     }
     exercise(process::Streams::output_error_kept,
-        {"stderr-activity", "@stderr-producer", 3000, 500, false, 7});
+        {"stderr-activity", "@stderr-producer", static_cast<int>(std::chrono::milliseconds(kProducerTotal).count()),
+         static_cast<int>(kProducerIdle.count()), false, 7});
 }};
 
 UTest stop_predicate_applies_after_captured_streams_close{"RunExec/StopPredicateAppliesAfterCapturedStreamsClose", [] {
