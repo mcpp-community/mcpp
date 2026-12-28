@@ -150,8 +150,11 @@ struct IndexStatus {
     std::filesystem::path      dir;
     bool                       present = false;
     bool                       fresh = false;
-    std::int64_t               ageSeconds = -1;
+    std::optional<std::chrono::milliseconds> age;   // since its last refresh; none: not known
     std::optional<std::string> rev;     // the index's content identity; opaque
+
+    // The age in whole seconds, as it is said; -1 where it is not known.
+    std::int64_t ageSeconds() const { return age ? std::chrono::floor<std::chrono::seconds>(*age).count() : -1; }
 };
 
 // One index a home is seeded with: its name and where it comes from (a git

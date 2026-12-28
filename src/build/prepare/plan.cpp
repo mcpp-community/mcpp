@@ -67,6 +67,7 @@ import mcpp.provider.select;
 import mcpp.runtime.binding;
 import mcpp.toolchain.post_install;
 import mcpp.build.runner_lookup;
+import mcpp.build.reproducibility;
 import mcpp.fetcher;
 import mcpp.fetcher.progress;
 import mcpp.pm.resolver;
@@ -2129,6 +2130,7 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
             : o.originLine > 0 ? std::format("{}:{}", o.originFile, o.originLine) : o.originFile;
     }
     ctx.profile     = state.effectiveProfile;
+    ctx.reproducibility = state.reproducibility;
     ctx.activeFeatureRequest = state.workspacePlan() ? state.requestedFeatures
                                                      : state.overrides.features;
     ctx.compilerChoice = { state.platformToolchainPin && state.tcOrigin == TcOrigin::TargetPin
@@ -2139,7 +2141,8 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
                                                          : state.graphCompilerReplaced };
     ctx.cacheMode   = state.cacheMode;
     ctx.projectRoot= *state.root;
-    ctx.outputDir  = target_dir(*state.tc, state.fp, state.workRoot);
+    ctx.outputDir  = target_dir(state.fp, state.workRoot,
+                                state.reproducibility == mcpp::build::reproducibility::Level::Strict);
     // THE CONFIGURATION'S DIRECTORY IS WRITTEN FROM HERE ON (mcpp#839): build
     // actions, the dependency BMI cache, resolution.json, build.ninja. The
     // fingerprint that names it is the scan's last result, so everything
@@ -2287,6 +2290,7 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
     if (auto r = timed("empty link check", [&] { return step13_empty_link_check(state, ctx); }); !r)
         return std::unexpected(r.error());
     timed("report packages", [&] { step13_report_packages(state, ctx); return 0; });
+    place_plan_products(state, ctx.plan);
     // Last: what the plan used is known only now (the dependency cache's hits).
     if (!state.overrides.describes()) record_build_dir(state, ctx.plan, ctx.outputDir, ctx.planStateDir);
 

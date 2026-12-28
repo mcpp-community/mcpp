@@ -135,7 +135,7 @@ E2E statements{"statements", s::home_fixture, [] {
         r = root.mcpp({"build", "--release", "-p", "lib"}, o);
         expect(fatal(e2e::succeeded(r))) << "W3: build -p lib failed: " << s::text(r);
         bool reached = false;
-        for (const auto& g : s::glob(root.at("target"), "*/*/build.ninja")) reached = reached || e2e::contains(s::read_file(g), "MARK_PROFILE_ROOTFILE");
+        for (const auto& g : s::glob(root.at("target"), ".build/*/build.ninja")) reached = reached || e2e::contains(s::read_file(g), "MARK_PROFILE_ROOTFILE");
         expect(fatal(reached)) << "W3: the root file's profile did not reach a member built on its own";
     };
 

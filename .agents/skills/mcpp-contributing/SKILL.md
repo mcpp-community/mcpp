@@ -7,7 +7,7 @@ description: Use when contributing to the mcpp project — submitting bug fixes,
 
 ## Overview
 
-mcpp 项目的贡献流程：先创建 Issue → 切分支 → 实现改动 → 提交 PR → CI 通过 → Review 合入。
+mcpp 项目的贡献流程：先创建 Issue → 切分支 → 实现改动 → 在 fork 中通过 CI → 提交 PR → CI 通过 → Review 合入。
 
 - 仓库：https://github.com/mcpp-community/mcpp
 - 构建：`mcpp build`（C++23 模块自举）
@@ -51,51 +51,17 @@ gh pr create --title "docs: add release skill" --body "..."
 
 所有贡献先创建 Issue，特别是新功能。避免重复工作，留下讨论记录。
 
-**Bug 修复**
+以仓库的模板创建，逐节填写；`What was tried` 与 `Research` 是必填的两节，没有结果时写明做过什么、查过何处：
 
 ```bash
-gh issue create \
-  --title "fix: 简短描述" \
-  --body "## 复现步骤
-1. ...
-
-## 期望行为
-...
-
-## 实际行为
-...
-
-## 环境
-- mcpp 版本：\`mcpp --version\`
-- OS："
+gh issue create -R mcpp-community/mcpp --template bug.md       # 缺陷
+gh issue create -R mcpp-community/mcpp --template feature.md   # 新能力
 ```
 
-**新功能**
-
-```bash
-gh issue create \
-  --title "feat: 简短描述" \
-  --body "## 动机
-...
-
-## 设计思路
-...
-
-## 涉及模块
-..."
-```
-
-**代码优化**
-
-```bash
-gh issue create \
-  --title "refactor: 简短描述" \
-  --body "## 当前问题
-...
-
-## 优化方案
-..."
-```
+新能力先回答它能否是一个构建插件（[SPEC-007 §0](../../../docs/specs/build-plugins.md)“插件优先”）：能，则在
+[mcpp-plugins](https://github.com/mcpp-community/mcpp-plugins) 提出；缺少接口时，向引擎提出的是接口。库的问题在
+[mcpp-index](https://github.com/mcpplibs/mcpp-index)，工具与运行时的问题在
+[xim-pkgindex](https://github.com/openxlings/xim-pkgindex)。
 
 ### 2. 创建分支
 
@@ -123,7 +89,7 @@ git checkout -b <type>/<short-description>
 - 只改需要改的，不顺手重构不相关代码
 - **循环嵌套不超过两层**：第三层改为具名的辅助函数、一次扁平的遍历（例如带深度的
   `recursive_directory_iterator`）或先收集再处理；确有必要保留三层时，在该处注释写明理由
-- 平台相关代码放在 `src/platform/` 目录下
+- 平台相关代码放在 `modules/platform/`
 - **接口在前，其余在私有片段**：一个 `.cppm` 在 `module :private;` 之前只写导出的接口与它所需的导入（导出的
   模板、`constexpr` 与推导返回类型的函数连同函数体）；非导出的声明、全部实现与只有实现用到的导入写在片段之后。
   实现单元（`module X;` 的 `.cpp`）并入其 `.cppm` 的片段；
@@ -173,28 +139,25 @@ C++ 端到端用例的写法（`tests/support`，设计 2026-11-20）：
 
 ### 4. 提交 PR
 
-**提交信息前缀**：`feat:` / `fix:` / `refactor:` / `test:` / `docs:` / `chore:`
+**先在 fork 中验证。** 只改文档的 PR 除外。
+
+1. fork 仓库，在 fork 的 Actions 页启用工作流；
+2. 把分支推到 fork，以 PR 提交到 **fork 自己的 `main`**：`ci.yml` 在 fork 中运行同一组检查，不需要批准，也不占用主仓库的机器；
+3. 检查通过之后，把同一个提交作为 PR 提交到主仓库，简介的 `Verified` 一节写出 fork 的 PR 与运行的链接。没有分到 macOS 机器的
+   任务写明即可。
+
+fork 中的结果由贡献者控制，只用于减少往返；主仓库的 CI 是合入的依据。维护者在主仓库的分支以标签 `ci:full` 取得同样的检查。
 
 ```bash
-git push -u origin <branch>
-gh pr create \
-  --title "<type>: 简短描述" \
-  --body "## Summary
-- 改动点
-
-Closes #<issue>
-
-## Test plan
-- [ ] 文档-only：示例与链接已按当前实现复核，无运行时行为变更
-- [ ] 涉及行为或测试文档时：`mcpp test`（unit/integration）通过
-- [ ] 涉及行为或测试文档时：相关 E2E 脚本使用 fresh `MCPP` 通过"
+gh repo fork mcpp-community/mcpp --clone=false
+git push -u <fork> <branch>
+gh pr create -R <你的用户名>/mcpp --base main --head <branch> --title "<type>: 简短描述" --body-file pr.md   # fork 中的验证
+gh pr create -R mcpp-community/mcpp --base main --head <你的用户名>:<branch> --title "<type>: 简短描述" --body-file pr.md
 ```
 
-**PR 要求**：
-- title 用英文，body 中英文均可
-- 关联 Issue（`Closes #N`）
-- 包含 test plan
-- 一个 PR 只做一件事，不混入无关改动
+**PR 简介以 [`.github/pull_request_template.md`](../../../.github/pull_request_template.md) 为唯一格式**：`Summary`、`Verified`、
+`Criteria`、`Intersections`、`Compatibility`、`Checks before merging`。标题与简介用英文；关联 Issue（`Closes #N`）；一个 PR
+只做一件事，不混入无关改动。
 
 ### 5. CI 必须通过
 
@@ -250,11 +213,13 @@ git push                                     # 再推送：这次运行跑 full
 
 ### 6. Review & 合入
 
-维护者 review → 反馈修改 → CI 重跑 → Merge（保留 commit 历史）。
+维护者 review → 反馈修改 → CI 重跑 → 合入。
 
-合入方式：
-- 默认使用 **Merge commit**（保留完整历史）
-- 单 commit 的 PR 也可用 **Squash merge**
+合入方式是 **Squash merge**，并明确给出提交的标题与正文（英文，不含署名尾注），GitHub 不从分支的提交拼出它：
+
+```bash
+gh pr merge <pr-number> --squash --subject "<标题> (#<pr-number>)" --body-file merge.md
+```
 
 ## Agent 开发规范
 
@@ -298,7 +263,7 @@ git commit -m "<type>: <description>"
 git push -u origin <type>/<description>
 
 # 4. 创建 PR
-gh pr create --title "<type>: <description>" --body "..."
+gh pr create --title "<type>: <description>" --body-file pr.md   # 按模板，见第 4 步
 
 # 5. 等 CI 通过
 # 每 60s 检查一次，失败则分析修复
@@ -306,7 +271,7 @@ gh run list --branch <branch> --limit 3
 
 # 6. CI 全部通过后，请求用户 review 合入
 # 或者用户授权后：
-gh pr merge <pr-number> --merge
+gh pr merge <pr-number> --squash --subject "..." --body-file merge.md
 ```
 
 ## 项目结构

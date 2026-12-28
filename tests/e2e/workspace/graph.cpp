@@ -178,7 +178,7 @@ E2E graph{"graph", s::home_fixture, [] {
         auto r = ws.mcpp({"build", "--workspace"});
         expect(fatal(e2e::succeeded(r))) << "the workspace build failed: " << s::text(r);
         std::vector<fs::path> dirs;
-        for (const auto& d : s::glob(ws.at("target"), "*/*"))
+        for (const auto& d : s::glob(ws.at("target"), ".build/*"))
             if (fs::is_directory(d)) dirs.push_back(d);
         expect(fatal(dirs.size() == 2u)) << "G4: expected two build directories, got " << dirs.size();
         fs::path main_dir;

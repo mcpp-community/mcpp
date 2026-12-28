@@ -4,10 +4,10 @@
 |---|---|
 | 规范编号 | SPEC-012 |
 | 标题 | 面向人的输出的形态:两条流、两种介质、行的种类、颜色 |
-| 状态 | 评审中 v1.3 |
-| 版本 | 1.3 |
-| 最后修改 | 2026-12-06 |
-| 对应实现 | mcpp >= 2026.10.26.1;§5 mcpp >= 2026.11.19.1;§3.1 与 §4 的角色 mcpp >= 2026.12.6.1;§3.1 第 4 条的空行 mcpp >= 2026.12.6.2 |
+| 状态 | 评审中 v1.4 |
+| 版本 | 1.4 |
+| 最后修改 | 2026-12-28 |
+| 对应实现 | mcpp >= 2026.10.26.1;§5 mcpp >= 2026.11.19.1;§3.1 与 §4 的角色 mcpp >= 2026.12.6.1;§3.1 第 4 条的空行 mcpp >= 2026.12.6.2;§3 第 1 条的产物路径 mcpp >= 2026.12.28.1 |
 | 相关设计文档 | `.agents/docs/2026-09-29-build-progress-display-design.md`、`.agents/docs/2026-09-30-build-output-refinement-design.md`、`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md` §5.7、§5.9 |
 | 使用文档 | [50 — 机器可读输出](../zh/50-machine-output.md) §3 |
 
@@ -47,7 +47,9 @@
 1. 状态行的词:进行中的工作用现在分词(`Resolving`、`Compiling`、`Running`、`Waiting`、
    `Packing`、`Installing`),完成的工作用过去分词(`Finished`、`Packed`、`Installed`),
    报告的事实用名词标签(`Home`、`Default`)。构建的主线固定为
-   `Resolving` → `Compiling` → `Finished`,`run` 另有 `Running`。
+   `Resolving` → `Compiling` → `Finished`,`run` 另有 `Running`。`Finished` 以 ` → ` 写出产物的路径
+   (SPEC-004 §9 第 26 条):一个产物时为该文件,多个时为它们共同的目录与个数,
+   `target/x86_64-linux-gnu/release/bin/ (3 products)`(mcpp >= 2026.12.28.1)。
 2. 一条错误存在可执行的下一步时,**必须**以一行 `help:` 给出;下一步是一条命令时,写出
    完整的命令。外部工具(xlings)给出的补救按原样转述。
 3. 带位置的消息**必须**以 `<path>:<line>:<col>: ` 或 `<path>: ` 开头,与编译器诊断同形,
@@ -97,3 +99,4 @@ UTF-8,再写出或记录:GNU 驱动的文本为 UTF-8;cl.exe 一族(cl、link、
 | 1.1 | 2026-11-19 | mcpp 2026.11.19.1(mcpp#970,设计 2026-11-19 §20):§5 程序的文本按其工具链的编码解码为 UTF-8,文档中不是 UTF-8 的序列写作 U+FFFD |
 | 1.2 | 2026-12-06 | mcpp 2026.12.6.1(设计 2026-12-06):新增 §3.1 报告与帮助的版式、长度与折行、收尾的 `tip:`;§4 样式只是转义,七种角色 |
 | 1.3 | 2026-12-06 | mcpp 2026.12.6.2:§3.1 第 4 条,一块结果与其后的 `tip:` 之间的空行 |
+| 1.4 | 2026-12-28 | mcpp 2026.12.28.1:§3 第 1 条,`Finished` 写出产物的路径 |

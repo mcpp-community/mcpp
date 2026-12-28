@@ -1325,6 +1325,7 @@ std::string root_position_key(
     if (!b.batchFetch.empty()) field("batch_fetch", b.batchFetch);
     if (!b.planLocks.empty()) field("plan_locks", b.planLocks);
     if (!b.lockWait.empty()) field("lock_wait", b.lockWait);
+    if (!b.reproducibility.empty()) field("reproducibility", b.reproducibility);
     field("private_fragment", b.privateFragment);
     field("jobs", b.jobs);
     field("memory_threshold", b.memoryThreshold);
@@ -1401,6 +1402,7 @@ virtual_workspace_root(const mcpp::manifest::Manifest& workspace,
     b.batchFetch = f.batchFetch;
     b.planLocks = f.planLocks;
     b.lockWait = f.lockWait;
+    b.reproducibility = f.reproducibility;
     b.privateFragment = f.privateFragment;
     b.accel = f.accel;
     b.staticStdlib = f.staticStdlib;

@@ -120,7 +120,8 @@ E2E runners{"runners", s::home_fixture, [] {
                 expect(fatal(e2e::succeeded(r))) << "test build+run before patching (" << n << "): " << s::text(r);
                 expect(fatal(s::has_line(s::text(r), std::format(R"(ok\. {} passed; 0 failed)", n)))) << "sanity: tests should pass unpatched (" << n << "): " << s::text(r);
                 std::vector<fs::path> tbins;
-                for (const auto& f : s::find_files(p.at("target"), "one|two"))
+                // The files the test runs; their product paths are second names of them.
+                for (const auto& f : s::find_files(p.at("target/.build"), "one|two"))
                     if ((fs::status(f).permissions() & fs::perms::owner_exec) != fs::perms::none) tbins.push_back(f);
                 expect(fatal(tbins.size() == static_cast<std::size_t>(n))) << "expected " << n << " test binaries, found " << tbins.size();
                 for (const auto& f : tbins) spoil_machine(f);
@@ -345,7 +346,7 @@ int main() {
         if (!e.path().filename().string().starts_with(".")) triples.push_back(e.path().filename().string());
         std::ranges::sort(triples);
         const auto host = triples.front();
-        const auto graphs = s::glob(p.at("target"), "*/*/build.ninja");
+        const auto graphs = s::glob(p.at("target"), ".build/*/build.ninja");
         expect(fatal(!graphs.empty())) << "no build.ninja after the initial build";
         const auto g0 = graphs.front();
         s::write_executable(s::case_dir() / "runner.sh", "#!/bin/sh\nprintf 'RUNNER: %s\\n' \"$1\"\nexec \"$@\"\n");

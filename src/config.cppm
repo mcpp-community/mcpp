@@ -114,9 +114,8 @@ struct GlobalConfig {
     // Whether a build refreshes is decided by mcpp.pm.index_refresh from local
     // resolvability, not from a clock.
     std::int64_t                    searchTtlSeconds = 3600;
-    // [cache] unused_days: the build cache's entries no build used for this
-    // many days are collected after a build (design 2026-10-31 §4.6; 0 keeps).
-    std::int64_t                    cacheUnusedDays = 30;
+    // [cache] unused_days and max_size are read where they hold, after a build
+    // (mcpp.bmi_cache.maintenance, `limits`).
     // [build] keep_days: a project's build directories no configuration used
     // for this many days are swept after a build (§8.4; 0 keeps).
     std::int64_t                    buildKeepDays = 3;
@@ -387,7 +386,7 @@ std::expected<void, ConfigError>
 write_default_toolchain(const GlobalConfig& cfg, std::string_view spec);
 
 // One `<key> = <literal>` under `[<section>]` of config.toml, the other lines
-// as they were (`mcpp self config --cache-unused-days`, `--keep-days`).
+// as they were (`mcpp self config --cache-unused-days`, `--cache-max-size`, `--keep-days`).
 std::expected<void, ConfigError>
 write_config_value(const GlobalConfig& cfg, std::string_view section, std::string_view key,
                    std::string_view literal);
@@ -401,6 +400,7 @@ write_default_target(const GlobalConfig& cfg, std::string_view targetTriple);
 module :private;
 
 import mcpplibs.mwrap.libc;
+import mcpp.bmi_cache.maintenance;   // the limits of the build cache
 import mcpp.modgraph.glob;   // try_narrow: the one UTF-8 spelling of a path
 import mcpp.libs.path_identity;
 import mcpp.manifest.platform_toml;
@@ -699,6 +699,9 @@ search_ttl_seconds = 3600
 # After a build, at most once a day, the build cache's entries (packages,
 # std modules, host tools) unused for this many days are removed. 0 keeps all.
 unused_days = 30
+# While the build cache occupies more than this, the entries used least recently
+# are removed, at the same time; those of the last day stay. 0: no limit.
+max_size = "50GiB"
 
 [build]
 default_jobs    = 0
@@ -1341,7 +1344,6 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
         cfg.indexRefreshTimeoutSeconds = *t;
     mcpp::provider::set_index_refresh_timeout(std::chrono::seconds{cfg.indexRefreshTimeoutSeconds});
     cfg.searchTtlSeconds = doc->get_int("cache.search_ttl_seconds").value_or(3600);
-    cfg.cacheUnusedDays  = doc->get_int("cache.unused_days").value_or(30);
     cfg.buildKeepDays    = doc->get_int("build.keep_days").value_or(3);
     cfg.updateNotice     = doc->get_bool("notices.update").value_or(true);
     cfg.defaultJobs    = doc->get_int("build.default_jobs").value_or(0);
@@ -1742,12 +1744,14 @@ nlohmann::json configuration(const GlobalConfig& cfg) {
     for (const auto& a : mcpp::effects::archive_dirs()) p["archives"].push_back(spelling(a));
     p["archivesFrom"] = mcpp::effects::key_origin("MCPP_ARCHIVES").where;
 
+    const auto cacheLimits = mcpp::bmi_cache::limits();
     return nlohmann::json{
         {"home", spelling(cfg.mcppHome)},
         {"config", spelling(cfg.configFile)},
         {"mirror", {{"value", mirror}, {"reason", mirror_reason(cfg.xlingsHome(), mirror)}}},
         {"indices", std::move(indices)},
-        {"retention", {{"cacheUnusedDays", cfg.cacheUnusedDays}, {"buildKeepDays", cfg.buildKeepDays}}},
+        {"retention", {{"cacheUnusedDays", cacheLimits.unusedDays}, {"cacheMaxSize", cacheLimits.maxSize},
+                       {"buildKeepDays", cfg.buildKeepDays}}},
         {"notices", {{"update", cfg.updateNotice}}},
         {"provider", std::move(p)},
     };
@@ -1771,6 +1775,8 @@ void print_configuration(const nlohmann::json& d) {
                                   r["artifact"].get<bool>() ? "  [artifact]" : "",
                                   r["default"].get<bool>() ? "  (default)" : ""));
     line("cache.unused_days", text(d["retention"]["cacheUnusedDays"]));
+    const auto maxSize = d["retention"]["cacheMaxSize"].get<std::uintmax_t>();
+    line("cache.max_size", maxSize ? mcpp::bmi_cache::human_bytes(maxSize) : std::string("none"));
     line("build.keep_days", text(d["retention"]["buildKeepDays"]));
     line("notices.update", text(d["notices"]["update"]));
 

@@ -167,7 +167,7 @@ hdr = { path = "../hdr" }
         expect(fatal(e2e::succeeded(t.mcpp({"new", "kapp"}))));
         for (auto cmd : {"build", "test", "build", "test"})
             expect(fatal(e2e::succeeded(in("kapp", {cmd}))));
-        const auto graphs = s::glob(t.at("kapp/target"), "*/*/build.ninja");
+        const auto graphs = s::glob(t.at("kapp/target"), ".build/*/build.ninja");
         expect(fatal(eq(graphs.size(), 1u))) << "build and test are several configurations";
         const auto dir = graphs.front().parent_path();
         const auto main_edges = std::ranges::count_if(s::ninja_log_outputs(dir), [](const std::string& o) {

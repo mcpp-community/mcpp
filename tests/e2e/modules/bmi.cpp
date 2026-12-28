@@ -473,7 +473,7 @@ bmi_schedule = "on"
         else mcpplibs::mtest::skip(std::format("the schedule resolved to '{}' on this host; this test covers the split strategies", sched_line.substr(sched_line.find("schedule: ") + 10)));
         const auto newest_bin = [&] {
             std::optional<fs::path> best;
-            for (const auto& b : s::glob(p.at("target"), "*/*/bin/" + s::exe("schedon")))
+            for (const auto& b : s::glob(p.at("target"), ".build/*/bin/" + s::exe("schedon")))
                 if (!best || fs::last_write_time(b) > fs::last_write_time(*best)) best = b;
             return best;
         };

@@ -18,7 +18,7 @@ superseded_by: 2026-09-07-....md  # when status is superseded
 ---
 ```
 
-385 records.
+386 records.
 
 ## By subject
 
@@ -121,6 +121,10 @@ Records that declare one. Everything else is listed by date below.
 ### editors
 
 - [生态设计 part 2：mcpp 插件与 mcppls 的分层、入口、测试、版本感知与分发](2026-10-30-ecosystem-part2-ide-and-language-service-design.md) — active
+
+### engine
+
+- [产物的固定路径、插件优先与贡献规范：下一版本的方案](2026-12-28-build-directories-plugins-first-and-contribution-design.md) — active
 
 ### heterogeneous
 
@@ -230,6 +234,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### 2026-12
 
+- [产物的固定路径、插件优先与贡献规范：下一版本的方案](2026-12-28-build-directories-plugins-first-and-contribution-design.md) — active
 - [库与插件的分发：预构建包、通用镜像与运行时的生态级方案](2026-12-25-ecosystem-library-distribution-design.md) — active
 - [okrun 与 ok 镜像的跨版本兼容](2026-12-23-okrun-image-compatibility-design.md) — landed
 - [本轮收尾与 CI 架构升级：2026.12.22.2 与两个仓库的完整集合](2026-12-22-round-closing-and-ci-architecture-design.md) — landed

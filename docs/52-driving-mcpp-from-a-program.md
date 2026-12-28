@@ -131,6 +131,15 @@ no home and no network, and describes the release that prints it. An
 instruction for a particular agent can be the single line "run
 `mcpp --agent-skill-doc`".
 
+`mcpp --agent-skill-doc <word>` prints one sheet *(2026.12.28.1+)*: of a command
+(`pack`), of a topic that no command is about, or of a package
+(`mcpplibs.mwrap`). The topics are `project` (how a project is laid out and
+written), `plugins` (build programs and plugins) and `openkal` (building for
+other systems, and one binary for all of them). The root sheet's index lists
+them first, each with the sentence that says when it applies. A word that is
+none of these is refused with the closest ones, exit 2. The `mcpp.toml` a new
+project starts with names the command in its first line.
+
 One form answers at run time *(2026.12.6.1+)*: `mcpp info <package>
 --agent-skill-doc` prints the sheet a package's author wrote, `[package]
 agent_skill_doc` or the head of its `README.md` ([04](04-mcpp-toml.md)), under

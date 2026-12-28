@@ -535,6 +535,45 @@ int main() { f(); }
         expect(fatal(e2e::contains(s::text(r), "mspdbsrv") && e2e::contains(s::text(r), "/Z7"))) << "the refusal does not say why /Zi is refused and what to write: " << s::text(r);
         expect(fatal(!e2e::contains(s::text(r), "Compiling"))) << "the refusal came after compiling began: " << s::text(r);
     };
+    "a program database stands beside a program whose profile keeps debug information"_test[s::windows][s::msvc] = [] {
+        // mcpp#1144. The linkers of the MSVC ABI put the debug information in a `.pdb`, none unless
+        // they are told. For cl.exe and for clang: A a dev program has one beside it, among the
+        // products too, and the image names it by its file name, not by the path it was linked at;
+        // B an optimised profile has one where it states `debug = true` and none where it does not;
+        // C `pack --debug-symbols` keeps it apart, and the package has none; D a word of the project
+        // that decides it is obeyed.
+        const auto databases = [](const s::project& p, std::string_view where) { return s::glob(p.at("target"), where); };
+        const auto checked = [&](std::string_view toolchain, std::string_view none) {
+            const auto manifest = std::string("[package]\nname    = \"kept\"\nversion = \"0.1.0\"\n")
+                                + (toolchain == "cl" ? "[toolchain]\nwindows = \"msvc@system\"\n" : "");
+            s::project p(s::case_dir() / toolchain, {{"mcpp.toml", manifest}, {"src/main.cpp", "#include <cstdio>\nint main() { std::puts(\"kept\"); }\n"}});
+            const auto built = [&](std::vector<std::string> args) {
+                const auto r = p.mcpp(std::move(args));
+                expect(fatal(e2e::succeeded(r))) << toolchain << ": " << s::text(r);
+            };
+            built({"build"});
+            const auto product = databases(p, "*/dev/bin/kept.pdb");
+            expect(fatal(product.size() == 1u && databases(p, ".build/*/bin/kept.pdb").size() == 1u)) << toolchain << " A: no kept.pdb beside the program";
+            const auto image = s::read_file(product.front().parent_path() / "kept.exe");
+            const auto record = image.find("RSDS");   // CodeView: a signature, a GUID, an age, a path
+            expect(fatal(record != std::string::npos && record + 24 < image.size())) << toolchain << " A: the image names no program database";
+            expect(eq(std::string(image.c_str() + record + 24), std::string("kept.pdb"))) << toolchain << " A";
+            built({"build", "--release"});
+            expect(databases(p, "*/release/bin/*.pdb").empty()) << toolchain << " B: a profile without debug information has a program database";
+            built({"pack", "--profile", "dev", "--pkg-format", "dir", "--output", "audit", "--debug-symbols", p.at("symbols").string()});
+            expect(p.exists("symbols/kept.pdb")) << toolchain << " C: not kept";
+            expect(s::find_files(p.at("target/dist/audit"), ".*\\.pdb").empty()) << toolchain << " C: the package holds the program database";
+            p.write("mcpp.toml", manifest + "[profile.release]\nopt = 2\ndebug = true\n");
+            built({"build", "--release"});
+            expect(databases(p, "*/release/bin/kept.pdb").size() == 1u) << toolchain << " B: `debug = true` gave none";
+            p.write("mcpp.toml", manifest + std::format("[build]\nldflags = [\"{}\"]\n", none));
+            built({"build"});
+            expect(databases(p, "*/dev/bin/*.pdb").empty()) << toolchain << " D: " << none << " was not obeyed";
+        };
+        checked("cl", "/DEBUG:NONE");
+        checked("clang", "-Wl,/DEBUG:NONE");   // the default toolchain of Windows
+    };
+
     "a declared C level reaches cl.exe, and a word of the GNU drivers is named with its spelling"_test[s::msvc] = [] {
         // mcpp#1131 items 4 to 6. A the C11 level a package declares compiles `_Generic` and `_Static_assert`,
         // and the POSIX names of the Windows C library stay declared (undeclared, `strdup` returns an int and

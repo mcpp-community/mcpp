@@ -230,6 +230,9 @@ enum class Slot : std::size_t {
     // anything is applied (mcpp.build.cps_package), and the record holds what
     // it was read into, never the declaration.
     CpsPackages,
+    // Protocol 23 (design 2026-12-28 §2.9): one more directory the package's
+    // products are placed in when a build has succeeded.
+    ProductPlaces,
     Count
 };
 inline constexpr std::size_t kSlotCount = static_cast<std::size_t>(Slot::Count);
@@ -333,7 +336,7 @@ struct Def {
     int              sinceProtocol;
 };
 
-inline constexpr std::array<Def, 42> kTable{{
+inline constexpr std::array<Def, 43> kTable{{
     //  wire                    tag                  slot                    scope                  transform                must   missingPrefix                 missingSuffix                                    since
     {"cxxflag",             "cxxflag",           Slot::CxxFlags,         Scope::PackagePrivate, Transform::Verbatim,      false, "",                           "",                                              1},
     {"cflag",               "cflag",             Slot::CFlags,           Scope::PackagePrivate, Transform::Verbatim,      false, "",                           "",                                              1},
@@ -549,6 +552,11 @@ inline constexpr std::array<Def, 42> kTable{{
     {"artifact-name",       "artifact-name",     Slot::ArtifactNames,    Scope::LinkGlobal,     Transform::Verbatim,      false, "",                           "",                                              17},
     {"seal",                "seal",              Slot::Seal,             Scope::LinkGlobal,     Transform::Verbatim,      false, "",                           "",                                              17},
     {"run-host",            "run-host",          Slot::RunHost,          Scope::RunGlobal,      Transform::Verbatim,      false, "",                           "",                                              17},
+    // v23 (design 2026-12-28 §2.9). A CLAIM: it is no input of a compile or a
+    // link, and the engine acts on it after the build. The path is checked by
+    // `place_products_error` before `apply`, on both paths. kCacheEpoch is not
+    // bumped, for the reason `runtime-search-dir` states.
+    {"place-products",      "place-products",    Slot::ProductPlaces,    Scope::Claim,          Transform::Verbatim,      false, "",                           "",                                              23},
 }};
 
 // ── Collected output of one run ────────────────────────────────────────────
@@ -732,6 +740,9 @@ std::string target_directive_error(const mcpp::manifest::Manifest& m, const Dire
 // `apply` on both the run path and the cache-hit path, and the message names
 // both the directive and the declaring package, like `target_directive_error`.
 std::string deploy_directive_error(const mcpp::manifest::Manifest& m, const Directives& d);
+// Non-empty when a `place-products` directory is not a path below the project's
+// root, by the rule `deploy_path_problem` states. Checked where the one above is.
+std::string place_products_error(const mcpp::manifest::Manifest& m, const Directives& d);
 // A `runner-spec` payload that is not a runner (R2): not JSON, cut short, no
 // command, an unknown `host`, a name with a colon, a name stated twice, or a
 // name the token calls (`runner`, `runner-named`) state as well. Checked
@@ -1250,6 +1261,8 @@ void apply(mcpp::manifest::Manifest& m, const Directives& d) {
         bc.packFormats.push_back(f);
     for (auto const& p : d.at(Slot::PackPrograms))
         bc.packPrograms.push_back(p);
+    for (auto const& p : d.at(Slot::ProductPlaces))
+        if (std::ranges::find(bc.productPlaces, p) == bc.productPlaces.end()) bc.productPlaces.push_back(p);
     // What the program said, kept with the declaration it explains: a pack
     // whose provider submitted nothing names these in its refusal (N30).
     for (auto const& sd : stated_diagnostics(d))
@@ -1640,6 +1653,14 @@ std::string deploy_directive_error(const mcpp::manifest::Manifest& m, const Dire
                 "build.mcpp emitted `mcpp:deploy={}\\t{}` for package `{}`, and {}.",
                 from, to, m.package.name, p);
     }
+    return {};
+}
+
+std::string place_products_error(const mcpp::manifest::Manifest& m, const Directives& d) {
+    for (auto const& dir : d.at(Slot::ProductPlaces))
+        if (auto p = mcpp::manifest::deploy_path_problem("dir", dir, false); !p.empty())
+            return std::format("build.mcpp of package `{}` stated mcpp::place_products(\"{}\"), and {}.",
+                               m.package.name, dir, p);
     return {};
 }
 

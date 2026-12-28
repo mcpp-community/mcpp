@@ -2232,6 +2232,10 @@ UTest crt_word_is_one_word_equal_on_compile_and_link{"NinjaBackendPeRuntime/CrtW
             expect(eq(count_words(flags.cc, want), 1u)) << flags.cc;
             if (row.compiler == mcpp::toolchain::CompilerId::Clang)
                 expect(eq(flags.cc.find("=dll-std"), std::string::npos)) << flags.cc;
+            // clang's object holds no time of its compile, so one source gives one object.
+            const auto timeless = row.compiler == mcpp::toolchain::CompilerId::Clang ? 1u : 0u;
+            for (auto const& line : {flags.cxx, flags.cc})
+                expect(eq(count_words(line, "-mno-incremental-linker-compatible"), timeless)) << line;
             expect(eq(flags.cxx.find(other), std::string::npos));
             expect(eq(flags.cc.find(other), std::string::npos));
 

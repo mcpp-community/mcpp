@@ -144,7 +144,14 @@ runs its own; the assignment reads only the store and the run's list, so N
 commands on N machines, each with the same store, run every test once. A shard
 reads no run of a shard of its own group (`GITHUB_RUN_ID`, or none), so the
 shards of one run started one after another on one store read it as the first
-of them did. `--failed` runs what the store's last run failed: the programs
+of them did. A shard builds only its own programs where each program runs whole
+(2026.12.28.1+): the assignment is then made before the build, from the
+programs' names and the store. It is made after the build of every selected
+program where the run learns its tests from them: a program of several files that
+the run divides (`[test] split`), a selection of cases, a workspace or several
+targets in one run. `-v` states which of these held. A test that uses a run
+fixture which a program of another shard serves is reported, and the shard
+builds the others too. `--failed` runs what the store's last run failed: the programs
 that failed and, when every failure names its cases, only those cases; a
 program that failed outside its cases runs whole. It is not combined with a
 pattern, `--case`, `--cases` or `--no-run`, and a last run that failed nothing
@@ -314,11 +321,21 @@ mcpp test --list          # what would run, without building or running it
 mcpp test -- --verbose    # everything after `--` goes to each test binary
 ```
 
-A pattern selects the tests, and the parts of a test, whose name contains it. A
-pattern that begins with `!` leaves out those whose name contains the rest of it,
-as a `!` glob of `[test] discover` leaves out files (since 2026.12.20.1): beside other
-patterns it narrows what they select (`mcpp test unit/ '!slow/'`), and alone it
-selects everything else. A program whose own name is left out is not built
+A pattern selects tests by name, in one of three ways (2026.12.28.1+):
+
+| The pattern | Selects |
+|---|---|
+| is the name of a test program (`io`) | that program with its parts, and no other |
+| has a `*` or a `?` (`'io/*'`) | the programs and parts whose whole name it matches, as `--case` reads one |
+| is neither (`slow/`) | the programs and parts whose name contains it |
+
+A program and another whose name contains the first one's are thus told apart:
+`mcpp test io` runs `io` and not `asio`, and `'*io*'` names both. Before
+2026.12.28.1 every pattern was read the third way. A pattern that begins with `!`
+leaves out what the rest of it would select, as a `!` glob of `[test] discover`
+leaves out files (since 2026.12.20.1): beside other patterns it narrows what they
+select (`mcpp test unit/ '!slow/'`), and alone it selects everything else.
+Selected programs alone are built, and the files of the others are not compiled
 (`mcpp test --no-run '!luban/'`). A selection that leaves nothing is refused as a
 pattern that matches nothing is: `no tests match '<patterns>'`, exit 2.
 

@@ -52,6 +52,7 @@ import mcpp.pack.stage_tree;   // where `${mcpp.stage_dir}` points, and its mani
 import mcpp.build.build_program;
 import mcpp.build.backend;      // BuildOptions for the tool sub-build
 import mcpp.build.ninja;        // make_ninja_backend — driving that sub-build
+import mcpp.build.reproducibility;
 import mcpp.config;
 import mcpp.provider;
 import mcpp.provider.select;
@@ -152,6 +153,126 @@ make_file_environment(PrepareState& state, const mcpp::config::GlobalConfig& cfg
     }
     return std::unexpected(std::format("the environment {} declares could not be made: {}", shown,
         !r ? r.error() : r->error ? r->error->message : std::format("the provider exited {}", r->exitCode)));
+}
+
+// The build profile, overlaid by any [profile.<name>] of the manifest →
+// buildConfig. `effectiveProfile` outlives the step: the build.mcpp env
+// contract exposes it as MCPP_PROFILE.
+static std::expected<void, std::string> step1_settle_profile(PrepareState& state) {
+    auto& pname = state.effectiveProfile;
+    // Precedence lives in resolve_profile_name (above) so execute.cppm's
+    // fast paths settle it identically without running prepare_build.
+    // Release is opt-in via --release / --profile release; a project that
+    // wants its plain `mcpp build` optimized sets
+    // [build].default-profile = "release" (mcpp's own mcpp.toml does this,
+    // so the released binary stays -O2).
+    pname = resolve_profile_name(*state.m, state.overrides.profile, state.overrides.profile_fallback);
+    if (auto why = profile_name_error(*state.m, pname)) return std::unexpected(*why);
+    mcpp::manifest::Profile pr;
+    if (pname == "dev" || pname == "debug") { pr.optLevel = "0"; pr.debug = true; }
+    else if (pname == "dist")               { pr.optLevel = "3"; pr.strip = true; }
+    // (built-in dist intentionally leaves lto off: several packaged gcc
+    //  payloads ship without the LTO plugin; enable via [profile.dist].)
+    else                                    { pr.optLevel = "2"; } // release
+    if (auto it = state.m->profiles.find(pname); it != state.m->profiles.end()) pr = it->second;
+    // #519 — a profile may override the whole-graph form. OPTIONAL, so a
+    // profile that does not mention it leaves `[build]` standing; a plain
+    // value would reset it, because the block above REPLACES `pr` wholesale
+    // with the declared profile.
+    if (pr.dependencyLinkageDeclared)
+        state.m->buildConfig.dependencyLinkage = pr.dependencyLinkage;
+    // `mcpp pack --linkage`: the package's program property, stated for
+    // this build over the project's (SPEC-014 §1).
+    if (!state.overrides.dependency_linkage.empty())
+        state.m->buildConfig.dependencyLinkage = state.overrides.dependency_linkage;
+    state.m->buildConfig.optLevel = pr.optLevel;
+    if (!pr.debugWritten.empty() && pr.debugWritten != "lines")
+        return std::unexpected(std::format(
+            "[profile.{}] debug = \"{}\": expected true, false or \"lines\"", pname, pr.debugWritten));
+    state.m->buildConfig.debug    = pr.debug;
+    state.m->buildConfig.debugLines = pr.debugLines;
+    // THE DEPENDENCIES' DEBUG INFORMATION (design 2026-11-20 §5.15): the packages from the
+    // store and git get the line tables under the profiles a developer debugs, unless the
+    // profile states otherwise. Their debug information made 8.5 of a test program's 11.5 MB
+    // and 15.4 of a workspace's 22 GB (mcpp#927); a backtrace through them keeps its lines.
+    {
+        if (pr.dependencyDebugDeclared && pr.dependencyDebug != "true" && pr.dependencyDebug != "false"
+            && pr.dependencyDebug != "lines")
+            return std::unexpected(std::format(
+                "[profile.{}] dependency_debug = \"{}\": expected true, false or \"lines\"", pname,
+                pr.dependencyDebug));
+        const std::string graph = pr.debug ? (pr.debugLines ? "lines" : "true") : "false";
+        const std::string wanted = pr.dependencyDebugDeclared                  ? pr.dependencyDebug
+                                   : (pname == "dev" || pname == "debug") && pr.debug ? std::string("lines")
+                                                                                      : graph;
+        state.m->buildConfig.dependencyDebug = wanted == graph ? std::string{} : wanted;
+    }
+    state.m->buildConfig.lto      = pr.lto;
+    state.m->buildConfig.strip    = pr.strip;
+    // `ndebug` and `trim_paths` follow the industry's convention for a
+    // profile that does not state them (design 2026-10-23 §15.3-§15.4):
+    // on for the profiles that produce what is shipped, off for the ones
+    // a developer debugs. A custom profile states what it wants.
+    const bool shipping = pname == "release" || pname == "dist";
+    state.m->buildConfig.ndebug    = pr.ndebugDeclared ? pr.ndebug : shipping;
+    // THE SAME FOR THE TEST SURFACE, BUT FOR THE TESTS' OWN FILES. A test
+    // binary runs where it was built and commonly finds its fixtures
+    // through `__FILE__` -- measured on mcpp's own unit tests under its
+    // release default, which then looked for `workspace@0.0.0/src` -- so
+    // a test program's own files keep their paths (`CompileUnit::
+    // testUnit`). The code under test is trimmed as `mcpp build` trims
+    // it: it is the code that ships, and `mcpp build` and `mcpp test`
+    // are one configuration, so switching between them compiles nothing
+    // again (before 2026.11.8.1 a release test was a configuration of its
+    // own, and compiled the whole graph again).
+    // The strict level trims them under every profile: a product that
+    // carries where it was built is not the same product elsewhere.
+    const bool strict = state.reproducibility == mcpp::build::reproducibility::Level::Strict;
+    state.m->buildConfig.trimPaths = pr.trimPathsDeclared ? pr.trimPaths : shipping || strict;
+    // `bmi_cutoff` (mcpp#946 O2, SPEC-018): a GCC BMI whose line maps alone
+    // moved is kept, unless the profile or the environment states `exact`.
+    // The environment is the override of one run.
+    {
+        auto cutoff = mcpp::invocation::get("MCPP_BMI_CUTOFF").value_or(
+            pr.bmiCutoffDeclared ? pr.bmiCutoff : std::string("ignore-locations"));
+        if (cutoff != "ignore-locations" && cutoff != "exact")
+            return std::unexpected(std::format(
+                "bmi_cutoff = \"{}\" ([profile.{}] or MCPP_BMI_CUTOFF): expected \"ignore-locations\" or \"exact\"",
+                cutoff, pname));
+        // What is packed with debug information names the lines of its
+        // sources: exact, whatever the profile states.
+        state.m->buildConfig.bmiIgnoreLocations =
+            cutoff == "ignore-locations" && !(state.overrides.distributes && pr.debug);
+    }
+    // `split_debuginfo` (design 2026-10-31 §4.1 (b)): unpacked for the
+    // profiles a developer debugs. A debugger finds a unit's `.dwo` through
+    // the build directory the skeleton names, which `trim_paths` replaces.
+    if (pr.splitDebuginfoDeclared && pr.splitDebuginfo != "unpacked" && pr.splitDebuginfo != "off")
+        return std::unexpected(std::format(
+            "[profile.{}] split_debuginfo = \"{}\": expected \"unpacked\" or \"off\"",
+            pname, pr.splitDebuginfo));
+    const bool unpacked = pr.splitDebuginfoDeclared ? pr.splitDebuginfo == "unpacked"
+                                                    : (pname == "dev" || pname == "debug");
+    state.m->buildConfig.splitDebuginfo = unpacked && pr.debug && !state.m->buildConfig.trimPaths;
+    // SAID ONCE PER HOME, the first time a shipping profile takes the new
+    // defaults without stating them: the artifact changed, and the line
+    // that changes it back is one key.
+    if (shipping && !(pr.ndebugDeclared && pr.trimPathsDeclared) && !state.overrides.describes()
+        && state.overrides.tool_depth == 0 && !state.overrides.host_target) {
+        std::error_code ec;
+        const auto marker = mcpp::home::root() / "cache" / "notes" / "profile-ndebug-trim-paths";
+        if (!std::filesystem::exists(marker, ec)) {
+            mcpp::ui::info("note", std::format(
+                "the {} profile now defines NDEBUG and trims the source paths an artifact "
+                "carries (`app@1.2.0/src/main.cpp`). To keep `assert` or absolute paths, write "
+                "`ndebug = false` or `trim_paths = false` under [profile.{}]. Said once.",
+                pname, pname));
+            std::filesystem::create_directories(marker.parent_path(), ec);
+            std::ofstream(marker) << "2026.10.24.1\n";
+        }
+    }
+    apply_profile_words(state, pr);
+    return {};
 }
 
 static std::expected<void, std::string> step1_define_early_toolchain_closures(PrepareState& state) {
@@ -314,121 +435,7 @@ static std::expected<void, std::string> step1_define_early_toolchain_closures(Pr
     // Toolchain resolution priority: see the table at the top of this
     // function. Stated once, where `tcOrigin` is introduced — this used to be
     // a second, shorter and differently-wrong list of the same thing.
-    //
-    // Resolve the build profile, overlaid by any [profile.<name>] from the
-    // manifest → buildConfig. `effectiveProfile` outlives the block: the
-    // build.mcpp env contract exposes it as MCPP_PROFILE.
-    {
-        auto& pname = state.effectiveProfile;
-        // Precedence lives in resolve_profile_name (above) so execute.cppm's
-        // fast paths settle it identically without running prepare_build.
-        // Release is opt-in via --release / --profile release; a project that
-        // wants its plain `mcpp build` optimized sets
-        // [build].default-profile = "release" (mcpp's own mcpp.toml does this,
-        // so the released binary stays -O2).
-        pname = resolve_profile_name(*state.m, state.overrides.profile, state.overrides.profile_fallback);
-        mcpp::manifest::Profile pr;
-        if (pname == "dev" || pname == "debug") { pr.optLevel = "0"; pr.debug = true; }
-        else if (pname == "dist")               { pr.optLevel = "3"; pr.strip = true; }
-        // (built-in dist intentionally leaves lto off: several packaged gcc
-        //  payloads ship without the LTO plugin; enable via [profile.dist].)
-        else                                    { pr.optLevel = "2"; } // release
-        if (auto it = state.m->profiles.find(pname); it != state.m->profiles.end()) pr = it->second;
-        // #519 — a profile may override the whole-graph form. OPTIONAL, so a
-        // profile that does not mention it leaves `[build]` standing; a plain
-        // value would reset it, because the block above REPLACES `pr` wholesale
-        // with the declared profile.
-        if (pr.dependencyLinkageDeclared)
-            state.m->buildConfig.dependencyLinkage = pr.dependencyLinkage;
-        // `mcpp pack --linkage`: the package's program property, stated for
-        // this build over the project's (SPEC-014 §1).
-        if (!state.overrides.dependency_linkage.empty())
-            state.m->buildConfig.dependencyLinkage = state.overrides.dependency_linkage;
-        state.m->buildConfig.optLevel = pr.optLevel;
-        if (!pr.debugWritten.empty() && pr.debugWritten != "lines")
-            return std::unexpected(std::format(
-                "[profile.{}] debug = \"{}\": expected true, false or \"lines\"", pname, pr.debugWritten));
-        state.m->buildConfig.debug    = pr.debug;
-        state.m->buildConfig.debugLines = pr.debugLines;
-        // THE DEPENDENCIES' DEBUG INFORMATION (design 2026-11-20 §5.15): the packages from the
-        // store and git get the line tables under the profiles a developer debugs, unless the
-        // profile states otherwise. Their debug information made 8.5 of a test program's 11.5 MB
-        // and 15.4 of a workspace's 22 GB (mcpp#927); a backtrace through them keeps its lines.
-        {
-            if (pr.dependencyDebugDeclared && pr.dependencyDebug != "true" && pr.dependencyDebug != "false"
-                && pr.dependencyDebug != "lines")
-                return std::unexpected(std::format(
-                    "[profile.{}] dependency_debug = \"{}\": expected true, false or \"lines\"", pname,
-                    pr.dependencyDebug));
-            const std::string graph = pr.debug ? (pr.debugLines ? "lines" : "true") : "false";
-            const std::string wanted = pr.dependencyDebugDeclared                  ? pr.dependencyDebug
-                                       : (pname == "dev" || pname == "debug") && pr.debug ? std::string("lines")
-                                                                                          : graph;
-            state.m->buildConfig.dependencyDebug = wanted == graph ? std::string{} : wanted;
-        }
-        state.m->buildConfig.lto      = pr.lto;
-        state.m->buildConfig.strip    = pr.strip;
-        // `ndebug` and `trim_paths` follow the industry's convention for a
-        // profile that does not state them (design 2026-10-23 §15.3-§15.4):
-        // on for the profiles that produce what is shipped, off for the ones
-        // a developer debugs. A custom profile states what it wants.
-        const bool shipping = pname == "release" || pname == "dist";
-        state.m->buildConfig.ndebug    = pr.ndebugDeclared ? pr.ndebug : shipping;
-        // THE SAME FOR THE TEST SURFACE, BUT FOR THE TESTS' OWN FILES. A test
-        // binary runs where it was built and commonly finds its fixtures
-        // through `__FILE__` -- measured on mcpp's own unit tests under its
-        // release default, which then looked for `workspace@0.0.0/src` -- so
-        // a test program's own files keep their paths (`CompileUnit::
-        // testUnit`). The code under test is trimmed as `mcpp build` trims
-        // it: it is the code that ships, and `mcpp build` and `mcpp test`
-        // are one configuration, so switching between them compiles nothing
-        // again (before 2026.11.8.1 a release test was a configuration of its
-        // own, and compiled the whole graph again).
-        state.m->buildConfig.trimPaths = pr.trimPathsDeclared ? pr.trimPaths : shipping;
-        // `bmi_cutoff` (mcpp#946 O2, SPEC-018): a GCC BMI whose line maps alone
-        // moved is kept, unless the profile or the environment states `exact`.
-        // The environment is the override of one run.
-        {
-            auto cutoff = mcpp::invocation::get("MCPP_BMI_CUTOFF").value_or(
-                pr.bmiCutoffDeclared ? pr.bmiCutoff : std::string("ignore-locations"));
-            if (cutoff != "ignore-locations" && cutoff != "exact")
-                return std::unexpected(std::format(
-                    "bmi_cutoff = \"{}\" ([profile.{}] or MCPP_BMI_CUTOFF): expected \"ignore-locations\" or \"exact\"",
-                    cutoff, pname));
-            // What is packed with debug information names the lines of its
-            // sources: exact, whatever the profile states.
-            state.m->buildConfig.bmiIgnoreLocations =
-                cutoff == "ignore-locations" && !(state.overrides.distributes && pr.debug);
-        }
-        // `split_debuginfo` (design 2026-10-31 §4.1 (b)): unpacked for the
-        // profiles a developer debugs. A debugger finds a unit's `.dwo` through
-        // the build directory the skeleton names, which `trim_paths` replaces.
-        if (pr.splitDebuginfoDeclared && pr.splitDebuginfo != "unpacked" && pr.splitDebuginfo != "off")
-            return std::unexpected(std::format(
-                "[profile.{}] split_debuginfo = \"{}\": expected \"unpacked\" or \"off\"",
-                pname, pr.splitDebuginfo));
-        const bool unpacked = pr.splitDebuginfoDeclared ? pr.splitDebuginfo == "unpacked"
-                                                        : (pname == "dev" || pname == "debug");
-        state.m->buildConfig.splitDebuginfo = unpacked && pr.debug && !state.m->buildConfig.trimPaths;
-        // SAID ONCE PER HOME, the first time a shipping profile takes the new
-        // defaults without stating them: the artifact changed, and the line
-        // that changes it back is one key.
-        if (shipping && !(pr.ndebugDeclared && pr.trimPathsDeclared) && !state.overrides.describes()
-            && state.overrides.tool_depth == 0 && !state.overrides.host_target) {
-            std::error_code ec;
-            const auto marker = mcpp::home::root() / "cache" / "notes" / "profile-ndebug-trim-paths";
-            if (!std::filesystem::exists(marker, ec)) {
-                mcpp::ui::info("note", std::format(
-                    "the {} profile now defines NDEBUG and trims the source paths an artifact "
-                    "carries (`app@1.2.0/src/main.cpp`). To keep `assert` or absolute paths, write "
-                    "`ndebug = false` or `trim_paths = false` under [profile.{}]. Said once.",
-                    pname, pname));
-                std::filesystem::create_directories(marker.parent_path(), ec);
-                std::ofstream(marker) << "2026.10.24.1\n";
-            }
-        }
-        apply_profile_words(state, pr);
-    }
+    if (auto r = step1_settle_profile(state); !r) return r;
 
     // Every directory a package payload may legitimately have been INSTALLED
     // into: the global registry, plus the two project-local data roots a custom

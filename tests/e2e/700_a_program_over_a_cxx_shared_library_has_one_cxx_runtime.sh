@@ -78,7 +78,7 @@ write_app ''
 cd app
 "$MCPP" build --strict > default.log 2>&1 \
     || fail "the default shape did not build under --strict" default.log
-dir=$(ls -d target/*/*/ | head -1)
+dir=$(ls -d target/.build/*/ | head -1)
 out=$("$dir/bin/app" 2>&1) || fail "the program aborted: $out" default.log
 [ "$out" = "lib-3" ] || fail "expected lib-3, got: $out"
 "$READELF" -d "$dir/bin/app" | grep -q 'Shared library: \[libc++.so.1\]' \
@@ -101,7 +101,7 @@ grep -q "state a self-contained C++ runtime and load the C++ shared library 'lib
     || fail "the refusal does not name the statement and the library" split.log
 grep -q 'cxx_runtime = { shared = "self-contained" }' split.log \
     || fail "the refusal does not name the private-copy remedy" split.log
-ninja=$(ls target/*/*/build.ninja 2>/dev/null | head -1 || true)
+ninja=$(ls target/.build/*/build.ninja 2>/dev/null | head -1 || true)
 [ -z "$ninja" ] || ! grep -q '^build bin/liblib.so' "$ninja" \
     || fail "a build graph was written before the refusal" "$ninja"
 if command -v jq >/dev/null 2>&1; then

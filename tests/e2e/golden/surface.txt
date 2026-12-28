@@ -7,6 +7,7 @@ command cache gc
 command cache info
 command cache list
 command cache prune
+command cache stats
 command cache verify
 command clean
 command emit
@@ -67,6 +68,7 @@ flag --no-color
 flag --offline
 flag --protocol-version
 flag --quiet
+flag --reproducibility
 flag --system
 flag --verbose
 flag add --build
@@ -107,8 +109,10 @@ flag cache gc --older-than
 flag cache list --format
 flag cache list --json
 flag cache prune --older-than
+flag cache stats --format
 flag clean --bmi-cache
 flag clean --dry-run
+flag clean --keep-latest
 flag clean --older-than
 flag clean --report
 flag clean --stale
@@ -221,6 +225,7 @@ flag run --toolchain
 flag search --all-versions
 flag search --format
 flag self completion --print
+flag self config --cache-max-size
 flag self config --cache-unused-days
 flag self config --format
 flag self config --keep-days
@@ -332,6 +337,7 @@ key build.platform-dependencies
 key build.private_fragment
 key build.private_include_dirs
 key build.profile
+key build.reproducibility
 key build.sources
 key build.static_stdlib
 key build.std-compat-module

@@ -185,7 +185,7 @@ E2E rows{"rows", s::home_fixture, [] {
                      {"src/tool.cpp", "int main() { return 0; }\n"}};
         auto r = p.mcpp({"build", "--target", t});
         expect(fatal(e2e::succeeded(r))) << "the Android build failed: " << s::text(r);
-        const auto ninja = s::newest_file(p.at("target") / t, "build.ninja");
+        const auto ninja = s::newest_file(p.at("target/.build"), "build.ninja");
         expect(fatal(ninja.has_value())) << "no build.ninja under target/" << t;
         const auto out = ninja->parent_path();
         expect(fatal(fs::is_regular_file(out / "bin/libmyapp.so"))) << "1: libmyapp.so was not linked: " << s::text(r);
@@ -265,7 +265,7 @@ int main() {
                      {"src/jni.cpp", "extern \"C\" __attribute__((visibility(\"default\"))) int myapp_value() { return 7; }\n"}};
         auto r = p.mcpp({"build", "--target", t});
         expect(fatal(e2e::succeeded(r))) << "1: the Android build failed: " << s::text(r);
-        const auto ninja = s::newest_file(p.at("target") / t, "build.ninja");
+        const auto ninja = s::newest_file(p.at("target/.build"), "build.ninja");
         expect(fatal(ninja.has_value())) << "no build.ninja under target/" << t;
         const auto lib = ninja->parent_path() / "bin/libmyapp.so";
         expect(fatal(shared_object(lib))) << "1: bin/libmyapp.so was not linked as a shared object: " << s::text(r);
@@ -441,7 +441,7 @@ int main() {
         expect(fatal(!h.needed.empty())) << "the test program's dynamic section could not be read";
         expect(fatal(!std::ranges::contains(h.needed, std::string("libc++_shared.so")))) << "the test program still needs libc++_shared.so";
         bool per_api = false;
-        for (const auto& n : s::glob(p.at("target/x86_64-linux-android"), "*/build.ninja"))
+        for (const auto& n : s::glob(p.at("target"), ".build/*/build.ninja"))
             per_api = per_api || std::regex_search(s::read_file(n), std::regex("sysroot/usr/lib/x86_64-linux-android/[0-9]*/libc\\+\\+\\.a"));
         expect(fatal(per_api)) << "the link line does not name the sysroot's per-API libc++.a";
 
@@ -452,7 +452,7 @@ int main() {
         const auto so = s::find_file(fw.at("target/x86_64-linux-android"), "libfw.so");
         expect(fatal(so.has_value())) << "no libfw.so was built";
         bool hidden = false;
-        for (const auto& n : s::glob(fw.at("target/x86_64-linux-android"), "*/build.ninja"))
+        for (const auto& n : s::glob(fw.at("target"), ".build/*/build.ninja"))
             hidden = hidden || s::read_file(n).contains("exclude-libs,libc++_static.a");
         expect(fatal(hidden)) << "the link does not hide the archive the linker script opens";
         expect(fatal(!std::ranges::contains(s::read_header(*so).needed, std::string("libc++_shared.so")))) << "the self-contained shared library needs libc++_shared.so";

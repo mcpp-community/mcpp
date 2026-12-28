@@ -332,10 +332,10 @@ int cmd_self_config(const mcpplibs::cmdline::ParsedArgs& parsed) {
             return 2;
         }
         // The document is the configuration shown; a change reports one line.
-        if (parsed.value("mirror") || parsed.value("cache-unused-days") || parsed.value("keep-days")
-            || parsed.value("update-notice")) {
+        if (parsed.value("mirror") || parsed.value("cache-unused-days") || parsed.value("cache-max-size")
+            || parsed.value("keep-days") || parsed.value("update-notice")) {
             mcpp::ui::error("--format shows the configuration; it does not apply to "
-                            "--mirror, --cache-unused-days, --keep-days or --update-notice");
+                            "--mirror, --cache-unused-days, --cache-max-size, --keep-days or --update-notice");
             return 2;
         }
         json = true;
@@ -350,7 +350,7 @@ int cmd_self_config(const mcpplibs::cmdline::ParsedArgs& parsed) {
     }
     return mcpp::doctor::self_config(parsed.option_or_empty("mirror").value(),
                                      days("cache-unused-days"), days("keep-days"), json, notice,
-                                     parsed.is_flag_set("yes"));
+                                     parsed.is_flag_set("yes"), parsed.value("cache-max-size"));
 }
 
 int cmd_self_store(const mcpplibs::cmdline::ParsedArgs& parsed) {

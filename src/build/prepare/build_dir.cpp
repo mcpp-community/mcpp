@@ -11,6 +11,12 @@ import mcpp.bmi_cache.maintenance;   // dir_size, human_bytes
 import mcpp.build.dirlock;
 import mcpp.build.graph_engine;
 import mcpp.build.stopped;
+import mcpp.build.plan;
+import mcpp.build.prepare_inputs;    // product_root
+import mcpp.build.products;
+import mcpp.build.reproducibility;
+import mcpp.build.target_layout;
+import mcpp.manifest;
 import mcpp.build.cache_key;         // kCacheEpoch: the epoch the graph's engine link carries
 import mcpp.home.files;
 import mcpp.log;
@@ -94,8 +100,9 @@ bool same_toolchain(std::string_view was, std::string_view base, const mcpp::too
 } // namespace
 
 // A DIRECTORY AN EARLIER MCPP NAMED BY THE WHOLE FINGERPRINT (before
-// 2026.11.13.1), or one this configuration left under another name, is taken
-// over once by the lineage it records; from then on the name holds.
+// 2026.11.13.1) or kept at `target/<target>/<key>` (before 2026.12.28.1), or one
+// this configuration left under another name, is taken over once by the lineage
+// it records; from then on the name holds.
 // What a directory's record says changed: the base when only its line differs
 // (a base rewritten in place), the toolchain otherwise.
 std::string_view what_changed(std::string_view was, std::string_view now) {
@@ -108,17 +115,18 @@ void adopt_predecessor_dir(const PrepareState& state, const std::filesystem::pat
     // A directory without a graph is not yet a build: the fast path takes the
     // lock of the directory the record names before it finds no graph there.
     if (fs::exists(outputDir / "build.ninja", ec)) return;
+    // A directory named by the whole fingerprint holds what those inputs made
+    // and continues no other (`reproducibility = "strict"`).
+    if (state.reproducibility == mcpp::build::reproducibility::Level::Strict) return;
     const auto lineage = lineage_text(state.fp);
     std::optional<fs::path> best;
     fs::file_time_type bestTime{};
-    for (auto const& d : fs::directory_iterator(outputDir.parent_path(), ec)) {
+    for (auto const& d : target_layout::configurations(state.workRoot / "target")) {
         std::error_code dec;
-        if (d.path() == outputDir || !d.is_directory(dec)
-            || !same_record(read_small(d.path() / "lineage"), lineage, "base"))
-            continue;
+        if (d == outputDir || !same_record(read_small(d / "lineage"), lineage, "base")) continue;
         // The one this configuration used last: build.ninja is written by every plan.
-        const auto t = fs::last_write_time(d.path() / "build.ninja", dec);
-        if (!dec && (!best || t > bestTime)) { best = d.path(); bestTime = t; }
+        const auto t = fs::last_write_time(d / "build.ninja", dec);
+        if (!dec && (!best || t > bestTime)) { best = d; bestTime = t; }
     }
     if (!best) return;
     // A predecessor another build holds is left to it; this build opens its own.
@@ -146,6 +154,9 @@ void adopt_predecessor_dir(const PrepareState& state, const std::filesystem::pat
     held.reset();
     const auto bytes = sameToolchain ? 0 : mcpp::bmi_cache::dir_size(*best);
     fs::remove_all(*best, ec);
+    // `target/<target>/`, which an earlier mcpp made for the directory alone.
+    std::error_code pec;
+    if (fs::is_empty(best->parent_path(), pec) && !pec) fs::remove(best->parent_path(), pec);
     if (!sameToolchain && !ec)
         mcpp::ui::status("Replaced", std::format(
             "{} ({}): {} changed, and nothing compiled there is reused", shown,
@@ -215,6 +226,28 @@ bool build_dir_needs_whole(const PrepareState& state, const std::filesystem::pat
     if (payload_replaced(state, read_small(outputDir / kPayloads))) return true;
     if (read_small(outputDir / "fingerprint") != state.fp.hex + "\n") return true;
     return !mcpp::build::graph_engine::current(outputDir, mcpp::build::cache_key::kCacheEpoch);
+}
+
+void place_plan_products(const PrepareState& state, BuildPlan& plan) {
+    // A plan that only describes, the build programs' own graph, a host tool's
+    // build and a plan in a directory of its own have no product of the project.
+    auto const& o = state.overrides;
+    if (o.describes() || o.build_program_graph || o.tool_depth != 0 || !o.work_dir.empty()) return;
+    plan.productRoot = product_root(*state.tc, state.effectiveProfile);
+    const auto place = [&](const mcpp::manifest::Manifest& m, const std::filesystem::path& from) {
+        for (auto const& to : m.buildConfig.productPlaces) plan.productPlaces.push_back({from, to, m.package.name});
+    };
+    const std::filesystem::path bin("bin");
+    if (!state.workspacePlan()) return place(*state.m, bin);
+    for (std::size_t i = 1; i < state.packages.size(); ++i)
+        if (auto const& p = state.packages[i]; p.selectedMember)
+            place(p.manifest, p.memberProducts.empty() ? bin : bin / p.memberProducts);
+}
+
+bool place_products(const BuildContext& ctx) {
+    auto placed = mcpp::build::products::publish(ctx.projectRoot, ctx.outputDir, ctx.plan.state_dir());
+    if (!placed) mcpp::ui::error(placed.error());
+    return placed.has_value();
 }
 
 void record_build_dir(const PrepareState& state, const BuildPlan& plan, const std::filesystem::path& outputDir,

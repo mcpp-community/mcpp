@@ -337,7 +337,7 @@ gh workflow run bump-formula.yml -R mcpp-community/homebrew-mcpp
 | bump PR 里**所有** CI job 都红在 bootstrap，报 `package 'mcpp@X.Y.Z' not found` | 把 `xlings.toml` 的 bootstrap pin 一起 bump 了，CI 去装一个还没发布的版本 | 把 `xlings.toml` 回退到上一个已发布版本；不要修改运行时推导的 `MCPP_PIN` |
 | main 上**所有** workflow 都红在 bootstrap，报 `package 'mcpp@X.Y.Z' not found`，而该版本确实已发布并已合入索引 | pin 推得比索引指针稳定早；客户端读 CDN artifact 不读 git 树 | 等 `xim-index-pointers.json` 中 `xim` 的 `index_version` 等于索引 main 短 SHA 后重跑；不要改 pin |
 | `xlings install mcpp`（不带 `@版本`）装到**上一个**版本，而索引文件里明明有新版本 | 同一平台表里两个 `["latest"]` 键（手写索引 PR 追加而非替换），Lua 后写的赢 | 删掉陈旧的那行，使每个平台表只剩一个 `["latest"]`。**精确 pin 仍可用，所以 mcpp 自己的 CI 不会报这个** |
-| 自查 `--version` 显示旧版本，但源码已改 | `target/<triple>/<指纹>/` 的指纹随版本变，`ls \| head -1` 取到了上一次构建的目录 | 用 `ls -dt … \| head -1` 取最新构建 |
+| 自查 `--version` 显示旧版本，但源码已改 | `target/.build/<key>/` 的指纹随版本变，`ls \| head -1` 取到了上一次构建的目录 | 用 `ls -dt … \| head -1` 取最新构建 |
 | Smoke test 输出旧版本 | CI 缓存了旧的 sandbox/target | 删除 GitHub Actions cache 后重跑 |
 | e2e `01_help_and_version.sh` 挂 | 只改了 `mcpp.toml` 没改 `modules/versioning/src/version.cppm`（它把两者交叉比对） | 同步两处正在构建的版本；注意这个 e2e 只在部分分片里跑，可能表现为"只有某个平台红" |
 | xlings bootstrap 失败 | CI 自举用的 xlings 读不了索引的新版本（索引的客户端下限） | 前移 workflow 的 `XLINGS_VERSION` 到不低于索引下限的已发布 xlings，并与 `xlings.toml` 的 mcpp 一同核对 |

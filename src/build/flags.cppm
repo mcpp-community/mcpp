@@ -1600,7 +1600,10 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
         msvc_base = std::format(" {}", d.alwaysFlags);
         msvc_base += std::format(" {}", msvcAbiCrtWord);
     } else if (mcpp::toolchain::is_msvc_target(plan.toolchain)) {
-        msvc_base = std::format(" {}", msvcAbiCrtWord);
+        // For this ABI clang writes the time of the compile into the object, which
+        // link.exe reads when it links incrementally, as no link here does: two
+        // compiles of one unit gave two objects, and the cache kept both.
+        msvc_base = std::format(" {} -mno-incremental-linker-compatible", msvcAbiCrtWord);
     }
 
     // User link flags: `[build] ldflags`, the `link_flag` and `link_lib`
@@ -1717,8 +1720,9 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     // the C standard flag there (cl defaults are fine for the C entry TUs).
     //
     // `msvc_base` rides the GNU branch too: on the LLVM row it holds the CRT
-    // word (`-fms-runtime-lib=*`) and nothing else, since `d.alwaysFlags` is
-    // only ever set for the msvc dialect. Empty everywhere else, as before.
+    // word (`-fms-runtime-lib=*`) and the word against the time in the object,
+    // since `d.alwaysFlags` is only ever set for the msvc dialect. Empty
+    // everywhere else, as before.
     //
     // AFTER THE STANDARD, AS ON THE C++ LINE. `msvc_base` begins with its own
     // space and the standard's prefix does not: written before it, the two

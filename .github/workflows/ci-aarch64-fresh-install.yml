@@ -350,12 +350,12 @@ jobs:
             mkdir -p "$evidence/$(dirname "$relative")"
             cp "$binary" "$evidence/$relative"
             readelf -aW "$binary" > "$evidence/$relative.readelf.txt"
-          done < <(find target/aarch64-linux-gnu -type f -path '*/bin/unit' -print0)
+          done < <(find target/.build -type f -path '*/bin/unit' -print0)
           while IFS= read -r -d '' plan; do
             relative="${plan#target/}"
             mkdir -p "$evidence/$(dirname "$relative")"
             cp "$plan" "$evidence/$relative"
-          done < <(find target/aarch64-linux-gnu -type f -name build.ninja -print0)
+          done < <(find target/.build -type f -name build.ninja -print0)
       - name: GNU mcpp builds the LLVM path host helper (804 LLVM case only)
         env:
           MCPP: ${{ env.MCPP_NATIVE_GNU }}

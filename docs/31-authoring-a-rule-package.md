@@ -127,7 +127,18 @@ device_extensions = [".toy"]
 
 A rule that generates or checks rather than compiling a language declares no
 `device_extensions`; `08-build-rules` is that shape, and its consumer lists the
-package in `[build-dependencies]`.
+package in `[build-dependencies]`. With a `rule_module`, such a feature needs no
+`build.mcpp` in the project: the engine calls the module's `apply()` in every
+build that requests the feature, where it calls `compile()` of one that states
+extensions and finds sources with them (2026.12.28.1+). The official layouts
+(`layout-cargo`, `layout-xmake`) are of this kind.
+
+| the feature states | the engine calls | when |
+|---|---|---|
+| `rule_module` and `device_extensions` | `bool compile()` | the project has sources with those extensions |
+| `rule_module` alone | `bool apply()` | always |
+
+A project with a `build.mcpp` of its own calls the function itself.
 
 Device extensions are not in the default source glob. A consumer opts in by
 naming the files:

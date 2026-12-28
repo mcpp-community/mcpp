@@ -20,9 +20,9 @@ void build_ok(const e2e::outcome& r, std::string_view what) {
     expect(fatal(e2e::succeeded(r))) << what << "\n" << s::text(r);
 }
 
-// The first configuration directory `target/<triple>/<16 hex digits>`.
+// The first configuration directory `target/.build/<16 hex digits>`.
 fs::path config_dir(const fs::path& project) {
-    for (const auto& d : s::glob(project / "target", "*/*"))
+    for (const auto& d : s::glob(project / "target", ".build/*"))
         if (fs::is_directory(d) && std::regex_match(d.filename().string(), std::regex{"[0-9a-f]{16}"})) return d;
     return {};
 }
@@ -103,11 +103,7 @@ E2E directories{"directories", s::home_fixture, [] {
         expect(fatal(e2e::contains(out, "build_cache"))) << "refusal should name the record: " << out;
         build_ok(p.mcpp({"build"}), "build");
         build_ok(p.mcpp({"build", "--release"}), "build --release");
-        std::string triple_name;
-        for (const auto& e : fs::directory_iterator(p.at("target")))
-            if (!e.path().filename().string().starts_with(".") && (triple_name.empty() || e.path().filename().string() < triple_name)) triple_name = e.path().filename().string();
-        expect(fatal(!triple_name.empty())) << "no target/<triple>/ after build";
-        const auto triple = p.at("target") / triple_name;
+        const auto triple = p.at("target/.build");
         expect(fatal(shown(triple) == 2u)) << "expected 2 fingerprint dirs (dev+release)\n" << names(triple);
         s::project(triple / "deadbeefdeadbeef/bin", {{"leftover", "stale\n"}});
         set_time(triple / "deadbeefdeadbeef", year_2000());
@@ -297,7 +293,7 @@ E2E directories{"directories", s::home_fixture, [] {
         expect(fatal(inode(app.at("stage/libx.so")) == inode(app.at("stage/placed.so")))) << "an equal copy of a shared library was left a copy";
         // D
         std::string used;
-        for (const auto& u : s::glob(app.at("target"), "*/*/uses.list"))
+        for (const auto& u : s::glob(app.at("target"), ".build/*/uses.list"))
             for (const auto& l : s::file_lines_with(u, "out "))
                 if (used.empty() && l.starts_with("out ")) used = l.substr(4);
         expect(fatal(!used.empty())) << "the build names no generated-source directory";
@@ -385,7 +381,7 @@ E2E directories{"directories", s::home_fixture, [] {
         manifest("");
         auto r = app.mcpp({"build"});
         build_ok(r, "the dev build failed");
-        const auto dirs = s::glob(app.at("target"), "*/*");
+        const auto dirs = s::glob(app.at("target"), ".build/*");
         expect(fatal(!dirs.empty())) << "no build directory";
         const auto dir = dirs.front();
         expect(fatal(!s::find_files(dir / "obj", R"(main.*\.dwo)").empty())) << "the root's unit has no .dwo";
@@ -585,13 +581,13 @@ E2E directories{"directories", s::home_fixture, [] {
         const auto triple = config_dir(app.dir()).parent_path();
         auto r = app.mcpp({"clean", "--stale", "--dry-run"}, home);
         build_ok(r, "clean --stale failed");
-        expect(fatal(e2e::contains(s::text(r), "every fingerprint directory is recorded as current"))) << "the plain summary changed\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "every configuration is recorded as current"))) << "the plain summary changed\n" << s::text(r);
         const auto dead = triple / "deadbeefdeadbeef";
         s::project(dead, {{"build.ninja", "rule\n"}});
         r = app.mcpp({"clean", "--stale", "--dry-run"}, home);
         build_ok(r, "clean --stale failed");
         expect(fatal(s::has_line(s::text(r), "kept    .*deadbeefdeadbeef"))) << "the kept directory is not listed\n" << s::text(r);
-        expect(fatal(s::lacks(s::text(r), "every fingerprint directory is recorded as current"))) << "the summary still says every directory is current\n" << s::text(r);
+        expect(fatal(s::lacks(s::text(r), "every configuration is recorded as current"))) << "the summary still says every directory is current\n" << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "1 directory not in use kept, written within the last 3d"))) << "the summary does not say what was kept\n" << s::text(r);
         set_time(dead / "build.ninja", days_ago(2));
         set_time(dead, days_ago(2));

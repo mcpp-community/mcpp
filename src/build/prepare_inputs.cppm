@@ -410,9 +410,12 @@ const mcpp::manifest::TargetEntry*
 find_request_entry(const mcpp::manifest::Manifest& m, std::string_view request,
                    const std::optional<mcpp::toolchain::triple::Triple>& parsed);
 
-std::filesystem::path target_dir(const mcpp::toolchain::Toolchain& tc,
-                                 const mcpp::toolchain::Fingerprint& fp,
-                                 const std::filesystem::path& root);
+// The directory a configuration builds in (`exact`: named by the whole
+// fingerprint, `[build] reproducibility = "strict"`), and where its products
+// are placed, relative to the project's root.
+std::filesystem::path target_dir(const mcpp::toolchain::Fingerprint& fp,
+                                 const std::filesystem::path& root, bool exact);
+std::filesystem::path product_root(const mcpp::toolchain::Toolchain& tc, std::string_view profile);
 
 // The configuration's part of the build directory's name (workspace design
 // 2026-09-29 §3). A build directory is one configuration: the inputs every
@@ -437,6 +440,7 @@ std::string canonical_configuration_flags(const mcpp::manifest::Manifest& root,
 
 module :private;
 
+import mcpp.build.target_layout;
 import mcpp.diag;
 import mcpp.modgraph.graph;
 import mcpp.modgraph.scanner;
@@ -670,19 +674,25 @@ find_request_entry(const mcpp::manifest::Manifest& m, std::string_view request,
     return parsed ? find_target_entry(m, *parsed) : nullptr;
 }
 
-std::filesystem::path target_dir(const mcpp::toolchain::Toolchain& tc,
-                                 const mcpp::toolchain::Fingerprint& fp,
-                                 const std::filesystem::path& root)
+std::filesystem::path target_dir(const mcpp::toolchain::Fingerprint& fp,
+                                 const std::filesystem::path& root, bool exact)
 {
-    // Canonical triple names the output directory (D1: `target/
+    // Named by the configuration's lineage, which the commands compiled there
+    // name (2026-11-12 §17, W1) and which states the target; the evolving rest
+    // is recorded inside. Under the strict level, by the whole fingerprint: a
+    // directory then holds what one exact set of inputs made (design
+    // 2026-12-28 §2.6).
+    return mcpp::build::target_layout::configuration(root / "target", exact ? fp.hex : fp.lineage);
+}
+
+std::filesystem::path product_root(const mcpp::toolchain::Toolchain& tc, std::string_view profile) {
+    // The canonical triple names the products' directory (D1: `target/
     // x86_64-windows-gnu/`, not the GNU spelling the compiler reports via
     // -dumpmachine) — alias inputs land in the same directory. Triples
     // outside the language keep their raw spelling.
     auto triple = tc.targetTriple.empty() ? std::string{"unknown"} : tc.targetTriple;
     if (auto t = mcpp::toolchain::triple::parse(triple)) triple = t->str();
-    // Named by the configuration's lineage, which the commands compiled there
-    // name (2026-11-12 §17, W1); the evolving rest is recorded inside.
-    return root / "target" / triple / fp.lineage;
+    return mcpp::build::target_layout::products(triple, profile);
 }
 
 std::string canonical_configuration_flags(const mcpp::manifest::Manifest& root,

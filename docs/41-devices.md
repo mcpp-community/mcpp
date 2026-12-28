@@ -203,8 +203,8 @@ from its own directory: the `[runtime] deploy` and `deploy_files` entries, and
 the shared libraries the build links. One line per file:
 
 ```
-data/data.txt<TAB>/abs/project/target/<triple>/<fp>/bin/data/data.txt
-libfw.so<TAB>/abs/project/target/<triple>/<fp>/bin/libfw.so
+data/data.txt<TAB>/abs/project/target/.build/<key>/bin/data/data.txt
+libfw.so<TAB>/abs/project/target/.build/<key>/bin/libfw.so
 ```
 
 The first field is the destination relative to the artifact's directory, with

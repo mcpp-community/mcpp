@@ -289,7 +289,7 @@ xpm = { linux = { ["1.0.0"] = { url = "https://example.invalid/w.tar.gz", sha256
             expect(fatal(e2e::succeeded(r))) << "mcpp test --toolchain llvm@" << llvm << " failed\n" << s::text(r);
             expect(fatal(e2e::contains(s::text(r), "Resolved llvm@" + llvm))) << "the test build did not resolve llvm@" << llvm;
             bool compiles = false;
-            for (const auto& g : s::glob(p.at("target"), "*/*/build.ninja"))
+            for (const auto& g : s::glob(p.at("target"), ".build/*/build.ninja"))
                 compiles = compiles || s::read_file(g).contains(std::format("xim-x-llvm/{}/bin/clang++", llvm));
             expect(fatal(compiles)) << "no build graph compiles with the llvm payload's clang++";
         } else {

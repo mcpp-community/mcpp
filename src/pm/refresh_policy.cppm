@@ -46,6 +46,11 @@ struct RefreshPolicy {
 
 struct RefreshDecision {
     bool          shouldRefresh = false;
+    // Whether the question is worth asking once more after `apply`: the index was refreshed for
+    // it, or another process refreshed it since this command began. A refresh renames the new
+    // tree into place and removes the old one, so what missed may have read the copy that went,
+    // or the part of it that was left.
+    bool          askAgain      = false;
     RefreshReason reason        = RefreshReason::None;
     std::string   subject;      // "mcpplibs:fmt@^1.3" — for logs and errors
 };
@@ -155,13 +160,14 @@ RefreshDecision decide_for_miss(const RefreshPolicy&     policy,
     // buy two multi-repo syncs, for the same reason a build with two missing
     // packages does not.
     auto status = mcpp::provider::open(env)->default_index_status(policy.debounceSeconds);
-    if (status.present && status.ageSeconds >= 0
-        && status.ageSeconds < policy.debounceSeconds) {
+    if (status.present && status.age && status.ageSeconds() < policy.debounceSeconds) {
         d.reason = RefreshReason::SuppressedDebounce;
+        d.askAgain = !g_refreshed_this_process
+            && *status.age <= std::chrono::steady_clock::now() - mcpp::ui::command_start();
         return d;
     }
     d.reason = status.present ? why : RefreshReason::IndexAbsent;
-    d.shouldRefresh = true;
+    d.shouldRefresh = d.askAgain = true;
     return d;
 }
 
@@ -221,8 +227,8 @@ std::string staleness_note(const mcpp::provider::Location& env) {
     auto st = mcpp::provider::open(env)->default_index_status(0);
     if (!st.present) return "no local package index";
     return st.rev
-        ? std::format("local index {} ({})", *st.rev, age_phrase(st.ageSeconds))
-        : std::format("local index {}", age_phrase(st.ageSeconds));
+        ? std::format("local index {} ({})", *st.rev, age_phrase(st.ageSeconds()))
+        : std::format("local index {}", age_phrase(st.ageSeconds()));
 }
 
 } // namespace mcpp::pm

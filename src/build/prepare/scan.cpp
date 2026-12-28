@@ -79,14 +79,31 @@ static bool searches_for_resources(const mcpp::toolchain::Toolchain& tc) {
 // One entry today: a private module fragment as a unit of its own. A fragment
 // the entry leaves as written is said once where the compiler does not build
 // one at all, since the error that follows is the compiler's.
-static void build_private_fragments_as_units(PrepareState& state,
-                                             const std::vector<mcpp::modgraph::PackageRoot>& packages) {
-    namespace fs = std::filesystem;
-    namespace source = mcpp::buildopt::source;
-    const auto policy = source::private_fragment_policy(*state.m, [](std::string_view bad) {
+//
+// `answers`: of a source whose imports stand inside a condition, what the
+// compiler said of each of the two units (scan_as_compiled, mcpp#1151). The
+// text of the units is read as any source's is, and does not have it.
+struct FragmentAnswer { mcpp::modgraph::SourceUnit interfaceUnit, implementation; };
+using FragmentAnswers = std::map<std::filesystem::path, FragmentAnswer>;
+
+static mcpp::buildopt::source::Fragment fragment_policy(const PrepareState& state) {
+    return mcpp::buildopt::source::private_fragment_policy(*state.m, [](std::string_view bad) {
         mcpp::diag::warning("build", std::format(
             "ignoring invalid private_fragment '{}' (expected \"unit\", \"conservative\" or \"as-written\")", bad));
     });
+}
+
+static std::string text_of(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    return mcpp::libs::contents(in);
+}
+
+static void build_private_fragments_as_units(PrepareState& state,
+                                             const std::vector<mcpp::modgraph::PackageRoot>& packages,
+                                             const FragmentAnswers& answers) {
+    namespace fs = std::filesystem;
+    namespace source = mcpp::buildopt::source;
+    const auto policy = fragment_policy(state);
     if (policy == source::Fragment::AsWritten) return;
     auto& units = state.scan.graph.units;
     const auto count = units.size();
@@ -94,11 +111,7 @@ static void build_private_fragments_as_units(PrepareState& state,
     for (std::size_t i = 0; i < count; ++i) {
         if (!units[i].provides || units[i].scanOverridden) continue;
         const auto written = units[i].path;
-        std::string text;
-        {
-            std::ifstream in(written, std::ios::binary);
-            text = mcpp::libs::contents(in);
-        }
+        const auto text = text_of(written);
         if (text.find("private") == std::string::npos) continue;
         auto split = source::private_fragment(text, written.generic_string(), policy == source::Fragment::Conservative);
         if (!split) continue;
@@ -139,12 +152,7 @@ static void build_private_fragments_as_units(PrepareState& state,
         const auto interfaceFile = dir / written.filename();
         const auto implementationFile = dir / (written.stem().string() + ".private.cpp");
         auto write = [](const fs::path& file, const std::string& want) {
-            std::string have;
-            {
-                std::ifstream in(file, std::ios::binary);
-                have = mcpp::libs::contents(in);
-            }
-            if (have == want && fs::exists(file)) return true;
+            if (text_of(file) == want && fs::exists(file)) return true;
             std::error_code ec;
             fs::create_directories(file.parent_path(), ec);
             std::ofstream out(file, std::ios::binary | std::ios::trunc);
@@ -160,6 +168,10 @@ static void build_private_fragments_as_units(PrepareState& state,
         if (!interfaceUnit || !implementation) {
             mcpp::log::verbose("build", std::format("{}: the units of the private module fragment do not scan; built as written", written.string()));
             continue;
+        }
+        if (const auto a = answers.find(written); a != answers.end()) {
+            mcpp::modgraph::take_answer(*interfaceUnit, a->second.interfaceUnit);
+            mcpp::modgraph::take_answer(*implementation, a->second.implementation);
         }
         auto carry = [&](mcpp::modgraph::SourceUnit& to, const fs::path& relPath) {
             auto const& from = units[i];
@@ -246,6 +258,59 @@ compiler_scan(PrepareState& state, const std::vector<mcpp::modgraph::PackageRoot
     mcpp::log::info("scan", std::format("{}: imports read by the compiler's scan ({} module(s))",
                                         u.path.generic_string(), scanned->requires_.size()));
     return scanned;
+}
+
+// A UNIT IS ASKED OF THE COMPILER AS IT IS COMPILED (mcpp#1151). A source with a
+// private module fragment is compiled as two units (above), and GCC refuses it
+// as written; so each of the two is asked, from a directory of this process.
+// The source itself has the declaration of the interface unit and the imports
+// of both, and what the fragment alone imports is said apart, as the text
+// scanner says it: a description keeps the source as its unit.
+static std::expected<mcpp::modgraph::SourceUnit, std::string>
+scan_as_compiled(PrepareState& state, const std::vector<mcpp::modgraph::PackageRoot>& packages,
+                 const mcpp::modgraph::SourceUnit& u, FragmentAnswers& answers) {
+    namespace fs = std::filesystem;
+    namespace source = mcpp::buildopt::source;
+    const auto policy = fragment_policy(state);
+    const auto text = policy == source::Fragment::AsWritten ? std::string{} : text_of(u.path);
+    if (text.find("private") == std::string::npos) return compiler_scan(state, packages, u);
+    const auto split = source::private_fragment(text, u.path.generic_string(), policy == source::Fragment::Conservative);
+    if (!split || !*split) return compiler_scan(state, packages, u);
+
+    static const auto work = fs::temp_directory_path() / std::format("mcpp-fragment-{:x}", std::random_device{}());
+    const auto dir = work / std::to_string(answers.size());
+    const auto ask = [&](const fs::path& name, const std::string& unitText)
+        -> std::expected<mcpp::modgraph::SourceUnit, std::string> {
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        auto unit = u;
+        unit.path = dir / name;
+        if (std::ofstream out(unit.path, std::ios::binary | std::ios::trunc); !(out << unitText).flush())
+            return std::unexpected(std::format("cannot write {}", unit.path.string()));
+        unit.localIncludeDirs.insert(unit.localIncludeDirs.begin(), u.path.parent_path());
+        return compiler_scan(state, packages, unit);
+    };
+    auto interfaceUnit = ask(u.path.filename(), (*split)->interfaceUnit);
+    auto implementation = interfaceUnit ? ask(u.path.stem().string() + ".private.cpp", (*split)->implementation)
+                                        : interfaceUnit;
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    if (!interfaceUnit) return interfaceUnit;
+    if (!implementation) return implementation;
+
+    auto both = *interfaceUnit;
+    const auto has = [](auto const& list, const mcpp::modgraph::ModuleId& id) {
+        return std::ranges::any_of(list, [&](auto const& e) { return e.logicalName == id.logicalName; });
+    };
+    both.fragmentImports.clear();
+    for (auto const& r : implementation->requires_) {
+        if (both.provides && r.logicalName == both.provides->logicalName) continue;   // its own interface
+        if (has(both.requires_, r)) continue;
+        both.requires_.push_back(r);
+        both.fragmentImports.push_back(r);
+    }
+    answers[u.path] = {std::move(*interfaceUnit), std::move(*implementation)};
+    return both;
 }
 
 static std::expected<bool, std::string> step11_scan_sources(PrepareState& state) {
@@ -434,6 +499,7 @@ static std::expected<bool, std::string> step11_scan_sources(PrepareState& state)
         }
     }
 
+    FragmentAnswers fragmentAnswers;
     state.scan = [&] {
         if (mcpp::invocation::get("MCPP_SCANNER") == "p1689") {
             auto tmp = std::filesystem::temp_directory_path()
@@ -444,7 +510,7 @@ static std::expected<bool, std::string> step11_scan_sources(PrepareState& state)
         }
         return mcpp::modgraph::scan_packages(scannedPackages, closures,
                                              [&](const mcpp::modgraph::SourceUnit& u) {
-            return compiler_scan(state, scannedPackages, u);
+            return scan_as_compiled(state, scannedPackages, u, fragmentAnswers);
         });
     }();
     // A `sources` entry that names a file which is not there (#938) stops a
@@ -465,7 +531,7 @@ static std::expected<bool, std::string> step11_scan_sources(PrepareState& state)
     for (auto& w : state.scan.warnings) {
         mcpp::diag::warning("modgraph/scan", w.format());
     }
-    build_private_fragments_as_units(state, scannedPackages);
+    build_private_fragments_as_units(state, scannedPackages, fragmentAnswers);
 
     state.report = mcpp::modgraph::validate(state.scan.graph, *state.m, *state.root);
     for (auto& w : state.report.warnings) {

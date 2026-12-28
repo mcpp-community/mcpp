@@ -22,6 +22,33 @@
 
 下面每一段输出，都由本章所对应版本的 mcpp 实际产生。
 
+## 构建产物与中间文件的位置（2026.12.28.1+）
+
+| 路径 | 内容 | 变化的依据 |
+|---|---|---|
+| `target/<目标>/<profile>/bin/` | 产物：程序与库，以及构建放在它们旁边的文件；工作空间成员的产物在 `bin/<成员>/` | 只随所请求的目标与 profile |
+| `target/.build/<键>/` | 引擎自己的：目标文件、模块接口、构建图、记录；每个配置一个目录 | 工具链、选项、feature、版本 |
+| `target/dist/` | `mcpp pack` 的结果 | 包 |
+
+```
+$ mcpp build --release
+    Finished release [optimized] in 1.42s → target/x86_64-linux-gnu/release/bin/hello
+```
+
+脚本、调试器配置与 CI 步骤中应写第一个路径：更换编译器、修改选项或升级 mcpp 都不移动它，它总是该目标与该 profile 最近一次
+构建的结果。本机构建同样写出目标。文件在构建成功之后放置，失败的构建保留之前的一份；不再由任何目标产生的产物被移除。
+`mcpp run` 启动的是同一个程序，机器可读的记录写出这个路径（`productPath`，见 [50](50-machine-output.md)）。为先前版本写的
+`target/*/*/bin/hello` 照旧找到它，并且现在每个 profile 只有一个文件，而不是每个曾经构建过的配置各有一个。
+
+`target/.build/` 不是接口：其中的名字与布局可以随任何一次发布改变。编辑器或工具所需要的内容，包括编译数据库，在最近一次构建的
+记录中（`target/.last-result.json`）。
+
+需要把产物放到别处的工程，在构建程序中写一行（[30](30-build-mcpp.md)，`place_products`）；Cargo 与 xmake 的目录是插件，即
+`mcpp.plugins` 的特性 `layout-cargo` 或 `layout-xmake`。
+
+从先前版本升级后的第一次构建，把目标名字旁边的目录移到 `target/.build/`，并把构建图的每一步执行一次；输入没有变化的单元取自
+构建缓存。
+
 ## 回收磁盘而不触发重编
 
 有两个存储会增长，增长的原因不同，各由一条命令清空。把两者弄混，代价是一次
@@ -29,11 +56,13 @@
 
 | 存储 | 作用域 | 增长时机 | 清空方式 |
 |---|---|---|---|
-| `target/<三元组>/<指纹>/`、`target/.build-mcpp/{out,host}/` | 单个工程 | 一个配置指纹变化，开出一个新目录；构建程序的输出与构建程序按配置保存 | `mcpp clean`、`mcpp clean --stale` |
+| `target/.build/<key>/`、`target/.build-mcpp/{out,host}/` | 单个工程 | 一个配置指纹变化，开出一个新目录；构建程序的输出与构建程序按配置保存 | `mcpp clean`、`mcpp clean --stale` |
 | 构建缓存（`mcpp cache dir`） | 整台机器 | 任何工程编译一个依赖、一个 `std` 模块，或构建一个 host 工具，或编译其构建程序 import 的 `mcpp` 模块 | 构建后回收 `[cache] unused_days` 内未使用的条目；`mcpp cache gc`、`mcpp cache prune`、`mcpp cache clean` |
 | 规划的工作目录（`<home>/cache/{build-database,pack-formats,publish-plan}/`） | 整台机器，每个工程一个 | `mcpp emit build-database`、`mcpp pack --list-formats` 或 `mcpp publish` 规划一个工程 | 与构建缓存的条目一同按最后使用时间回收；`mcpp cache clean --all` |
 
-`mcpp clean` 整个删掉 `target/`，下次构建重编一切。`mcpp clean --stale`
+`mcpp clean` 整个删掉 `target/`，以及放到工程别处的产物，下次构建重编一切。`mcpp clean --keep-latest` 对每个目标与
+profile 只留最近一次构建使用的配置，删除其余的（2026.12.28.1+）；`[build] reproducibility = "relaxed"` 在每次构建后都这样做
+（[04](04-mcpp-toml.md)）。`mcpp clean --stale`
 只删已无构建记录使用的指纹目录，在用的配置保留。每个配置目录在 `uses.list` 中
 写明它使用的生成源码目录（`.build-mcpp/out/<hash>`）与构建程序组
 （`.build-mcpp/host/<group>`）；`--stale` 同时删除保留的配置都未写明的这两类目录
@@ -48,7 +77,7 @@
 
 ```
 $ mcpp clean --stale --dry-run
-would remove target/x86_64-linux-gnu/0123456789abcdef  (0.0 B)
+would remove target/.build/0123456789abcdef  (0.0 B)
 Would remove 1 directory (0.0 B)
 ```
 
@@ -81,15 +110,17 @@ key               kind          size       last used  package
 9234eed9ef786c13  std          0.0 B          2d ago  std  (incomplete)
 ```
 
-`mcpp cache gc` 要求给出 `--max-size`、`--older-than` 或两者，驱逐包条目与
-host 工具条目。一份 `std` BMI 被机器上每个工程共享，实现以"重建它是用大量时间
-换少量磁盘"为由，把它排除在按体积驱逐之外。`mcpp cache clean --std` 仍是
-显式移除它的做法。随后它请它构建过的 host 工具中最新的 `okrun` 回收运行器自己的
+`mcpp cache gc` 立即进行构建每天进行一次的回收，按 config.toml 的限度（`[cache] unused_days` 与 `max_size`，见
+[25](25-home-indices-and-store.md)），或按 `--max-size`、`--older-than` 或两者（2026.12.28.1+；此前必须给出其一）。按大小
+回收时，最久未使用的条目先移除。一份 `std` BMI 被机器上每个工程共享，重建它是用大量时间换少量磁盘，因此不按大小回收；
+`mcpp cache clean --std` 是显式移除它的做法。`mcpp cache stats` 按种类给出缓存的内容与实际占用，`mcpp cache info <名字或键>`
+给出任一种类的一个条目：键的来源、与其他条目共享的部分、何时被回收。`gc` 随后请它构建过的 host 工具中最新的 `okrun` 回收运行器自己的
 缓存（`okrun cache gc`）：ok 映像为其他开机准备的副本与快照（openkal-image 0.4，
 2026.11.3.1+）。
 
 构建成功后，每天至多一次，移除 `[cache] unused_days` 天（config.toml；默认 30，
-`0` 关闭）内没有构建使用过的条目，包、host 工具与 `std` 均在其列；命中即记为使用。
+`0` 关闭）内没有构建使用过的条目，包、host 工具与 `std` 均在其列；随后，缓存占用超过 `[cache] max_size`（默认 50 GiB，
+`0` 关闭；2026.12.28.1+）时，移除最久未使用的条目。命中即记为使用。
 `path` host 工具或 `path` 依赖的条目记录使用它的每一棵源树，每棵树是条目 `users/` 下的一个文件（2026.11.27.1+）。
 源树变化时，写入或命中其新内容条目的构建从同一个包在先前摘要下的条目中撤下该树，并删除记录为空的条目；另一棵树仍在使用的
 条目保留（host 工具 2026.10.31.3+，依赖与内容摘要 2026.11.19.1+，使用者记录 2026.11.27.1+）。更早的 mcpp 写下的
@@ -237,7 +268,7 @@ dependency graph:
 `mcpp why compat` 列出每次使用弃用读法的位置与移除它的版本（51 —— 支持的版本）。
 `mcpp why features` 列出每个包声明的 feature 与本次构建激活的 feature（2026.11.21.1+；docs/06）。
 
-同一张图记录在 `target/<triple>/<fp>/resolution.json` 的 `graph` 下，
+同一张图记录在 `target/.build/<key>/resolution.json` 的 `graph` 下，
 每个包一条，根在最前：`package`（规范身份、命名空间、名字、版本、来源）、
 `root`、`requested_by`(`requester`、`key`、`table`)、`manifest_dir`（包根）、`features`
 （本次构建激活的 feature）与 `feature_list`（包声明的 feature，2026.11.21.1+），对库还有 `link`
@@ -347,7 +378,7 @@ $ mcpp build
 - **来源配色**：在终端上，名字的颜色表示来源。官方索引为青色，其他索引为品红，git 仓库为蓝色，项目自身的包为默认色。
 - **构建程序**：构建程序在运行或失败时有一行，并给出耗时。结果被复用的构建程序只在 `--verbose` 下有行。
 - **失败**：失败的步骤在失败时即报告：先写 `error: build failed in <包>`，再写它的诊断信息；与此同时 ninja 等待仍在运行的步骤。
-- **Finished**：`Finished` 给出配置档和整个命令的耗时，构建有无事可做都一样。命令耗时达到一分钟时，还说明时间的构成；若某一步骤占构建时间的四分之一以上，则给出该步骤：编译步骤给出其源文件（相对于所在包），动作给出其标签。
+- **Finished**：`Finished` 给出配置档和整个命令的耗时，构建有无事可做都一样，并在 ` → ` 之后给出产物的位置：一个产物时为该文件，多个时为其目录与个数（2026.12.28.1+）。命令耗时达到一分钟时，还说明时间的构成；若某一步骤占构建时间的四分之一以上，则给出该步骤：编译步骤给出其源文件（相对于所在包），动作给出其标签。
 
 在终端上，输出下方画一行状态行，并原地更新：
 

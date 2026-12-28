@@ -242,6 +242,10 @@ void note_sources(const std::filesystem::path& buildDir);
 // `finish_deferred` writes it.
 void defer_finished();
 void finish_deferred();
+// The products a build placed, relative to the project's root: `Finished`
+// names the one, or the directory and the number of several, across the
+// configurations of a command.
+void note_products(std::span<const std::filesystem::path> products);
 
 // One build directory's ninja runs within this command.
 // WHAT A NINJA PASS IS FOR, AND WHETHER ITS STEPS ARE COUNTED (build wall-time
@@ -813,6 +817,7 @@ struct Report {
     bool stoppingTold = false;     // the steps it waits for were written (mcpp#1094)
     bool deferred = false;
     std::optional<std::pair<std::string, std::string>> deferredFinish;
+    std::set<std::filesystem::path> products;      // what the command placed
     // `Finished` was written: a command states it once.
     bool finishedWritten = false;
     // Non-default sources by class, in the order first noted (mcpp#755).
@@ -1503,6 +1508,26 @@ void finish_deferred() {
     if (f) finished(f->first, f->second);
 }
 
+void note_products(std::span<const std::filesystem::path> products) {
+    auto& r = report();
+    std::lock_guard lock(r.m);
+    r.products.insert(products.begin(), products.end());
+}
+
+namespace {
+// `target/x86_64-linux-gnu/dev/bin/app`, or the directory several products
+// share, with their number.
+std::string products_named(const std::set<std::filesystem::path>& products) {
+    if (products.empty()) return {};
+    const auto spelled = [](const std::filesystem::path& p) { return mcpplibs::os::fs::generic_utf8(p); };
+    if (products.size() == 1) return spelled(*products.begin());
+    auto common = products.begin()->parent_path();
+    for (auto const& p : products)
+        while (!common.empty() && !mcpplibs::os::fs::within(p, common)) common = common.parent_path();
+    return std::format("{}/ ({} products)", common.empty() ? std::string(".") : spelled(common), products.size());
+}
+} // namespace
+
 void note_sources(const std::filesystem::path& buildDir) {
     std::ifstream f(buildDir / "sources.summary", std::ios::binary);
     std::string line;
@@ -1598,13 +1623,14 @@ void finished(std::string_view profile, std::string_view descriptor) {
     }
     // `Finished` ends the report: the region is erased before it, and not
     // drawn again below it.
-    std::string played;
+    std::string played, where;
     {
         std::lock_guard lock(r.m);
+        where = products_named(r.products);
         if (r.game) played = std::format("{} · best {}", r.gameName, r.game->best());
     }
     close();
-    mcpp::ui::finished(profile, ms(total), descriptor, detail);
+    mcpp::ui::finished(profile, ms(total), descriptor, detail, where);
     if (!played.empty()) mcpp::ui::line(mcpp::ui::step_line("Played", played, 0, ""));
 }
 

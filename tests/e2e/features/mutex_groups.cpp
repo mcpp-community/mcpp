@@ -1411,7 +1411,7 @@ int main() {
         expect(run.started && run.status == 0)
             << "target/build winners' feature-deps crossed instances (status " << run.status << ")";
 
-        const auto jsons = s::glob(app.at("target"), "*/*/resolution.json");
+        const auto jsons = s::glob(app.at("target"), ".build/*/resolution.json");
         expect(fatal(!jsons.empty())) << "no target resolution.json";
         const auto doc = s::json_file(jsons.front());
         bool sawTarget = false, sawBuild = false;

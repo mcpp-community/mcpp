@@ -32,7 +32,7 @@ cd "$t"
 
 out=$("$MCPP" build --target x86_64-windows-gnu --toolchain "llvm@${LLVM_VERSION}" 2>&1) || fail "the paired build failed" "$out"
 grep -q "Pairs clang .* with the gcc@.* payload of x86_64-windows-gnu (mingw)" <<<"$out" || fail "the pairing is not reported" "$out"
-ninja=$(find target/x86_64-windows-gnu -name build.ninja | head -1)
+ninja=$(find target/.build -name build.ninja | head -1)
 cxx=$(grep '^cxxflags' "$ninja")
 grep -q -- "--sysroot=.*mingw-cross-gcc" <<<"$cxx" && grep -q -- "-stdlib=libstdc++" <<<"$cxx" \
     || fail "the compile line does not name the payload and libstdc++" "$cxx"

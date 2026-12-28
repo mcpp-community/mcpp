@@ -249,7 +249,7 @@ Run it only in a trusted workspace. The process exit code and the resulting
 human-readable.
 
 Each configuration's database is written at
-`target/<triple>/<fingerprint>/compile_commands.json` — the directory the
+`target/.build/<key>/compile_commands.json` — the directory the
 toolchain, target, profile and features together name, and the directory the
 compiler actually runs in. Every command that plans in that configuration
 (`build`, `test`, `run`, `--configure-only`) merges its fresh plan into that
@@ -295,7 +295,7 @@ and the rules in [SPEC-005](specs/build-database.md).
 ```bash
 mcpp build              # incremental build
 mcpp clean              # clean target/
-mcpp clean --stale      # drop only target/<triple>/<fingerprint>/ dirs no build still uses
+mcpp clean --stale      # drop only target/.build/<key>/ dirs no build still uses
                         # (--dry-run lists and deletes nothing; --older-than 3d keeps newer unrecorded ones)
 mcpp clean --report     # where target/ holds its bytes, per configuration and area
 mcpp test               # compile and run tests/**/*.cpp — one binary per file,
@@ -362,6 +362,6 @@ For the differences between the four modes and their artifact layouts, see [10 �
   (templates are distributed with the package; omit `:docking` for its declared
   default/sole template, or run `mcpp new --list-templates ocornut.imgui@1.92.8`).
 - Explaining default decisions: `mcpp why [toolchain|runtime|deps]`; host capability checkup: `mcpp self doctor`;
-  machine-readable resolution manifest: the build artifact `target/<triple>/<fp>/resolution.json`.
+  machine-readable resolution manifest: the build artifact `target/.build/<key>/resolution.json`.
 - Offline operation: `mcpp --offline` or `MCPP_OFFLINE=1` prevents index refreshes, downloads, and toolchain installation. In a home that has never been used it also skips the first-use sandbox bootstrap (index clone, ninja, patchelf), announces the skip once, and leaves the home un-bootstrapped; commands that need those tools report it.
 

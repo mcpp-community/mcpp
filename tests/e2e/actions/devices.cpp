@@ -224,7 +224,7 @@ int main() {
         p.mcpp({"build", "--no-accel"});
         expect(eq(variant({"--no-accel"}), std::string{"WIDGET=0"})) << "--no-accel after a plain build is not the CPU variant";
         std::size_t by_default = 0, by_override = 0;
-        for (const auto& nj : s::glob(p.at("target"), "*/*/build.ninja")) {
+        for (const auto& nj : s::glob(p.at("target"), ".build/*/build.ninja")) {
             const auto text = s::read_file(nj);
             by_default += s::has_line(text, "^# mcpp:graph=normal;schedule=[a-z-]*;accel=default") ? 1 : 0;
             by_override += s::has_line(text, "^# mcpp:graph=normal;schedule=[a-z-]*;accel=override") ? 1 : 0;

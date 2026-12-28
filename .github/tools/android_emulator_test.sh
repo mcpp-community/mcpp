@@ -103,7 +103,7 @@ case "$mode" in
                 echo "FAIL: $prog needs libc++_shared.so"
                 exit 1
             fi
-        done < <(find target -type f \( -name runs -o -name reads_relative \) -path '*/bin/*')
+        done < <(find target -type f \( -name runs -o -name reads_relative \) -path '*/bin/*' -not -path 'target/.build/*')
         [ "$found" -ge 2 ] || { echo "FAIL: expected two test programs, found $found"; exit 1; }
         echo "prebuild: $found test programs, none needs libc++_shared.so"
         ;;

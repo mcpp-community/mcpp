@@ -239,7 +239,7 @@ int main() {
                       {"src/main.cpp", "import tags.lib;\nint main() { return tag_value() == 7 ? 0 : 1; }\n"}});
         auto r = p.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        const auto ninja = first(p.at("target"), "*/*/build.ninja");
+        const auto ninja = first(p.at("target"), ".build/*/build.ninja");
         expect(fatal(ninja.has_value())) << "FAIL: no build.ninja";
         const auto graph = s::read_file(*ninja);
         const auto bin_edge = s::lines_with(with_following(graph, "^build bin/tagbin *: *cxx_link", 4), "unit_ldflags");
@@ -262,7 +262,7 @@ int main() {
         const auto bin_tag = read_tag(*bin), lib_tag = read_tag(*lib);
         expect(fatal(bin_tag == "executable RPATH")) << "FAIL: executable must carry DT_RPATH, got: " << bin_tag;
         expect(fatal(lib_tag == "shared_library RUNPATH" || lib_tag == "shared_library NONE")) << "FAIL: shared library came out as " << lib_tag;
-        const auto res = first(p.at("target"), "*/*/resolution.json");
+        const auto res = first(p.at("target"), ".build/*/resolution.json");
         expect(fatal(res.has_value())) << "FAIL: no resolution.json";
         const auto record = s::read_file(*res);
         expect(fatal(e2e::contains(record, "\"loader_tags\""))) << "FAIL: resolution.json records no loader_tags — rule E did not run";
@@ -321,7 +321,7 @@ int main() {
         s::project probe(tmp / "probe", {{"mcpp.toml", "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "int main() { return 0; }\n"}});
         r = probe.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        const auto res = first(probe.at("target"), "*/*/resolution.json");
+        const auto res = first(probe.at("target"), ".build/*/resolution.json");
         expect(fatal(res.has_value())) << "no resolution.json";
         const auto doc = s::json_file(*res);
         std::vector<std::string> farms, payloads;

@@ -482,6 +482,8 @@ std::vector<std::string> screen_of(std::string_view bytes);
 // The configuration directories below `target`: those that hold a `build.ninja` of their own,
 // outside the build programs' tree (`.build-mcpp`) and the plans' directories, sorted.
 std::vector<fs::path> configuration_dirs(const fs::path& target);
+// Those of builds for `triple`: their products stand under `<target>/<triple>/`.
+std::vector<fs::path> configuration_dirs(const fs::path& target, std::string_view triple);
 
 // What builds did, from the file MCPP_BUILD_RECORD names (SPEC-017 B4): each compile edge that
 // ran a compiler, as `<package> <output>`, and the units the cache served each package. An edge

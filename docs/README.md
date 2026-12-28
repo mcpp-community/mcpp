@@ -29,7 +29,7 @@ anything a reader needs is written here or in a specification instead.
 | write a program | [01](01-getting-started.md), [04](04-mcpp-toml.md) §1 | [`01-hello`](../examples/01-hello/), [`02-with-deps`](../examples/02-with-deps/) |
 | write a library others import | [11](11-publishing-a-library.md), [06](06-features-and-capabilities.md), [04](04-mcpp-toml.md) §2.4 | [`04-workspace`](../examples/04-workspace/), [`11-features`](../examples/11-features/) |
 | publish it | [10](10-pack-and-release.md), [11](11-publishing-a-library.md), [12](12-binary-distribution.md) | [`03-pack-static`](../examples/03-pack-static/), [`05-lib-distribution`](../examples/05-lib-distribution/) |
-| build for another machine | [21](21-the-target-triple.md), [24](24-openkal-cross.md), [35](35-platforms.md), [40](40-baremetal.md) | [`06-openkal-cross`](../examples/06-openkal-cross/), `mcpp new … --template riscv-virt-rt` |
+| build for another machine | [21](21-the-target-triple.md), [24](24-openkal-cross.md), [27](27-one-binary-on-every-system.md), [35](35-platforms.md), [40](40-baremetal.md) | [`06-openkal-cross`](../examples/06-openkal-cross/), `mcpp new … --template riscv-virt-rt` |
 | use a GPU or an accelerator | [42](42-heterogeneous-builds.md), [41](41-devices.md) | [`09-heterogeneous`](../examples/09-heterogeneous/), starting at [`boundary/`](../examples/09-heterogeneous/boundary/) |
 | add a rule, a language or a generator | [31](31-authoring-a-rule-package.md), [30](30-build-mcpp.md) | [`08-build-rules`](../examples/08-build-rules/), [`12-a-new-device-language`](../examples/12-a-new-device-language/) |
 | add a package to the index | [11](11-publishing-a-library.md), [SPEC-001](specs/package-identity.md) | [09](09-commands-by-scenario.md) — the publishing scenarios |
@@ -87,6 +87,7 @@ Within a part the order is a reading order, not an alphabet.
 - [24 — Cross-Compilation Over openkal](24-openkal-cross.md)
 - [25 — The Home, Its Indices and Its Store](25-home-indices-and-store.md)
 - [26 — Build Optimizations](26-build-optimizations.md) — what mcpp does beyond the standard build, what is on, and its parameters
+- [27 — One Binary On Every System](27-one-binary-on-every-system.md) — one image for Linux, macOS and Windows, and when it is not the answer
 
 ### 3x — Extending mcpp and its ecosystem
 

@@ -230,7 +230,7 @@ E2E extensions_own_home{"extensions-own-home", s::home_fixture, [] {
         // The build directory is named by the configuration's lineage (`Lineage:`), not by the
         // whole fingerprint (2026.11.13.1).
         const auto lineage = printed(p, "Lineage");
-        const auto graphs = s::glob(p.at("target"), std::format("*/{}/build.ninja", lineage));
+        const auto graphs = s::glob(p.at("target"), std::format(".build/{}/build.ninja", lineage));
         expect(fatal(!graphs.empty() && e2e::matches(s::read_file(graphs.front()), R"(gshape\.extra)")))
             << "the .ccm named by module_extensions is not a module interface of the graph (lineage " << lineage << ")";
 

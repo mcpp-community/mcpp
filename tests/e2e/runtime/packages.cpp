@@ -43,14 +43,6 @@ std::optional<fs::path> named_within(const fs::path& root, std::string_view name
     return found.front();
 }
 
-// `ls -d <root>/*/*/`: the directories two levels below `root`.
-std::vector<fs::path> build_dirs(const fs::path& root) {
-    std::vector<fs::path> out;
-    for (auto& d : s::glob(root, "*/*"))
-        if (fs::is_directory(d)) out.push_back(d);
-    return out;
-}
-
 // The entries of a directory whose name starts with `prefix` (`find <dir> -maxdepth 1 -name '<prefix>*'`).
 std::optional<fs::path> entry_starting(const fs::path& dir, std::string_view prefix) {
     std::error_code ec;
@@ -198,11 +190,9 @@ int main() {
         // 1
         auto r = app.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        auto dirs = build_dirs(app.at("target"));
+        auto dirs = s::configuration_dirs(app.at("target"));
         expect(fatal(!dirs.empty())) << "FAIL: could not locate the fingerprint directory";
         const auto static_fp = dirs.front().filename();
-        const auto triples = s::glob(app.at("target"), "*");
-        expect(fatal(triples.empty() || static_fp != triples.front().filename())) << "FAIL: could not locate the fingerprint directory";
         expect(fatal(dirs.size() == 1u)) << "FAIL: expected exactly one build dir, got " << dirs.size();
         const auto bin = s::find_file(app.at("target"), "app");
         expect(fatal(bin.has_value())) << "no executable: " << s::text(r);
@@ -234,7 +224,7 @@ int main() {
         run = s::run(*sbin);
         expect(fatal(s::has_line(run.out, "^42$"))) << "FAIL: the shared build does not run";
         // 3
-        dirs = build_dirs(app.at("target"));
+        dirs = s::configuration_dirs(app.at("target"));
         expect(fatal(dirs.size() == 2u)) << "FAIL: expected two build directories (static + shared), got " << dirs.size();
         fs::path shared_fp;
         for (const auto& d : dirs)
@@ -471,7 +461,7 @@ int main() {
             app.write("src/main.cpp", std::string(body) + "\n");
         };
         auto first_dir = [&] {
-            const auto dirs = build_dirs(app.at("target"));
+            const auto dirs = s::configuration_dirs(app.at("target"));
             expect(fatal(!dirs.empty())) << "no build directory";
             return dirs.front();
         };

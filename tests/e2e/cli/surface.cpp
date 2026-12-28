@@ -45,6 +45,7 @@ E2E surface{"surface", s::home_fixture, [] {
         expect(e2e::contains(run({"cache", "clean", "--deps"}), "Cleaned package entries"));
         expect(e2e::contains(run({"cache", "clean", "--tools"}), "Cleaned host tool entries"));
         expect(e2e::contains(run({"self", "config", "--cache-unused-days", "30"}), "cache.unused_days = 30 days"));
+        expect(e2e::contains(run({"self", "config", "--cache-max-size", "50GiB"}), "cache.max_size = 50.0 GiB"));
     };
 
     "1126 a test run's selection flags"_test[s::gcc] = [] {

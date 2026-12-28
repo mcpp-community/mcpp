@@ -109,6 +109,7 @@ std::expected<StdModuleDescription, StdModError> describe_std_module(
 
 module :private;
 
+import mcpp.build.cache_blobs;
 import mcpp.home.files;   // mark_used, FileLock
 import mcpp.libs.entry_payloads;
 import mcpp.libs.entry_sizes;
@@ -583,9 +584,12 @@ std::expected<StdModule, StdModError> ensure_built(
     bool compatDone = matches && stdDone && files_of_compat();
     if (!stdDone) {
         // Rebuilt: the record goes first, so no reader takes the entry while
-        // its files are rewritten.
+        // its files are rewritten. The files go too: a compiler writes through
+        // the name it is given, and one of these may be a name of bytes another
+        // entry holds (mcpp.build.cache_blobs).
         std::error_code ec;
-        std::filesystem::remove(metaPath, ec);
+        for (auto const& file : {metaPath, sm.bmiPath, sm.objectPath, desc.compatBmiPath, desc.compatObjectPath})
+            if (!file.empty()) std::filesystem::remove(file, ec);
         std::filesystem::create_directories(sm.bmiPath.parent_path(), ec);
         if (ec) return std::unexpected(StdModError{
             std::format("cannot create '{}': {}", sm.bmiPath.parent_path().string(), ec.message())});
@@ -612,6 +616,9 @@ std::expected<StdModule, StdModError> ensure_built(
     // Build std.compat after std (std.compat imports std; Clang + MSVC), and
     // only for a build that imports it.
     if (wantCompat && !compatDone) {
+        std::error_code ec;
+        for (auto const& file : {desc.compatBmiPath, desc.compatObjectPath})
+            if (!file.empty()) std::filesystem::remove(file, ec);
         if (auto out = run_commands(compatCommands, tc); !out) {
             return std::unexpected(with_coroutine_note(out.error()));
         }
@@ -625,6 +632,7 @@ std::expected<StdModule, StdModError> ensure_built(
         files.push_back(named(desc.compatBmiPath));
         if (!desc.compatObjectPath.empty()) files.push_back(named(desc.compatObjectPath));
     }
+    mcpp::build::cache_blobs::share(cache_root, sm.cacheDir, files);
     mcpp::libs::entry_sizes::state(sm.cacheDir, files);
     mcpp::libs::entry_payloads::state(sm.cacheDir, tc.payloads);
     if (auto r = write_metadata(metaPath, metadata, parts); !r) {

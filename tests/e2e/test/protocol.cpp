@@ -410,7 +410,8 @@ int main() {{
     const auto id = case_id();
     r << R"({{"e":"program","protocol":1,"level":1,"framework":"fw","version":"0.1.0"}})" << "\n";
     if (std::string_view(std::getenv("MTEST_MODE")) == "list") {{
-        r << R"({{"e":"component","fixture":"home","scope":"run"}})" << "\n";
+        if (id == "a" || !std::filesystem::exists(root / "a-alone-serves"))
+            r << R"({{"e":"component","fixture":"home","scope":"run"}})" << "\n";
         r << std::format(R"({{{{"e":"case","id":"{{}}","name":"{{}}","file":"{{}}.cpp","line":1,"uses":["home"]}}}})", id, id, id) << "\n";
     }} else {{
         r << std::format(R"({{{{"e":"begin","id":"{{}}","t":0}}}})", id) << "\n";
@@ -452,6 +453,21 @@ int main() {{
             for (const auto& p : s::json_lines(s::read_file(f)))
                 infra = infra || (p.value("status", "") == "infra" && p["fixtures"] == json::parse(R"(["home"])"));
         expect(infra) << "no program's record says infra";
+
+        // mcpp#1137: a shard builds its own programs alone. The one whose test uses a fixture that
+        // the other shard's program serves says so and builds that program too.
+        fs::remove(root / "not-ready");
+        std::ofstream(root / "a-alone-serves").put('\n');
+        std::size_t said = 0;
+        for (const auto* shard : {"1/2", "2/2"}) {
+            t.remove("app/target");
+            fs::remove(root / "ended.txt");
+            const auto part = t.mcpp_in("app", {"test", "--shard", shard});
+            expect(e2e::succeeded(part)) << shard << "\n" << s::text(part);
+            expect(e2e::contains(s::text(part), "1 passed")) << shard << "\n" << s::text(part);
+            said += s::text(part).contains("a run fixture that a program of another shard serves");
+        }
+        expect(eq(said, std::size_t{1})) << "one of the two shards has a test and not its fixture";
     };
 
     "1141 a command of the kit has the time its case has left"_test[timeout{std::chrono::minutes{45}}] = [] {

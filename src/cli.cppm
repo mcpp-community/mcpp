@@ -92,6 +92,13 @@ int usage_error(const mcpplibs::cmdline::ParseError& e, std::span<char*> words) 
         text += std::format("\n  help: the closest {}{}: {}", unknownCommand ? "command" : "option",
                             e.suggestions.size() == 1 ? "" : "s", names);
     }
+    // A word that is a topic or a package has a sheet, and an agent that typed it as a command
+    // was looking for one.
+    if (unknownCommand && command == "mcpp") {
+        const auto word = std::ranges::find_if(words, [](std::string_view w) { return !w.starts_with('-'); });
+        if (word != words.end() && mcpp::cli::answers_word(*word))
+            text += std::format("\n  help: `mcpp --agent-skill-doc {}` prints how to use it", *word);
+    }
     text += std::format("\n  help: `{} --help` lists its {}", command,
                         unknownCommand ? "commands" : argument ? "arguments" : "options");
     mcpp::ui::error(text);
@@ -302,6 +309,8 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             .help("Alias for --locked"))
         .option(cl::Option("managed-only").global().level(cl::Level::more)
             .help("Refuse a tool that does not come from the indices"))
+        .option(cl::Option("reproducibility").takes_value().value_name("strict|default|relaxed").global().level(cl::Level::more)
+            .help("How fixed a build's inputs are (MCPP_REPRODUCIBILITY)"))
         .option(cl::Option("lock-wait").takes_value().value_name("duration").global().level(cl::Level::more)
             .help("Wait this long for another mcpp's lock (MCPP_LOCK_WAIT)"))
 
@@ -595,6 +604,7 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             .option(cl::Option("bmi-cache").help("Also remove the global build cache"))
             .option(cl::Option("stale").help("Remove only what no recorded build uses"))
             .option(cl::Option("dry-run").help("List what --stale would remove; remove nothing"))
+            .option(cl::Option("keep-latest").help("Keep the last build of each target and profile"))
             .option(cl::Option("report").help("Show where target/ holds its bytes; remove nothing"))
             .option(cl::Option("older-than").takes_value().value_name("duration")
                 .help("With --stale, keep what is newer (default 3d)"))
@@ -1017,20 +1027,25 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                     .help("Print the JSON envelope (docs/50)"))
                 .action(cmd_cache_list))
             .subcommand(cl::App("info")
-                .description("Show one cached package")
-                .arg(cl::Arg("pkg").help("<pkg>@<ver>").required())
+                .description("Show the entries a name or a key names")
+                .arg(cl::Arg("entry").help("<pkg>@<ver>, or a key of `cache list`").required())
                 .action(cmd_cache_info))
+            .subcommand(cl::App("stats")
+                .description("Say what the cache holds and occupies")
+                .option(cl::Option("format").takes_value().value_name("json")
+                    .help("Print the JSON envelope (docs/50)"))
+                .action(cmd_cache_stats))
             .subcommand(cl::App("prune")
                 .description("Drop entries older than a threshold")
                 .option(cl::Option("older-than").takes_value().value_name("duration")
                     .help("Age threshold (e.g. 30d)"))
                 .action(cmd_cache_prune))
             .subcommand(cl::App("gc")
-                .description("Collect entries to a budget")
+                .description("Collect entries by config.toml's limits")
                 .option(cl::Option("max-size").takes_value().value_name("size")
-                    .help("Keep the package cache under this size (e.g. 5GiB)"))
+                    .help("Hold the cache to this size (e.g. 5GiB)"))
                 .option(cl::Option("older-than").takes_value().value_name("duration")
-                    .help("Also drop entries unused for longer than this"))
+                    .help("Drop entries unused for longer than this"))
                 .option(cl::Option("dry-run")
                     .help("Say what would be collected, and remove nothing"))
                 .action(cmd_cache_gc))
@@ -1088,6 +1103,8 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
                     .help("Confirm a change of the machine's xlings' mirror in advance"))
                 .option(cl::Option("cache-unused-days").takes_value().value_name("days")
                     .help("Collect cache entries unused this long (default 30)"))
+                .option(cl::Option("cache-max-size").takes_value().value_name("size")
+                    .help("Hold the build cache to this size (default 50GiB)"))
                 .option(cl::Option("keep-days").takes_value().value_name("days")
                     .help("Sweep build directories unused this long (default 3)"))
                 .option(cl::Option("update-notice").takes_value().value_name("true|false")
@@ -1582,6 +1599,14 @@ int run(int argc, char** argv) {
         // prepares, and the fast paths that would skip that record.
         else if (a == "--managed-only")
             mcpp::invocation::set("MCPP_MANAGED_ONLY", "1");
+        // `--reproducibility` is `MCPP_REPRODUCIBILITY` for this invocation: the
+        // override tier of `[build] reproducibility`, read by prepare and by
+        // the sweep after a build.
+        else if (a == "--reproducibility") {
+            if (i + 1 < argc) mcpp::invocation::set("MCPP_REPRODUCIBILITY", argv[++i]);
+        }
+        else if (a.starts_with("--reproducibility="))
+            mcpp::invocation::set("MCPP_REPRODUCIBILITY", std::string(a.substr(18)));
         // --toolchain rides the same channel, for the same reason: its consumer
         // is deep inside prepare's resolution and threading a parameter down
         // would touch every caller in between.

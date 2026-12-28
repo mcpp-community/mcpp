@@ -190,6 +190,7 @@ import mcpp.build.seal;
 import mcpp.build.command_line;   // response_file_words, for --expand
 import mcpp.build.schedule.detach_codegen;
 import mcpp.build.test_targets;
+import mcpp.build.test_select;
 import mcpp.build.test_schedule;   // --shard, --failed
 import mcpp.cli.selection;
 import mcpp.build.build_database;
@@ -1569,7 +1570,7 @@ int cmd_test(const mcpplibs::cmdline::ParsedArgs& parsed,
             mcpp::ui::info("Finished", std::format("the store's last run ({}) failed nothing: no test to run", f->run));
             return 0;
         }
-        to.filters = f->programs;
+        to.filters = mcpp::build::test_select::exactly(f->programs);
         if (!f->whole) to.cases = f->cases;
         mcpp::ui::info("Selected", std::format("what failed in run {}: {} program(s){}", f->run, f->programs.size(),
                                                f->whole ? std::string{}
@@ -1928,6 +1929,21 @@ int cmd_clean(const mcpplibs::cmdline::ParsedArgs& parsed) {
     const bool dryRun = parsed.is_flag_set("dry-run");
     const auto olderThan = parsed.value("older-than");
     if (parsed.is_flag_set("report")) return mcpp::build::clean_report();
+    if (parsed.is_flag_set("keep-latest")) {
+        // One rule of what stays: `--stale` keeps by age, this by use.
+        for (auto const* other : {"stale", "dry-run", "older-than", "bmi-cache"})
+            if (parsed.is_flag_set(other) || parsed.value(other)) {
+                mcpp::ui::error(std::format("--keep-latest states what is kept, and takes no --{}", other));
+                return 2;
+            }
+        auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
+        if (!root) {
+            mcpp::ui::error("not in an mcpp package\n  help: run it in a directory with mcpp.toml");
+            return 2;
+        }
+        if (auto ws = mcpp::project::find_workspace_root(*root); !ws.empty()) root = ws;
+        return mcpp::build::keep_latest(*root, /*afterBuild=*/false);
+    }
     if (parsed.is_flag_set("stale") || dryRun || olderThan) {
         if (parsed.is_flag_set("bmi-cache")) {
             std::println(libc::stderr(), "error: --stale/--dry-run/--older-than cannot be combined with "
@@ -2187,22 +2203,7 @@ int cmd_link_output(const mcpplibs::cmdline::ParsedArgs& parsed,
         if (!text.empty()) return run_linker(std::vector<std::string>(command.begin(), command.end()));
         return mcpp::run::run_exec(std::vector<std::string>(command.begin(), command.end()));
     }
-    const auto dir = out.parent_path().empty() ? fs::path(".") : out.parent_path();
-    const auto stem = out.filename().string() + ".old-";
-    for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
-        if (it->path().filename().string().starts_with(stem)) {
-            std::error_code rm;
-            fs::remove(it->path(), rm);   // still held by a running program: kept
-        }
-    if (fs::exists(out, ec)) {
-        for (int n = 1; n < 10000; ++n) {
-            auto aside = out;
-            aside += std::format(".old-{}", n);
-            if (fs::exists(aside, ec)) continue;
-            fs::rename(out, aside, ec);
-            break;
-        }
-    }
+    mcpp::home::set_aside(out);
     if (!text.empty()) return run_linker(std::vector<std::string>(command.begin(), command.end()));
     return mcpp::run::run_exec(std::vector<std::string>(command.begin(), command.end()));
 }

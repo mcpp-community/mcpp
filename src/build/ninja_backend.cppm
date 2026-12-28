@@ -376,6 +376,7 @@ import mcpp.build.hermetic;
 import mcpp.build.runtime_validation;
 import mcpp.runtime.elf;
 import mcpp.build.seal;
+import mcpp.build.products;
 import mcpp.build.elf_exports;
 import mcpp.build.compile_commands;
 import mcpp.build.cmdlimits;
@@ -1024,6 +1025,24 @@ std::vector<std::string> windows_executable_link_flags(const BuildPlan& plan, bo
     if (gui) out.push_back("-mwindows");
     if (fn == "wmain" || fn == "wWinMain") out.push_back("-municode");
     return out;
+}
+
+// THE LINK OF AN IMAGE WITH A PROGRAM DATABASE (mcpp#1144). `/DEBUG` keeps what
+// the objects carry (`/Z7`, `-g`), and the image names the database by its file
+// name alone: a path would state the build's directory in every program.
+// `/DEBUG` turns `/INCREMENTAL` on, whose padding and `.ilk` no profile asks
+// for, and `/OPT:REF` and `/OPT:ICF` off, which an optimising profile states again so that
+// its image is the one it had without debug information.
+std::vector<std::string> program_database_link_flags(const BuildPlan& plan, bool sep, const LinkUnit& lu) {
+    if (lu.programDatabase.empty()) return {};
+    std::vector<std::string> words{"/DEBUG", "/PDB:" + escape_ninja_path(lu.programDatabase),
+                                   "/PDBALTPATH:" + escape_ninja_path(lu.programDatabase.filename()),
+                                   "/INCREMENTAL:NO"};
+    // Two words: the driver of clang divides one at its comma (`-Wl,`).
+    if (mcpp::build::realised_opt_level(plan.manifest.buildConfig) != "0") words.insert(words.end(), {"/OPT:REF", "/OPT:ICF"});
+    if (!sep)
+        for (auto& w : words) w.insert(0, "-Wl,");
+    return words;
 }
 
 // THE NAMES A HOST ENTERS AN IMAGE BY (mcpp#982). An `exports` entry without a
@@ -4164,6 +4183,8 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         std::string implicitOut;
         if (!lu.importLibrary.empty())
             implicitOut = " | " + escape_ninja_path(lu.importLibrary);
+        if (!lu.programDatabase.empty())
+            implicitOut += (implicitOut.empty() ? " | " : " ") + escape_ninja_path(lu.programDatabase);
         // THE ROW'S COMPANIONS ARE NOT DECLARED OUTPUTS (design 2026-11-15
         // N33): the `.wasm` Emscripten writes beside the launcher is absent
         // under `-sSINGLE_FILE=1`, and a declared output the link did not
@@ -4353,6 +4374,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             if (lu.kind == LinkUnit::Binary)
                 tail.dependencies += join_link_flags(windows_executable_link_flags(
                     plan, sepLinker, lu.windowsSubsystem, lu.windowsEntry));
+            tail.dependencies += join_link_flags(program_database_link_flags(plan, sepLinker, lu));
             // Design 2026-10-26 §24.4 item 9: the image's entry symbol, which
             // the plan admits only on a freestanding target (an ELF row).
             if (!lu.start.empty())
@@ -5283,7 +5305,12 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     mcpp::build::progress::Attribution attribution;
     std::vector<std::filesystem::path> placed;
     auto manifest = emit_ninja_string(plan, &placements, &attribution, &placed);
-    if (!opts.dryRun) sweep_stale_placements(plan.outputDir, placed, plan.state_dir());
+    if (!opts.dryRun) {
+        sweep_stale_placements(plan.outputDir, placed, plan.state_dir());
+        // What this graph makes and where its products go (mcpp.build.products).
+        if (auto declared = mcpp::build::products::declare(plan, manifest); !declared)
+            return std::unexpected(BuildError{declared.error(), {}});
+    }
     stage("emit-ninja");
     // The step record, beside build.ninja like the other files the fast path
     // reads (build progress design 2026-09-29, §6.3).

@@ -151,7 +151,11 @@ export namespace mcpp::build::program_protocol {
 // `runtime-search-dir` and `rerun-if-changed`. Same cost as v5's: a package
 // using it fails on an older engine at the build.mcpp COMPILE. No directive of
 // v21 changes spelling.
-inline constexpr int kProtocolVersion = 22;
+// v23 (design 2026-12-28 §2.9): `mcpp::place_products(dir)`, one more directory
+// the package's products are placed in, on the wire `mcpp:place-products=<dir>`.
+// Same cost as v5's: a package calling it fails on an older engine at the
+// build.mcpp COMPILE. No directive of v22 changes spelling.
+inline constexpr int kProtocolVersion = 23;
 
 // ── Cache-format epoch ─────────────────────────────────────────────────────
 //

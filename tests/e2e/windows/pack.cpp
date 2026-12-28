@@ -63,7 +63,7 @@ E2E pack{"pack", s::home_fixture, [] {
         // DLL of Windows'; `--mode system` bundles no DLL; a toolchain-coupled C++ run-time with
         // `--mode system` is refused, naming the contract and the way out. `[build]
         // default-profile = "dev"` makes pack and build use one tree, into which the case drops
-        // a stand-in msvcrt.dll.
+        // a stand-in msvcrt.dll, beside the program the link wrote.
         const std::string t = "x86_64-windows-gnu";
         auto p = s::project::scaffold("winpack");
         p.write("src/main.cpp", "#include <cstdio>\nint main() { std::printf(\"winpack ok\\n\"); return 0; }\n");
@@ -76,7 +76,7 @@ E2E pack{"pack", s::home_fixture, [] {
         expect(fatal(exe.has_value())) << "no PE was produced";
         const auto h = s::read_header(*exe);
         expect(fatal(h.kind == s::format::pe && h.machine == 0x8664)) << "not an x86-64 PE image (machine " << h.machine << ")";
-        s::project(exe->parent_path(), {{"msvcrt.dll", "MZ-not-a-real-dll"}});
+        s::project(s::configuration_dirs(p.at("target"), t).front() / "bin", {{"msvcrt.dll", "MZ-not-a-real-dll"}});
         r = p.mcpp({"pack", "--target", t});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         auto zip = first_with_suffix(p.at("target/dist"), ".zip");
@@ -123,7 +123,7 @@ E2E pack{"pack", s::home_fixture, [] {
         expect(fatal(exe.has_value())) << "no .exe produced";
         const auto h = s::read_header(*exe);
         expect(fatal(h.kind == s::format::pe && h.wide)) << "not a PE32+ image";
-        const auto nj = s::find_file(app.at("target/x86_64-windows-gnu"), "build.ninja");
+        const auto nj = s::find_file(app.at("target/.build"), "build.ninja");
         expect(fatal(nj.has_value())) << "no build.ninja";
         std::set<std::string> legs;
         const auto text = s::read_file(*nj);

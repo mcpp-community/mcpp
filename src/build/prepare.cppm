@@ -94,6 +94,7 @@ import mcpp.build.graph_shape;  // #407: the graph says which mode wrote it
 import mcpp.build.build_program;
 import mcpp.build.backend;      // BuildOptions for the tool sub-build
 import mcpp.build.ninja;        // make_ninja_backend — driving that sub-build
+import mcpp.build.reproducibility;
 import mcpp.provider;
 import mcpp.provider.select;
 import mcpp.provider.runtime_selection;
@@ -819,6 +820,8 @@ export struct BuildContext {
     // The scanned module graph. Only `mcpp pack` reads it — see the note at
     // the assignment for why the plan cannot answer its question.
     mcpp::modgraph::Graph           graph;
+    // The level the build was planned under (`[build] reproducibility`).
+    mcpp::build::reproducibility::Level reproducibility = mcpp::build::reproducibility::Level::Default;
     // Resolved profile name (resolve_profile_name). Carried so run_build_plan
     // can record it in .build_cache — without it the fast path cannot tell
     // whether a cached build.ninja was generated for the profile being asked
@@ -1053,6 +1056,11 @@ export CacheMode resolve_cache_mode(const mcpp::manifest::Manifest& m,
 export std::string resolve_profile_name(const mcpp::manifest::Manifest& m,
                                         std::string_view override_name,
                                         std::string_view fallback = "dev");
+// Why `name`, as `resolve_profile_name` answers it, names no profile of the
+// project: neither a built-in one nor a `[profile.<name>]`, or a name no
+// directory can have. A misspelt `--profile relase` built with the settings of
+// `release` and said it had built `relase` (measured on 2026.12.27.2).
+export std::optional<std::string> profile_name_error(const mcpp::manifest::Manifest& m, std::string_view name);
 
 // THE OVERRIDE NAME THE COMMAND LINE STATES, OR "" FOR NONE (#649 E9).
 //
@@ -1462,6 +1470,10 @@ export std::vector<PlanNote> take_notes_on_failure();
 // prepare_build records no such dependency under `--cache=local|off`; the mode
 // is checked here as well, so the write side states its own condition.
 export void populate_dependency_cache(BuildContext& ctx);
+// Places the products of a build that succeeded (mcpp.build.products) and says
+// why when it cannot: for a build another command drives (`mcpp pack`), which
+// writes no record of its own.
+export bool place_products(const BuildContext& ctx);
 
 } // namespace mcpp::build
 

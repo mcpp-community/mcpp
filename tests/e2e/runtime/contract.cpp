@@ -246,7 +246,7 @@ int main() {
         expect(fatal(e2e::contains(log, "not caught by that class"))) << "the refusal does not state the consequence: " << log;
         expect(fatal(e2e::contains(log, "'fw' states its form itself ([targets.fw] kind = \"shared\")"))) << "the refusal does not name the package's own statement: " << log;
         expect(fatal(s::lacks(log, "linkage = \"static\" }"))) << "the refusal offers an edge remedy the package's constraint defeats: " << log;
-        if (const auto ninja = first(app.at("target"), "*/*/build.ninja"))
+        if (const auto ninja = first(app.at("target"), ".build/*/build.ninja"))
             expect(fatal(s::no_line(s::read_file(*ninja), "^build bin/libfw.so"))) << "a build graph with the shared library was written before the refusal";
         const auto reason = why_reason(app);
         expect(fatal(reason == "shared-library-cxx-runtime")) << "the machine reason was '" << reason << "', expected shared-library-cxx-runtime";
@@ -305,7 +305,7 @@ int main() {
         write_app("");
         auto r = app.mcpp({"build", "--strict"});
         expect(fatal(e2e::succeeded(r))) << "the default shape did not build under --strict: " << s::text(r);
-        const auto dirs = s::glob(app.at("target"), "*/*");
+        const auto dirs = s::glob(app.at("target"), ".build/*");
         expect(fatal(!dirs.empty())) << "no build directory";
         const auto dir = dirs.front();
         auto out = s::run(dir / "bin/app");
@@ -322,7 +322,7 @@ int main() {
         expect(fatal(!r)) << "a stated self-contained program over a coupled C++ shared library was not refused: " << log;
         expect(fatal(e2e::contains(log, "state a self-contained C++ runtime and load the C++ shared library 'lib'"))) << "the refusal does not name the statement and the library: " << log;
         expect(fatal(e2e::contains(log, "cxx_runtime = { shared = \"self-contained\" }"))) << "the refusal does not name the private-copy remedy: " << log;
-        if (const auto ninja = first(app.at("target"), "*/*/build.ninja"))
+        if (const auto ninja = first(app.at("target"), ".build/*/build.ninja"))
             expect(fatal(s::no_line(s::read_file(*ninja), "^build bin/liblib.so"))) << "a build graph was written before the refusal";
         const auto reason = why_reason(app);
         expect(fatal(reason == "program-cxx-runtime-split")) << "the machine reason was '" << reason << "', expected program-cxx-runtime-split";
@@ -340,7 +340,7 @@ int main() {
         auto r = app.mcpp({"build", "--strict"});
         expect(fatal(e2e::succeeded(r))) << "a program over a C++ shared library failed --strict: " << s::text(r);
         expect(fatal(s::lacks(s::text(r), "also provided by a library it loads"))) << "the check reported the shape the build creates by construction: " << s::text(r);
-        const auto dirs = s::glob(app.at("target"), "*/*");
+        const auto dirs = s::glob(app.at("target"), ".build/*");
         expect(fatal(!dirs.empty())) << "no build directory";
         const auto dir = dirs.front();
         const auto out = s::run(dir / "bin/app");

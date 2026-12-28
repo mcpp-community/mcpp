@@ -97,7 +97,7 @@ E2E config{"config", s::home_fixture, [] {
 
         r = h.mcpp({"self", "config"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        for (std::string_view key : {"config ", "mirror ", "index ", "cache.unused_days ", "build.keep_days ", "provider ",
+        for (std::string_view key : {"config ", "mirror ", "index ", "cache.unused_days ", "cache.max_size ", "build.keep_days ", "provider ",
                                      "provider binary ", "provider home ", "upstreams ", "archives ", "provider state "})
             expect(e2e::contains(r.out, std::string(key))) << "no " << key << "line: " << r.out;
         expect(fatal(s::lacks(r.out, "/a/private/project") && s::lacks(r.out, "xim:a-payload") && s::lacks(r.out, "knownProjects")))

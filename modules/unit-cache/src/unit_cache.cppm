@@ -160,6 +160,7 @@ private:
 
 module :private;
 
+import mcpp.build.cache_blobs;
 import mcpp.toolchain.fingerprint;
 import mcpp.libs.copy;
 import mcpp.libs.entry_sizes;
@@ -686,7 +687,11 @@ void Cache::keep(const Unit& u) {
         dwo.replace_extension(".dwo");
         if (fs::exists(dwo, ec)) ec = mcpp::libs::copy::file(dwo, staging / "dwo"), ok = !ec;
     }
-    if (ok) mcpp::libs::entry_sizes::state(staging, std::vector<std::string>{"object", "bmi", "depfile", "dwo"});
+    if (ok) {
+        const std::vector<std::string> files{"object", "bmi", "depfile", "dwo"};
+        cache_blobs::share(dir_.parent_path(), staging, files);
+        mcpp::libs::entry_sizes::state(staging, files);
+    }
     // Published whole by one rename; a compile of the same key that got there first wins.
     if (ok) fs::rename(staging, entry / name, ec);
     if (!ok || ec) fs::remove_all(staging, ec);

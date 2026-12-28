@@ -227,16 +227,17 @@ bool is_index_dir_fresh(const std::filesystem::path& indexDir, std::int64_t ttlS
     return age.count() < ttlSeconds;
 }
 
-// Seconds since the index's refresh marker was last touched, or -1 if the
+// The time since the index's refresh marker was last touched; none if the
 // marker is missing/unreadable. Read-only — no network, no side effects.
-std::int64_t index_age_seconds(const std::filesystem::path& indexDir) {
+std::optional<std::chrono::milliseconds> index_age(const std::filesystem::path& indexDir) {
     std::error_code ec;
     auto marker = index_refresh_marker(indexDir);
     auto newest = std::filesystem::last_write_time(marker, ec);
-    if (ec) return -1;
+    if (ec) return std::nullopt;
     auto now = std::filesystem::file_time_type::clock::now();
-    auto age = std::chrono::duration_cast<std::chrono::seconds>(now - newest).count();
-    return age < 0 ? -1 : age;   // future stamp → "unknown", same rule as above
+    auto age = std::chrono::floor<std::chrono::milliseconds>(now - newest);
+    if (age.count() < 0) return std::nullopt;   // future stamp → "unknown", same rule as above
+    return age;
 }
 
 // Defined inside the anonymous namespace so `index_status_for` (also here) can
@@ -264,7 +265,7 @@ IndexStatus index_status_for(const std::filesystem::path& indexDir,
         .dir        = indexDir,
         .present    = index_present(indexDir),
         .fresh      = is_index_dir_fresh(indexDir, ttlSeconds),
-        .ageSeconds = index_age_seconds(indexDir),
+        .age        = index_age(indexDir),
         .rev        = read_index_revision(indexDir),
     };
 }

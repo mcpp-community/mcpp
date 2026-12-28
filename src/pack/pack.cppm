@@ -1486,8 +1486,12 @@ strip_program(const Plan& plan, const std::filesystem::path& staged)
 {
     if (!plan.strip) return {};
     auto r = mcpp::pack::strip_artifact(staged, mcpp::pack::ArtifactShape::Executable,
-                                        plan.stripTools, plan.debugDir);
+                                        plan.stripTools, plan.debugDir, plan.builtBinary);
     if (!r) return std::unexpected(Error{r.error()});
+    if (!plan.debugDir.empty() && r->debugFile.empty())
+        mcpp::diag::degraded("pack/debug-symbols",
+                             std::format("--debug-symbols: the build left no debug information beside '{}'", plan.binaryName),
+                             "nothing is kept for this package; a profile with `debug = true` leaves some");
     return {};
 }
 
@@ -1555,7 +1559,7 @@ strip_staged_library(const Plan& plan,
     // strip tool, which rewrites the file it is given, writes it.
     auto r = mcpp::pack::strip_artifact(staged,
                                         mcpp::pack::ArtifactShape::SharedLibrary,
-                                        plan.stripTools, debugDir);
+                                        plan.stripTools, debugDir, source);
     if (!r) return std::unexpected(Error{r.error()});
     return {};
 }

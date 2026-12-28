@@ -5,13 +5,17 @@ description: Use when removing a project's build outputs, or only those no confi
 
 # mcpp clean
 
-Removes `target/`. With `--stale`, only what no recorded build still uses.
+Removes `target/`, and the products a build program or a layout placed elsewhere.
+With `--stale`, only what no recorded build still uses; with `--keep-latest`, every
+configuration but the last one of each target and profile. Neither touches a
+product in `target/<target>/<profile>/bin/`.
 
 ## Examples
 
 ```
 mcpp clean
 mcpp clean --stale
+mcpp clean --keep-latest
 mcpp clean --dry-run
 mcpp clean --report
 mcpp clean --older-than 12h

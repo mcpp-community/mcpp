@@ -490,9 +490,8 @@ driver = "compiler"
         auto planned = [&](std::string_view triple) {
             auto r = app.mcpp({"build", "--target", std::string(triple)});
             std::string plan;
-            std::error_code ec;
-            for (fs::recursive_directory_iterator it(app.at(std::format("target/{}", triple)), ec), end; !ec && it != end; it.increment(ec))
-                if (it->path().filename() == "build.ninja") plan += s::read_file(it->path());
+            for (const auto& dir : s::configuration_dirs(app.at("target"), triple))
+                for (const auto& graph : s::find_files(dir, R"(build\.ninja)")) plan += s::read_file(graph);
             return std::pair(plan, s::text(r));
         };
         auto [sys, out] = planned("x86_64-toynet");

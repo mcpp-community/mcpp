@@ -1337,14 +1337,22 @@ std::string synthesised_rule_program_impl(const std::vector<std::string>& module
         "// in the project root; mcpp synthesises nothing once a project has one.\n"
         "import std;\n"
         "import mcpp;\n";
-    for (auto const& m : modules) s += "import " + m + ";\n";
+    // The module of an entry, and what is called of it: `compile()`, or what
+    // the entry names (`<module>::apply`).
+    const auto split = [](std::string_view entry) {
+        const auto at = entry.find("::");
+        return at == std::string_view::npos ? std::pair{entry, std::string_view("compile")}
+                                            : std::pair{entry.substr(0, at), entry.substr(at + 2)};
+    };
+    for (auto const& m : modules) s += std::format("import {};\n", split(m).first);
     s += "\nint main() {\n    bool ok = true;\n";
     for (auto const& m : modules) {
+        const auto [module, call] = split(m);
         std::string ns;
-        for (char c : m) { if (c == '.') ns += "::"; else ns += c; }
+        for (char c : module) { if (c == '.') ns += "::"; else ns += c; }
         // `&&` would stop at the first refusal, and a project with two rules
         // wants both diagnostics rather than one and then silence.
-        s += "    ok = " + ns + "::compile() && ok;\n";
+        s += std::format("    ok = {}::{}() && ok;\n", ns, call);
     }
     s += "    return ok ? 0 : 1;\n}\n";
     return s;
@@ -1482,6 +1490,8 @@ std::expected<void, std::string> run_build_program_impl(
         // applied because the check itself was never re-run.
         if (auto derr = dirs::deploy_directive_error(m, cache.directives); !derr.empty())
             return std::unexpected(derr);
+        if (auto perr = dirs::place_products_error(m, cache.directives); !perr.empty())
+            return std::unexpected(perr);
         dirs::apply(m, cache.directives);
         // ONE OF TWO SITES, AND THE ONE THAT IS EASY TO FORGET.
         //
@@ -1632,6 +1642,9 @@ std::expected<void, std::string> run_build_program_impl(
     // applied, for the same reason.
     if (auto derr = dirs::deploy_directive_error(m, d); !derr.empty()) {
         return std::unexpected(derr);
+    }
+    if (auto perr = dirs::place_products_error(m, d); !perr.empty()) {
+        return std::unexpected(perr);
     }
     if (auto rerr = dirs::runner_spec_error(d); !rerr.empty()) {
         return std::unexpected(rerr);

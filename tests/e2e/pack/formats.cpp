@@ -622,8 +622,8 @@ main = "src/main.cpp"
         auto b = nlohmann::json::parse(r.out)["data"]["artifacts"][0];
         expect(fatal(b["type"] == "directory" && fs::is_directory(b["path"].get<std::string>()) && b["format"] == "dir")) << "B: the envelope\n" << r.out;
         auto built_dev = [&] {
-            const auto g = s::glob(app.at("target"), "*-linux-gnu/*/build.ninja");
-            expect(fatal(!g.empty())) << "no target/*-linux-gnu/*/build.ninja";
+            const auto g = s::glob(app.at("target"), ".build/*/build.ninja");
+            expect(fatal(!g.empty())) << "no target/.build/*/build.ninja";
             return e2e::contains(s::read_file(g.front()), " -O0");
         };
         app.remove("target");

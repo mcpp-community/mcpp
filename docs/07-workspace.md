@@ -37,15 +37,7 @@ members = [
 ]
 ```
 
-`members` lists the relative path of each member package; every such path must contain its own `mcpp.toml`.
-
-The optional `exclude` field excludes specific paths:
-
-```toml
-[workspace]
-members = ["libs/*"]
-exclude = ["libs/experimental"]
-```
+`members` lists the relative path of each member package; every such path must contain its own `mcpp.toml`. Each path is written out: a pattern such as `libs/*` is not expanded.
 
 ### 2.2 Virtual Workspaces vs. Root-Package Workspaces
 
@@ -779,19 +771,22 @@ A workspace builds at its root (2026.9.29.1+):
 ```
 myproject/
 ├── mcpp.lock                               # one lock for the workspace
-└── target/<triple>/<configuration>/       # named by the configuration's lineage (§5.5)
-    ├── build.ninja, compile_commands.json  # one graph and one database per configuration
-    ├── obj/<package>/<digest>/             # intermediate objects of each package instance
-    ├── gcm.cache/<package>/<digest>/       # each instance's BMIs (pcm.cache with clang)
-    ├── instances.tsv                       # when a build last used each instance
-    ├── modmap/                             # the module maps of the units that import them
-    └── bin/
-        ├── server/                         # a member's products: bin/<package name>/
-        │   ├── server
-        │   └── libfoo.so                   # shared libraries and runtime files it loads
-        └── ...
+└── target/
+    ├── <target>/<profile>/bin/             # the products (docs/09)
+    │   ├── server/                         # a member's: bin/<package name>/
+    │   │   ├── server
+    │   │   └── libfoo.so                   # shared libraries and runtime files it loads
+    │   └── ...
+    └── .build/<configuration>/             # the engine's, one per configuration (§5.5)
+        ├── build.ninja, compile_commands.json  # one graph and one database
+        ├── obj/<package>/<digest>/         # intermediate objects of each package instance
+        ├── gcm.cache/<package>/<digest>/   # each instance's BMIs (pcm.cache with clang)
+        ├── instances.tsv                   # when a build last used each instance
+        └── modmap/                         # the module maps of the units that import them
 ```
 
+- Members that build in two configurations (a different `standard`) have their
+  products side by side in the one directory of the target and the profile.
 - A member's programs and shared libraries are in its **product directory**,
   `bin/<package name>/`, with the shared libraries, DLLs and deployed files
   its programs load placed beside them. Two members with the same package

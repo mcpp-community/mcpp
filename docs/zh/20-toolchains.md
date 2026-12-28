@@ -1110,7 +1110,7 @@ sysroot = "source"
 `mcpp why sources` 列出每一个来源以及为它查过什么；`mcpp why tool <name>` 与
 `mcpp why payload <ns:name>` 收窄到其中一个。`--format json` 以 `mcpp.why.sources` 回答
 同一件事，每次构建也把该记录写入
-`target/<triple>/<fingerprint>/resolution.json`。
+`target/.build/<key>/resolution.json`。
 
 ### `--managed-only` —— 拒绝生态之外的来源
 

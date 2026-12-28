@@ -359,13 +359,13 @@ E2E entries{"entries", s::home_fixture, [] {
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(fatal(entries() == 1u)) << "gc collected an entry that was just used\n" << s::text(r);
         r = app.mcpp({"cache", "gc"}, home);
-        expect(fatal(!e2e::succeeded(r))) << "gc with no budget succeeded\n" << s::text(r);
+        expect(fatal(e2e::succeeded(r) && entries() == 1u)) << "gc by the limits of config.toml\n" << s::text(r);
         expect(fatal(fs::is_directory(stdc))) << "no std entries to protect";
         r = app.mcpp({"cache", "gc", "--max-size", "1B"}, home);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(fatal(entries() == 0u)) << "gc --max-size kept package entries\n" << s::text(r);
         expect(fatal(fs::is_directory(stdc))) << "gc --max-size evicted std entries\n" << s::text(r);
-        expect(fatal(e2e::contains(s::text(r), "package and tool entries now"))) << "gc summary must scope its figure to package and tool entries\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "the cache occupies"))) << "gc does not say what is left\n" << s::text(r);
 
         // clean --std / --all / --legacy.
         app.remove("target");

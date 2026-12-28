@@ -671,7 +671,7 @@ UTest future_marker_is_stale_not_eternally_fresh{"XlingsIndexFreshness/FutureMar
     auto st = mcpp::provider::xlings::default_index_status(env, 3600);
 
     expect(!st.fresh);
-    expect(eq(st.ageSeconds, -1));   // unusable timestamp reports as unknown
+    expect(eq(st.ageSeconds(), -1));   // unusable timestamp reports as unknown
 
     std::filesystem::remove_all(home);
 }};

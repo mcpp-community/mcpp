@@ -451,7 +451,7 @@ int main() {
         expect(fatal(e2e::succeeded(r))) << "A: the image did not build and run: " << s::text(r);
         expect(fatal(s::lacks(s::text(r), "internal:"))) << "A: the ordering guard refused the build: " << s::text(r);
         std::optional<fs::path> manifest;
-        for (const auto& f : s::find_files(app.at("target/" + t), R"(build\.ninja)"))
+        for (const auto& f : s::find_files(app.at("target/.build"), R"(build\.ninja)"))
             if (!f.generic_string().contains("/.build-mcpp/")) { manifest = f; break; }
         expect(fatal(manifest.has_value())) << "B: no build.ninja";
         expect(fatal(s::has_line(s::read_file(*manifest), R"(^build obj/platform/bin/app\.oke\.unsealed[ :].*\|\|.*mcpp-actions-app)"))) << "B: the link edge does not wait for the action: " << *manifest;
@@ -461,7 +461,7 @@ int main() {
         // skeleton of the program's one unit, which the linker leaves as it is.
         const auto flags = section_flags(*image, ".debug_line");
         expect(fatal(flags.has_value() && (*flags & 0x800) != 0)) << "C: the image's debug information is not compressed";
-        expect(fatal(!s::find_files(app.at("target/" + t), R"(main.*\.dwo)").empty())) << "C: the image's unit has no .dwo";
+        expect(fatal(!s::find_files(app.at("target/.build"), R"(main.*\.dwo)").empty())) << "C: the image's unit has no .dwo";
     };
 
     "1009 cache gc asks the runner"_test[s::unix_shell] = [] {

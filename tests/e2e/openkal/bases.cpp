@@ -82,10 +82,10 @@ std::string literal(std::string_view str) {
     return std::regex_replace(std::string(str), special, R"(\$&)");
 }
 
-// The newest of `target/x86_64-linux-gnu/*/bin/app` (`ls ... | xargs ls -t | head -1`).
+// The newest of `target/.build/*/bin/app` (`ls ... | xargs ls -t | head -1`).
 std::optional<fs::path> artifact(const s::project& p) {
     std::optional<fs::path> best;
-    for (const auto& f : s::glob(p.at("target/x86_64-linux-gnu"), "*/bin/app"))
+    for (const auto& f : s::glob(p.at("target/.build"), "*/bin/app"))
         if (!best || fs::last_write_time(f) > fs::last_write_time(*best)) best = f;
     return best;
 }
@@ -115,7 +115,7 @@ E2E bases{"bases", s::home_fixture, [] {
         manifest("", "");
         auto r = app.mcpp({"build"}, plain);
         expect(fatal(e2e::succeeded(r))) << "the default build failed: " << s::text(r);
-        const auto defaults = s::glob(app.at("target/x86_64-linux-gnu"), "*");
+        const auto defaults = s::glob(app.at("target/.build"), "*");
         expect(fatal(!defaults.empty())) << "no default output directory";
         const auto default_dir = defaults.front();
         const auto glibc = make_glibc_sysroot(app.at("third_party/sysroot"));

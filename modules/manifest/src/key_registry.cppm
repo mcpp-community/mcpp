@@ -59,6 +59,8 @@ inline constexpr KeyClass kKeyRegistry[] = {
     {"build", "plan_locks",              KeyScope::Configuration, KeyMerge::Scalar,  false, false},
     // The longest a command waits for a lock another process holds (SPEC-011 §2).
     {"build", "lock_wait",               KeyScope::Configuration, KeyMerge::Scalar,  false, false},
+    // How much of what a build reads is held fixed (SPEC-004 §9).
+    {"build", "reproducibility",         KeyScope::Configuration, KeyMerge::Scalar,  false, false},
     // The memory a compiler may start below (SPEC-004 §9, design 2026-11-20 §5.5, mcpp#802).
     {"build", "memory_threshold",        KeyScope::Configuration, KeyMerge::Scalar,  false, false},
     {"build", "build_program_timeout",   KeyScope::Package,       KeyMerge::Scalar,  false, false},

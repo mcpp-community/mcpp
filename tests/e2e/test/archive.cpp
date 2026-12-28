@@ -36,8 +36,8 @@ runner = ["mcpp-no-such-runner-exists"]
                      {"tests/beta.cpp", "int main() { return 0; }\n"}};
         auto host = trim(p.mcpp({"--print-target"}).out);
         if (host.empty()) {
-            // `--print-target` postdates some clients: the triple of a build directory.
-            p.mcpp({"build"});
+            // The triple of the products' directory: the package's only products are its tests.
+            p.mcpp({"test", "--no-run"});
             for (const auto& e : fs::directory_iterator(p.at("target")))
                 if (!e.path().filename().string().starts_with(".")) { host = e.path().filename().string(); break; }
         }

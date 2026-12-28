@@ -611,7 +611,7 @@ std::string index_platform_for(const PrepareState& state, std::string_view tripl
         if (auto applied = mcpp::pm::apply(decision, env); !applied) {
             note = std::format("the package index lists no platform for it, and its refresh failed: {}",
                                applied.error());
-        } else if (!decision.shouldRefresh) {
+        } else if (!decision.askAgain) {
             note = std::format("the package index lists no platform for it, and was not refreshed ({})",
                                mcpp::pm::reason_text(decision.reason));
         } else {
@@ -621,7 +621,7 @@ std::string index_platform_for(const PrepareState& state, std::string_view tripl
             }
             claims = column_claims(state, **cfg);
             it = claims->find(std::string(triple));
-            note = "the package index, refreshed by this command, lists no platform for it";
+            note = "the package index, refreshed now, lists no platform for it";
         }
         const bool found = it != claims->end() && !it->second.empty();
         std::scoped_lock guard(g_columnLock);

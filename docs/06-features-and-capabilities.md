@@ -251,7 +251,8 @@ aspirational; `.slang` was removed from mcpp's built-in table and now arrives
 this way.
 
 `rule_module` names the module a consumer's build program imports to reach the
-rule, and whose `compile()` it calls. Declared rather than scanned out of the
+rule, and whose `compile()` it calls -- or, of a feature that states no
+`device_extensions`, whose `apply()` it calls in every build (2026.12.28.1+). Declared rather than scanned out of the
 source, because the program has to be **written** before anything is compiled
 and a build that scanned a dependency to decide what to write would order the
 two the wrong way round.

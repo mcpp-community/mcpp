@@ -192,6 +192,20 @@ inline void pack_program(const char* name) {
     std::printf("mcpp:pack-program=%s\n", name);
 }
 
+// THE PRODUCTS OF THIS PACKAGE, PLACED IN ONE MORE DIRECTORY (protocol 23, mcpp
+// 2026.12.28.1). When a build of the package has succeeded, its programs and
+// libraries, with the files beside them, are placed in `dir`, a path relative
+// to the project's root with `/` separators. The engine's own path,
+// `target/<target>/<profile>/bin/`, stays. The files are replaced by a rename,
+// a build that fails changes none of them, one no target makes any more is
+// removed, and `mcpp clean` removes them. Tests are not placed. Stated by the
+// program of the package being built; a dependency's program lays out nothing.
+//
+//     mcpp::place_products("target/debug");
+inline void place_products(const char* dir) {
+    std::printf("mcpp:place-products=%s\n", dir);
+}
+
 // The memory layout for a freestanding link. Reaches the CONSUMER's link line
 // (like link_lib/link_search, unlike include_dir), because the package that
 // knows a board's layout is not the package being built.

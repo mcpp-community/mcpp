@@ -1895,25 +1895,18 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
                 if (auto it = ft.find("rule_module");
                     it != ft.end() && it->second.is_string())
                     m.featureRuleModule[fname] = it->second.as_string();
-                // The two halves of "this feature is a build rule" must arrive
-                // together. One without the other is a declaration nothing can
-                // act on, and the failure would otherwise land in a consumer's
-                // build rather than in the package that wrote it.
-                {
-                    const bool hasExts = m.featureDeviceExtensions.contains(fname);
-                    const bool hasMod  = m.featureRuleModule.contains(fname);
-                    if (hasExts != hasMod) {
-                        return std::unexpected(error(origin, std::format(
-                            "[features].{} declares `{}` without `{}`. A build rule states "
-                            "both:\n"
-                            "       `device_extensions` is what it compiles, `rule_module` is "
-                            "how a\n"
-                            "       consumer's build program reaches it.",
-                            fname,
-                            hasExts ? "device_extensions" : "rule_module",
-                            hasExts ? "rule_module" : "device_extensions")));
-                    }
-                }
+                // Extensions without a module: files nothing can compile, and
+                // the failure would otherwise land in a consumer's build rather
+                // than in the package that wrote it. A module without
+                // extensions compiles no source of its own and applies to every
+                // package that requests the feature (design 2026-12-28 §2.9).
+                if (m.featureDeviceExtensions.contains(fname) && !m.featureRuleModule.contains(fname))
+                    return std::unexpected(error(origin, std::format(
+                        "[features].{} declares `device_extensions` without `rule_module`: "
+                        "`device_extensions`\n"
+                        "       is what a build rule compiles, and `rule_module` is how a consumer's "
+                        "build program\n"
+                        "       reaches it.", fname)));
                 // #253: per-feature per-glob compile flags — same entry grammar
                 // as [build].flags (shared parse_glob_flags_value), gated by
                 // this feature and folded in AFTER base globFlags at activation
@@ -3755,6 +3748,7 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
     if (auto v = doc->get_string("build.batch_fetch")) m.buildConfig.batchFetch = *v;
     if (auto v = doc->get_string("build.plan_locks")) m.buildConfig.planLocks = *v;
     if (auto v = doc->get_string("build.lock_wait")) m.buildConfig.lockWait = *v;
+    if (auto v = doc->get_string("build.reproducibility")) m.buildConfig.reproducibility = *v;
     if (auto v = doc->get_string("build.memory_threshold")) m.buildConfig.memoryThreshold = *v;
     else if (auto n = doc->get_int("build.memory_threshold")) m.buildConfig.memoryThreshold = std::to_string(*n);
     if (auto v = doc->get_string("build.private_fragment")) m.buildConfig.privateFragment = *v;
@@ -6565,7 +6559,9 @@ std::string default_template(std::string_view packageName) {
     // M5.0: minimal mcpp.toml — convention over configuration.
     // sources / target / standard are all auto-inferred. Users add fields as
     // they grow out of the defaults.
-    return std::format(R"([package]
+    return std::format(R"(# For agents: mcpp --agent-skill-doc
+
+[package]
 name        = "{}"
 version     = "0.1.0"
 description = "A modular C++23 package"

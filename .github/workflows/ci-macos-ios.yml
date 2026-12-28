@@ -202,7 +202,7 @@ jobs:
           "$MCPP_FRESH" build --target aarch64-ios-sim 2>&1 | tee plain.log
           grep -q 'carries no compiler runtime for aarch64-ios-sim' plain.log || { echo "FAIL: no degradation named the missing compiler runtime"; exit 1; }
           grep -q "links the SDK's libc++ under" plain.log && { echo "FAIL: a program without import std was reported as mixing libc++"; exit 1; }
-          ninja=$(ls target/aarch64-ios-sim/*/build.ninja | head -1)
+          ninja=$(ls target/.build/*/build.ninja | head -1)
           grep -q -- '-isystem[^ ]*iPhoneSimulator[^ ]*/usr/include/c++/v1' "$ninja" || { echo "FAIL: the plain program does not take the SDK's C++ headers"; grep -o -- '-isystem[^ ]*c++/v1' "$ninja" | sort -u; exit 1; }
           grep -q -- '-isystem[^ ]*xim-x-llvm[^ ]*/c++/v1' "$ninja" && { echo "FAIL: the plain program still takes the payload's C++ headers"; exit 1; }
           art=$(ls target/aarch64-ios-sim/*/bin/iosplain | head -1)

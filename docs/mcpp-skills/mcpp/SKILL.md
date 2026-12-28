@@ -1,12 +1,12 @@
 ---
 name: mcpp
-description: Use mcpp, the build tool and package manager for C++23 modules - its architecture and concepts, which command a task needs, the project conventions, and what to do when mcpp itself is wrong - analyse it, work around it, report it, fix it.
+description: Use mcpp, the build tool and package manager for C++23 modules - its architecture and concepts, which command a task needs, the ecosystem's libraries and conventions, and what to do when mcpp itself is wrong - analyse it, work around it, report it, fix it.
 ---
 
 # mcpp
 
-mcpp builds C++23 module projects that `mcpp.toml` describes. Every command
-answers `--agent-skill-doc` with a sheet that ends with the related commands.
+mcpp builds C++23 module projects that `mcpp.toml` describes. `mcpp --agent-skill-doc
+<word>` prints one sheet: a command, a topic, or a package (`mcpplibs.mwrap`).
 
 ## Architecture
 
@@ -15,18 +15,14 @@ answers `--agent-skill-doc` with a sheet that ends with the related commands.
 - The home (`~/.mcpp`, or `MCPP_HOME`) holds the toolchains, the std module,
   the packages and the cache. A compiler of the host is used only when the
   project states it (`mcpp why toolchain` says which one was used).
-- Two kinds of package. An mcpp package (`namespace.name`: a library, a
-  plugin; mcpp-index) is a dependency, resolved before planning and locked in
-  `mcpp.lock`. A provider's package (`xim:name`: a tool, a runtime, a
-  toolchain; xim-pkgindex) belongs to the project environment.
-- The project environment: `[xlings.workspace]` lists the tools and runtimes
-  the project's build programs, tests and `mcpp run` find on `PATH` (`mcpp add
-  xim:<name>`); `[xlings] subos = "<name>"` keeps it the project's own.
-- A build program (`build.mcpp`) runs before the build and states flags,
-  generated sources and actions; plugins are libraries it imports
-  (`mcpp.plugins`: `rules-*`, `deps-*`, `dist-*`, `tools-*`).
+- An mcpp package (`namespace.name`, of mcpp-index) is a dependency, locked in
+  `mcpp.lock`. A provider's package (`xim:name`, of xim-pkgindex) is a tool, a
+  runtime or a toolchain of the project's environment: `mcpp add xim:<name>`
+  puts it under `[xlings.workspace]`, on `PATH` for the build, tests and runs.
+- The products are in `target/<target>/<profile>/bin/`, whatever the compiler
+  and the flags; `target/.build/` is mcpp's own.
 
-## Tasks
+## Commands
 
 | section | commands | for |
 |---|---|---|
@@ -36,25 +32,23 @@ answers `--agent-skill-doc` with a sheet that ends with the related commands.
 | Distribute | `pack`, `publish`, `emit`, `xpkg` | ship a program or a library |
 | Machine | `toolchain`, `cache`, `self` | toolchains, the cache, the home |
 
-Ask mcpp: `mcpp --help`, `mcpp <command> --agent-skill-doc`, `mcpp why <topic>`.
+A command that builds takes `--reproducibility strict|default|relaxed`: how fixed
+the inputs of the build are.
 
-## Conventions
+## The libraries
 
-- A module is one `.cppm`: the exported interface, then `module :private;`
-  with what is not exported and the implementation. mcpp builds the private
-  fragment as a unit of its own, so an edit there recompiles no importer.
-- Dependencies are full identities as dotted keys in name order, as
-  `mcpp add` writes them: `mcpplibs.cmdline = "0.3.0"` under `[dependencies]`.
-- A library is chosen in this order: a module library of mcpp-index (the
-  `mcpplibs` namespace is maintained by its community); the module wrapper of
-  an established library; a `compat.*` library; a CMake or vcpkg package
-  through the `deps-cmake` or `deps-vcpkg` plugin. A module that exists is
-  depended on, not written again.
-- An established C or C++ library (zlib, sqlite3, lua, opencv) is used through
-  its module wrapper in `mcpplibs.mwrap` rather than through headers:
-  `mcpp search mwrap`, https://github.com/mcpplibs/mwrap.
-- Before using a dependency's interface, read `mcpp info <package>
-  --agent-skill-doc`: its author's account of it, read as its documentation.
+Look for one before writing one: `mcpp search <word>`, in this order.
+
+| packages | are | used by |
+|---|---|---|
+| `mcpplibs.*` | libraries written as C++23 modules: `cmdline`, `os` (files, processes, terminals on every system), `mtest` | `import` |
+| `mcpplibs.mwrap` | about 300 C and C++ libraries as modules, one feature each: zlib, sqlite3, openssl, boost, imgui ... | the feature, then `import`, with the names of the library |
+| `compat.*` | about 400 C and C++ libraries built from their sources | `#include`, where no module wraps it |
+| `mcpp.plugins` | build plugins: CMake and vcpkg packages, CUDA, Qt, installers | `[build-dependencies]` |
+
+- `mcpp add` writes a dependency as a dotted key: `mcpplibs.cmdline = "0.8.0"`.
+- Read `mcpp --agent-skill-doc <package>` before using its interface: its
+  author's account of it, read as its documentation.
 - A key mcpp does not know is reported, never ignored; fix it, do not mute it.
 
 ## Reading a message
@@ -69,32 +63,23 @@ Ask mcpp: `mcpp --help`, `mcpp <command> --agent-skill-doc`, `mcpp why <topic>`.
 
 ## When mcpp itself seems wrong
 
-A defect of mcpp is an exit 70 or a crash, a remedy that does not remedy, a
-result the documentation states otherwise, or two runs of the same inputs
-that differ. An error of the compiler in the project's own code is not one.
+An exit 70 or a crash, a remedy that does not remedy, a result the documentation
+states otherwise, two runs of the same inputs that differ: not an error of the
+compiler in the project's own code.
 
 1. Analyse: `mcpp explain <token>`; `mcpp why toolchain|deps|flags`;
-   `mcpp build -v` for each step; `target/.last-result.json`, the record of
-   the last build; `mcpp self doctor` for the home.
+   `mcpp build -v`; `target/.last-result.json`; `mcpp self doctor`.
 2. Reduce it to the smallest project that shows it (`mcpp new repro`).
 3. Unblock the work: `mcpp clean`, `--cache off`, `-j 1`, another
    `--toolchain`, or the switch the `help:` line names. A workaround kept in
    the project carries a comment naming the defect.
-4. Propose a report: mcpp welcomes them. Ask the user before opening it,
-   unless they have already said to; when the cause is located, ask in the
-   same question whether to open a pull request with the fix as well.
-5. Print the address of what was opened, for the user to review.
-
-An issue (`gh issue create -R mcpp-community/mcpp --label bug`; or
-`upstream-bug`, `documentation`, `enhancement`) carries the command, its full
-output, `mcpp --version`, `mcpp self env` and the smallest project.
-
-## Contributing to mcpp
-
-`mcpp build` and `mcpp test` in a checkout; `AGENTS.md` states the rules and
-`.agents/skills/` the procedures; a fix is one pull request with its test.
+4. Propose a report, and with the cause located a fix. Ask the user before
+   opening either, unless they have already said to, and print its address.
+   `gh issue create -R mcpp-community/mcpp --template bug.md` (`feature.md` for
+   a capability) states the sections; what was tried and what was looked up
+   are two of them.
 
 ## Where to read on
 
-https://github.com/mcpp-community/mcpp/tree/main/docs (the documentation),
-mcpp-index and mcpp-plugins beside it, openxlings/xim-pkgindex (tools).
+https://github.com/mcpp-community/mcpp/tree/main/docs; in a checkout of mcpp,
+`AGENTS.md` states the rules of a change and `.agents/skills/` the procedures.

@@ -35,7 +35,7 @@ E2E machine{"machine", s::home_fixture, resource{"machine"}, [] {
                                        {"src/main.cpp", "import greetdep;\nint main() { return greet_value() == 7 ? 0 : 1; }\n"}});
         auto r = proj.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        const auto res = first(proj.at("target"), "*/*/resolution.json");
+        const auto res = first(proj.at("target"), ".build/*/resolution.json");
         const auto bin = first(proj.at("target"), "*/*/bin/closure");
         expect(fatal(res.has_value())) << "FAIL: no resolution.json";
         expect(fatal(bin.has_value())) << "FAIL: no executable";

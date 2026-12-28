@@ -110,7 +110,7 @@ int main() {
         expect(fatal(e2e::succeeded(rel.mcpp({"build", "--release"}))));
         auto et = rel.mcpp({"test", "--profile", "release", "where"});
         expect(e2e::succeeded(et)) << "the release test (its file did not find its directory)";
-        const auto rg = s::glob(rel.at("target"), "*/*/build.ninja");
+        const auto rg = s::glob(rel.at("target"), ".build/*/build.ninja");
         expect(fatal(eq(rg.size(), 1u))) << "build and test are several configurations";
         expect(e2e::contains(s::text(et), "library rel@0.1.0/src/where.cppm")) << "the code under test is not trimmed as built";
         const auto where_edges = std::ranges::count_if(s::ninja_log_outputs(rg.front().parent_path()), [](const std::string& o) {

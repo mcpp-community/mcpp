@@ -251,7 +251,7 @@ E2E basics{"basics", s::home_fixture, [] {
         // built for it.
         {
             std::string db;
-            for (const auto& f : s::glob(p.at("target"), "*/*/compile_commands.json")) db = s::read_file(f);
+            for (const auto& f : s::glob(p.at("target"), ".build/*/compile_commands.json")) db = s::read_file(f);
             expect(fatal(e2e::contains(db, "c.private.cpp"))) << "A: the fragment's unit is not in the compile database";
             // JSON writes a Windows separator as two backslashes.
             std::string generic;
@@ -1157,7 +1157,7 @@ int main() {
         expect(fatal(e2e::contains(s::text(r), "file " + (work / "c/src/main.cpp").string()))) << "R2: trim_paths = false still trimmed\n" << s::text(r);
         auto pd = mk("d", "[profile.release]\ndebug = true");
         expect(fatal(e2e::succeeded(pd.mcpp({"build", "--release"}, o)))) << "release with debug failed";
-        const auto g = s::glob(pd.at("target"), "*/*/source-map.gdbinit");
+        const auto g = s::glob(pd.at("target"), ".build/*/source-map.gdbinit");
         expect(fatal(!g.empty())) << "no source-map.gdbinit";
         expect(e2e::contains(s::read_file(g.front()), "set substitute-path app@1.2.0 " + (work / "d").string())) << "source-map.gdbinit does not map the root package back";
     };

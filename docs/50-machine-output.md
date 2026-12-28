@@ -480,7 +480,7 @@ mcpp self config --format json
   "mirror": {"value": "CN", "reason": "time zone Asia/Shanghai"},
   "indices": [{"name": "mcpplibs", "url": "https://github.com/mcpplibs/mcpp-index.git",
                "artifact": true, "default": true}],
-  "retention": {"cacheUnusedDays": 30, "buildKeepDays": 3},
+  "retention": {"cacheUnusedDays": 30, "cacheMaxSize": 53687091200, "buildKeepDays": 3},
   "notices": {"update": true},
   "provider": {
     "name": "xlings", "pinned": "2026.12.5.3", "installed": true,
@@ -503,8 +503,9 @@ names gives way to the one mcpp ships.
 names the tier the archive directories come from. `state` is the path of the
 provider's own record, whose contents are not part of the document. The command
 writes nothing; `--format` does not combine with `--mirror`,
-`--cache-unused-days`, `--keep-days` or `--update-notice`. `notices.update` is
-`[notices] update` *(2026.12.20.1+)*.
+`--cache-unused-days`, `--cache-max-size`, `--keep-days` or `--update-notice`.
+`notices.update` is `[notices] update` *(2026.12.20.1+)*; `cacheMaxSize` is
+`[cache] max_size` in bytes, `0` for none *(2026.12.28.1+)*.
 
 ### `mcpp.self.update` — an update of mcpp through xlings *(2026.12.20.1+)*
 
@@ -554,6 +555,24 @@ mcpp cache list --format json
 
 `data` is `{root, entries[]}`, the same document `--json` prints bare.
 
+### `mcpp.cache.stats` — what the build cache holds and occupies *(2026.12.28.1+)*
+
+```
+mcpp cache stats --format json
+```
+
+```json
+{
+  "root": "/home/u/.mcpp/build-cache/v1", "entries": 812,
+  "bytes": 5562564608, "occupied": 4117954560,
+  "limits": {"max_size": 53687091200, "unused_days": 30},
+  "kinds": [{"kind": "pkg", "entries": 164, "bytes": 1503238553}]
+}
+```
+
+`bytes` is the sum of the entries' sizes and `occupied` counts each content once.
+A limit of `0` is none.
+
 ### `mcpp.why.sources` — the source of each tool *(mcpp 2026.10.1.3+)*
 
 ```
@@ -591,7 +610,7 @@ Each entry is `{subject, value, class, origin, decidedFor, considered[]}`:
 ```
 
 Every build writes the same record into
-`target/<triple>/<fingerprint>/resolution.json` under `sources`. The subject
+`target/.build/<key>/resolution.json` under `sources`. The subject
 `sysroot` records the target base's statement; `run_under` records the
 execution host's wrapper. `mcpp why sysroot --format json` is
 `mcpp why sources sysroot` (2026.10.24.1+).
@@ -664,7 +683,7 @@ installation, which is located on the machine rather than installed by mcpp. A
 target row is `{target, note, toolchain, pin, status, default}`, and `status` is
 one of `installed` / `available` / `via dependency graph` / `planned`.
 A target row also carries `platform` (2026.10.27.1+): the platform package the
-target table selects for it (`mcpplibs.openkal-platform@0.34.2`), or `null`.
+target table selects for it (`mcpplibs.openkal-platform@0.34.6`), or `null`.
 
 **`toolchain` and `pin` are not the same field twice.** `toolchain` is what
 the row is associated with — the installed payload on an installed row, the
@@ -1184,7 +1203,7 @@ mcpp build [target] [-p <member>] [--release] --message-format json
 Standard output is NDJSON. Each line but the last is an event:
 
 ```jsonc
-{"schemaVersion":1,"kind":"mcpp.event","event":"plan","configuration":{"triple":"x86_64-linux-gnu","profile":"dev","fingerprint":"c0641c458b2bde43","outputDir":"/…/target/x86_64-linux-gnu/c0641c458b2bde43"}}
+{"schemaVersion":1,"kind":"mcpp.event","event":"plan","configuration":{"triple":"x86_64-linux-gnu","profile":"dev","fingerprint":"c0641c458b2bde43","outputDir":"/…/target/.build/c0641c458b2bde43"}}
 {"schemaVersion":1,"kind":"mcpp.event","event":"progress","finished":12,"total":34}
 {"schemaVersion":1,"kind":"mcpp.event","event":"artifact","artifact":{"name":"app","kind":"bin","path":"/…/bin/app","launch":{…}}}
 ```
@@ -1224,7 +1243,7 @@ terminal is therefore visible to an IDE that reads the record, and the reverse.
 | `status` | `running`, `ok`, `failed`, or `cancelled` |
 | `configuration` | `triple`, `profile`, `fingerprint`, `outputDir`, `platform`, `hostPlatform` (2026.10.27.1+) |
 | `compileDatabase` | the configuration's `compile_commands.json`, or `null` |
-| `artifacts` | `name`, `kind` (`bin`, `test`, `shared`, `static`), `path`, for a runnable product `launch`, and `entry` when the program's beginning or its entry symbol was stated |
+| `artifacts` | `name`, `kind` (`bin`, `test`, `shared`, `static`), `path` (in the engine's directory of the configuration), `productPath` (where the product stands under its target and profile, `target/<target>/<profile>/bin/…`; absent for a test, 2026.12.28.1+), for a runnable product `launch`, and `entry` when the program's beginning or its entry symbol was stated |
 | `diagnostics` | the compilers' diagnostics of a failed build: `severity`, `message`, `path`, `range` |
 
 **Text** *(2026.11.19.1+)*. The record, the event stream and every envelope are
@@ -1269,7 +1288,7 @@ envelope is the command's own record. The fields are the same.
 
 ```json
 {"schemaVersion":1,"kind":"mcpp.last-result","kindVersion":1,
- "data":{"result":"/…/target/x86_64-linux-gnu/c0641c458b2bde43/result.json","status":"ok","finishedAt":1792964065954}}
+ "data":{"result":"/…/target/.build/c0641c458b2bde43/result.json","status":"ok","finishedAt":1792964065954}}
 ```
 
 **Several legs** *(2026.10.30.1+)*. A command over a target set, or over more

@@ -229,6 +229,11 @@ struct LinkUnit {
     // producer; without that, ninja reports "no known rule to make it" naming a
     // file the link command does in fact write.
     std::filesystem::path           importLibrary;     // relative to plan.outputDir
+    // The program database of a program or a shared library of the MSVC ABI
+    // whose profile has debug information (mcpp#1144): the linker writes it
+    // beside the image, so it is an output of the link edge as the import
+    // library is. Empty elsewhere: ELF and MinGW carry theirs in the image.
+    std::filesystem::path           programDatabase;   // relative to plan.outputDir
     // The generated module-definition file, on the MSVC ABI only.
     //
     // MSVC exports nothing from a DLL without `__declspec(dllexport)` or a
@@ -670,7 +675,20 @@ struct BuildPlan {
     std::string                     dialectFlags;
 
     std::filesystem::path           projectRoot;      // where mcpp.toml lives
-    std::filesystem::path           outputDir;        // target/<triple>/<lineage>/
+    std::filesystem::path           outputDir;        // target/.build/<key>/ (mcpp.build.target_layout)
+    // WHERE THE PRODUCTS ARE PLACED (mcpp.build.products, design 2026-12-28
+    // §2.4): `target/<target>/<profile>`, relative to the project's root, and
+    // the directories the build programs stated (`mcpp::place_products`), each
+    // for one product directory. Empty for a plan whose products are read
+    // where they are built: a host tool's, the build programs' graph, a plan
+    // in a directory of its own.
+    struct ProductPlace {
+        std::filesystem::path from;   // a product directory, relative to outputDir
+        std::filesystem::path to;     // relative to the project's root
+        std::string           by;     // the package whose build program stated it
+    };
+    std::filesystem::path           productRoot;
+    std::vector<ProductPlace>       productPlaces;
     // The engine the graph's commands run: the directory's link to this
     // engine (mcpp.build.graph_engine); empty, this engine's own path.
     std::filesystem::path           engine;
@@ -2469,6 +2487,40 @@ static void apply_own_standards(BuildPlan& plan, const std::vector<mcpp::modgrap
         cu.atOwnStandard = true;
         cu.packageCxxflags.append_range(mcpp::toolchain::cppfly::own_level_flags(
             tc, it->second.canonical, it->second.level, plan.dialectFlags));
+    }
+}
+
+// Whether the link words of `flags` decide what becomes of the debug information.
+bool states_program_database(const std::vector<std::string>& flags) {
+    for (auto const& flag : flags) {
+        std::string words = flag;
+        for (auto& c : words) c = c == ',' ? ' ' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        std::istringstream in(words);
+        for (std::string word; in >> word;)
+            if ((word.front() == '/' || word.front() == '-')
+                && (word.substr(1) == "DEBUG" || word.substr(1).starts_with("DEBUG:") || word.substr(1).starts_with("PDB:")))
+                return true;
+    }
+    return false;
+}
+
+// The program databases of the images of the MSVC ABI (mcpp#1144). A profile with
+// debug information keeps it: `<name>.pdb` beside the image, where a debugger
+// looks for it, and `<file>.pdb` where another image of the directory has that
+// name (`tool.exe` beside `tool.dll`). Link words that decide it themselves
+// (`/DEBUG...`, `/PDB:...`) are the project's own, and the link is left to them.
+void state_program_databases(BuildPlan& plan) {
+    const auto& config = plan.manifest.buildConfig;
+    if (!config.debug || config.strip || states_program_database(config.ldflags)) return;
+    std::set<std::filesystem::path> taken;
+    for (auto& lu : plan.linkUnits) {
+        if (lu.kind == LinkUnit::StaticLibrary || states_program_database(lu.linkFlags)) continue;
+        lu.programDatabase = lu.output;
+        lu.programDatabase.replace_extension(".pdb");
+        if (!taken.insert(lu.programDatabase).second) {
+            lu.programDatabase = lu.output;
+            lu.programDatabase += ".pdb";
+        }
     }
 }
 
@@ -5589,6 +5641,7 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
     }
     for (auto& v : artifactVariants) plan.compileUnits.push_back(std::move(v));
     apply_own_standards(plan, packages, tc);
+    if (msvcTarget) state_program_databases(plan);
 
     // A PROGRAM THAT HOLDS ITS C LIBRARY has no loader: it takes no shared
     // library, and where the C library is the system's own nothing holds it.

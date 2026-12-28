@@ -926,8 +926,9 @@ static std::expected<void, std::string> step6_device_extensions_and_rules(Prepar
                         : edge.requestedFeatures;
                 for (auto const& f : depFeatures) {
                     auto it = dep.manifest.featureDeviceExtensions.find(f);
-                    if (it == dep.manifest.featureDeviceExtensions.end()) continue;
-                    for (auto const& e : it->second)
+                    const auto claimed = it == dep.manifest.featureDeviceExtensions.end()
+                                             ? std::vector<std::string>{} : it->second;
+                    for (auto const& e : claimed)
                         if (std::ranges::find(collected, e) == collected.end())
                             collected.push_back(e);
                     // The module a synthesised build program imports for this
@@ -962,12 +963,17 @@ static std::expected<void, std::string> step6_device_extensions_and_rules(Prepar
                                 list.empty() ? "nothing" : list));
                         }
                     }
+                    // A module that compiles no source of its own applies to
+                    // the package whose build program asked for it. In the
+                    // build programs' own graph the same feature stands under
+                    // `[dependencies]` of the program, which applies nothing.
                     if (auto mit = dep.manifest.featureRuleModule.find(f);
                         mit != dep.manifest.featureRuleModule.end()
+                        && (!claimed.empty() || edge.buildTable)
                         && std::ranges::find(ruleModules, mit->second) == ruleModules.end()) {
                         ruleModules.push_back(mit->second);
                         ruleClaims[ci].push_back(RuleClaim{
-                            mit->second, it->second,
+                            mit->second, claimed,
                             std::format("{}:{}", dep.manifest.package.namespace_,
                                         dep.manifest.package.name)});
                     }
@@ -1134,7 +1140,10 @@ static std::expected<void, std::string> step6_device_extensions_and_rules(Prepar
         // rule declared, classified by the same table the source scan uses. A
         // device source no active rule claims is still the orphan refused
         // below, and a package that wants a rule to run without claimed
-        // sources writes its own `build.mcpp`.
+        // sources writes its own `build.mcpp`. A module that states no
+        // extension compiles nothing and has no such condition: it applies to
+        // the package that requested it, through `apply()` (design 2026-12-28
+        // §2.9).
         for (std::size_t ci = 0; ci < state.packages.size(); ++ci) {
             if (ruleClaims[ci].empty()) continue;
             auto& bc = state.packages[ci].manifest.buildConfig;
@@ -1143,6 +1152,10 @@ static std::expected<void, std::string> step6_device_extensions_and_rules(Prepar
             for (auto const& claim : ruleClaims[ci]) {
                 const auto table = mcpp::extension_table_for(bc.moduleExtensions,
                                                              claim.extensions);
+                if (claim.extensions.empty()) {
+                    applies.push_back(claim.module + "::apply");
+                    continue;
+                }
                 const bool claimed = dit != state.deviceSourcesByPackage.end()
                     && std::ranges::any_of(dit->second, [&](const std::string& rel) {
                            return mcpp::classify(std::filesystem::path(rel), table)

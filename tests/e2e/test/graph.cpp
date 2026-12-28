@@ -112,8 +112,8 @@ int main(int argc, char** argv) {
         const auto graph = s::read_file(*nj);
         std::string own, fw;
         for (const auto& l : s::lines_with(graph, " : cxx_link")) {
-            if (std::regex_search(l, std::regex(R"(t_own_main_gtest(\.exe)? : cxx_link)"))) own += l;
-            if (std::regex_search(l, std::regex(R"(t_framework_main(\.exe)? : cxx_link)"))) fw += l;
+            if (std::regex_search(l, std::regex(R"(t_own_main_gtest(\.exe)?( \|[^:]*)? : cxx_link)"))) own += l;
+            if (std::regex_search(l, std::regex(R"(t_framework_main(\.exe)?( \|[^:]*)? : cxx_link)"))) fw += l;
         }
         expect(fatal(!own.empty())) << "no link line for t_own_main_gtest";
         expect(fatal(!fw.empty())) << "no link line for t_framework_main";

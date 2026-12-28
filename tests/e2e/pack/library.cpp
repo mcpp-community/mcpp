@@ -629,7 +629,7 @@ kind = "lib"
         pack();
         std::string host_triple;
         for (const auto& e : entries(lib.at("target")))
-            if (host_triple.empty() && fs::is_directory(e) && e.filename() != "dist") host_triple = e.filename().string();
+            if (host_triple.empty() && fs::is_directory(e) && e.filename() != "dist" && !e.filename().string().starts_with(".")) host_triple = e.filename().string();
         std::string host_os, unservable, servable_unpacked;
         if (host_triple.find("-linux-") != std::string::npos || host_triple.ends_with("-linux")) host_os = "linux";
         else if (host_triple.find("-macos") != std::string::npos) host_os = "macos";

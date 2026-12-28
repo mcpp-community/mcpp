@@ -167,12 +167,15 @@ struct UsageRequirements {
 };
 
 // A unit's system include directories: the dependencies' then the layers',
-// each once, in that order.
+// each once. A directory of a layer stands at the layer's place whoever else
+// publishes it: the layers have an order of their own (the C++ library's
+// headers precede the C library's), which the order of the edges does not have.
 inline std::vector<std::filesystem::path> system_include_dirs(const UsageRequirements& u) {
     std::vector<std::filesystem::path> out;
-    for (auto const* dirs : {&u.includeDirsSystem, &u.includeDirsLayer})
-        for (auto const& d : *dirs)
-            if (std::ranges::find(out, d) == out.end()) out.push_back(d);
+    for (auto const& d : u.includeDirsSystem)
+        if (!std::ranges::contains(u.includeDirsLayer, d) && !std::ranges::contains(out, d)) out.push_back(d);
+    for (auto const& d : u.includeDirsLayer)
+        if (!std::ranges::contains(out, d)) out.push_back(d);
     return out;
 }
 
@@ -237,6 +240,8 @@ UnitIncludeDirs unit_include_dirs(const PackageRoot& p);
 // compiler's dependency scan reads them under the unit's compile, or why it
 // could not be scanned.
 using CompilerAnswer = std::function<std::expected<SourceUnit, std::string>(const SourceUnit&)>;
+// Gives `u` the declaration and the imports of such an answer.
+void take_answer(SourceUnit& u, const SourceUnit& scanned);
 
 // `closures` states each compiled package's closure (mcpp#732); a module name
 // is then unique per closure, and without them in the whole graph. `answer`
@@ -1634,16 +1639,23 @@ void answer_from_compiler(ScanResult& result, const CompilerAnswer& answer) {
             result.errors.push_back(ScanError{u.path, 0, scanned.error()});
             continue;
         }
-        u.provides          = scanned->provides;
-        u.providesInterface = scanned->providesInterface;
-        u.declaration       = scanned->declaration;
-        // A partition import is named by its module in a record (`m:part`);
-        // a re-export the text read stays one only where the scan imports it.
-        u.requires_         = scanned->requires_;
-        std::erase_if(u.reexports, [&](const ModuleId& r) {
-            return std::ranges::none_of(u.requires_, [&](auto const& q) { return q.logicalName == r.logicalName; });
-        });
+        take_answer(u, *scanned);
     }
+}
+
+void take_answer(SourceUnit& u, const SourceUnit& scanned) {
+    u.provides          = scanned.provides;
+    u.providesInterface = scanned.providesInterface;
+    u.declaration       = scanned.declaration;
+    // A partition import is named by its module in a record (`m:part`);
+    // a re-export the text read stays one only where the scan imports it.
+    u.requires_         = scanned.requires_;
+    std::erase_if(u.reexports, [&](const ModuleId& r) {
+        return std::ranges::none_of(u.requires_, [&](auto const& q) { return q.logicalName == r.logicalName; });
+    });
+    // What the compiler found in the private module fragment alone, where the
+    // source was asked as the two units it is compiled as.
+    if (!scanned.fragmentImports.empty()) u.fragmentImports = scanned.fragmentImports;
 }
 
 ScanResult scan_package(const std::filesystem::path& root,

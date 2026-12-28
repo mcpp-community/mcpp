@@ -715,6 +715,7 @@ int build_and_pack_library(const std::string& targetName,
             return 1;
         }
         mcpp::build::populate_dependency_cache(c);
+        if (!mcpp::build::place_products(c)) return 1;
         if (reporting)
             mcpp::build::progress::finished(
                 c.profile, mcpp::build::profile_descriptor(c.plan.manifest.buildConfig));

@@ -14,6 +14,8 @@ export int cmd_cache_list(const mcpplibs::cmdline::ParsedArgs& parsed);
 
 export int cmd_cache_info(const mcpplibs::cmdline::ParsedArgs& parsed);
 
+export int cmd_cache_stats(const mcpplibs::cmdline::ParsedArgs& parsed);
+
 export int cmd_cache_prune(const mcpplibs::cmdline::ParsedArgs& parsed);
 
 // THE CACHE, THEN THE STORE (design 2026-11-22 §3.11). The store's payloads
@@ -70,10 +72,21 @@ int cmd_cache_list(const mcpplibs::cmdline::ParsedArgs& parsed) {
 int cmd_cache_info(const mcpplibs::cmdline::ParsedArgs& parsed) {
     std::string needle = parsed.positional(0);
     if (needle.empty()) {
-        mcpp::ui::error("usage: mcpp cache info <pkg>@<ver>");
+        mcpp::ui::error("usage: mcpp cache info <pkg>@<ver> or a key of `mcpp cache list`");
         return 2;
     }
     return mcpp::bmi_cache::cache_info(needle);
+}
+
+int cmd_cache_stats(const mcpplibs::cmdline::ParsedArgs& parsed) {
+    const auto f = parsed.value("format");
+    if (!f) return mcpp::bmi_cache::cache_stats();
+    if (!mcpp::wire::parse_format(*f)) {
+        mcpp::ui::error(mcpp::wire::unsupported_format(*f));
+        return 2;
+    }
+    mcpp::wire::emit({.kind = "mcpp.cache.stats", .data = mcpp::bmi_cache::cache_stats_json()});
+    return 0;
 }
 
 int cmd_cache_prune(const mcpplibs::cmdline::ParsedArgs& parsed) {

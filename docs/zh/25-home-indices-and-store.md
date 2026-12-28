@@ -204,12 +204,19 @@ upstream（§3）与归档目录是不同事物的来源，两者并存：upstre
 | 键 | 默认 | 移除的内容 |
 |---|---|---|
 | `[cache] unused_days` | 30 | 构建后每天至多一次：该天数内没有构建使用过的缓存条目（包、`std` 模块、host 工具、单元、构建程序的输出） |
+| `[cache] max_size` | `"50GiB"` | 同一时刻，缓存占用超过该大小时：最久未使用的条目，依次进行。最近一天使用过的条目与 `std` 模块不移除（2026.12.28.1+） |
 | `[build] keep_days` | 3 | `mcpp build` 或 `mcpp test` 后，每个工程每天至多一次：该天数内没有构建使用过的构建目录，以及保留的目录中的选择计划与包实例 |
 | `[build] target_budget` | 无 | 每次 `mcpp build` 或 `mcpp test` 后，`target/` 超过该大小（`"20GiB"`、`"512MiB"`）时：没有任何配置记录为当前的构建目录，不论其年龄（2026.11.8.1+） |
 
 `0` 表示全部保留。`target_budget` 从工程（或工作区根）的 `mcpp.toml` 读取，否则从 config.toml
-读取。仍在使用的目录超过预算时，构建给出警告并列出最大的三个；仍在使用的目录不会被删除。`mcpp self config --cache-unused-days <N>` 与 `--keep-days <N>` 写入它们，
-`mcpp self config` 显示它们。
+读取。仍在使用的目录超过预算时，构建给出警告并列出最大的三个；仍在使用的目录不会被删除。`mcpp self config --cache-unused-days <N>`、`--cache-max-size <大小>` 与
+`--keep-days <N>` 写入它们，`mcpp self config` 显示它们。大小是字节数，或带单位 `KiB`、`MiB`、`GiB`、`TiB`；
+`GB` 与 `G` 即 `GiB`。
+
+**相同的内容只保存一份（2026.12.28.1+）。** 键不同的条目常含有相同的文件：同一个包的两组 feature，或输入有变化而目标文件不变的
+单元。包、单元与 `std` 模块的文件是 `build-cache/v1/blob/` 下每份内容一个文件的硬链接，比较过字节之后才建立。条目的含义不依赖于
+此：没有硬链接的卷为每个条目保存一份副本。更早的 mcpp 写下的条目由每天的回收逐步共享，每天两秒，或由 `mcpp cache gc` 一次完成。
+`mcpp cache stats` 给出各条目的大小之和与实际占用；上限按后者判断。
 
 缓存条目的文件写入后不再改变，以 `noatime` 或 `relatime` 挂载的文件系统也不记录读取，因此由 mcpp
 记录使用：构建使用一个条目时，把条目记录文件（`entry.json`、`std-module.json`）的时间设为当前时间，
@@ -256,7 +263,7 @@ locator 在本地校验成功后、获取资源之前保存。离线缺资源或
 被清空并重新构建，由一行说明：
 
 ```
-Replaced target/x86_64-linux-gnu/d1c5a2f07b3e4c68 (41.2 MiB): the machine stopped during its last build, and nothing compiled there is reused
+Replaced target/.build/d1c5a2f07b3e4c68 (41.2 MiB): the machine stopped during its last build, and nothing compiled there is reused
 ```
 
 依赖与未改变的单元由 home 的缓存提供。缓存的条目陈述其文件的大小，文件缺失或被截短的条目重新生成。

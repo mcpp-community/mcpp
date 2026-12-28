@@ -749,6 +749,7 @@ target       = "x86_64-linux-musl" # Default build target when no --target is pa
 macos_deployment_target = "14.0"   # Minimum supported OS version for macOS artifacts (macOS only)
 dependency_linkage = "static"     # How dependencies arrive: static (default) | shared (§ below)
 cache        = "global"           # Global dependency cache: global (default) | local | off (§2.10)
+reproducibility = "default"       # How fixed the inputs of a build are: strict | default | relaxed (§ below)
 jobs         = "auto"             # Concurrent compiles: a positive number, or "auto" (§ below)
 bmi_schedule = "auto"             # Module-edge scheduling: auto (= off) | on | off (§ below)
 private_fragment = "unit"         # A private module fragment: unit (default) | conservative (a unit; any purview directive refuses) | as-written (chapter 26)
@@ -869,10 +870,11 @@ A consumer receives a dependency's directories as system headers when the
 dependency's source is immutable -- an index version or a git commit -- and so
 do the directories of the target side's layer suppliers *(2026.12.20.1+)*: GCC and
 clang get `-isystem`, `cl.exe` gets `/external:I` with `/external:W0`, after
-every `-I`. A consumer that compiles with `-Wall -Werror` does not fail on such a
-header; `-Wsystem-headers` in its `[build] cxxflags` shows their diagnostics. A
-path dependency and a workspace member are the project's own code: their
-directories stay `-I`. Where a layer supplier is read by path, its headers stay
+every `-I`. The layers' directories come last, from the C++ library down to the
+kernel interface, whichever dependency names them. A consumer that compiles with
+`-Wall -Werror` does not fail on such a header; `-Wsystem-headers` in its
+`[build] cxxflags` shows their diagnostics. A path dependency and a workspace
+member are the project's own code: their directories stay `-I`. Where a layer supplier is read by path, its headers stay
 in the unit's depfile, so an edit of them compiles the unit again.
 
 #### Assignable macros *(mcpp 2026.12.9.1+)*
@@ -1150,7 +1152,7 @@ definition the build links into both images from **one object**, such as the
 `std` module's initialiser in every C++ image that imports `std`; and that same
 initialiser against the toolchain's own C++ runtime, which exports it from
 GCC 16 on. A name of the same shape defined anywhere else is still a finding. The verdict is recorded
-in `target/<triple>/<fp>/resolution.json` under `runtime.symbol_provision`,
+in `target/.build/<key>/resolution.json` under `runtime.symbol_provision`,
 with the count and its denominator, so CI can read it without `readelf`.
 
 It is a warning by default and an error under `--strict`. The ways out are
@@ -1240,7 +1242,7 @@ compile_commands = "compile_commands.json"   # a path relative to the project ro
 ```
 
 Every build writes its configuration's database,
-`target/<triple>/<fingerprint>/compile_commands.json`; its location is in the
+`target/.build/<key>/compile_commands.json`; its location is in the
 result record (`compileDatabase`, [50](50-machine-output.md) §9) and in
 `mcpp emit build-database`. A copy at the project root is written only when this
 key names one. Until 2026.10.26.1 every build wrote `compile_commands.json` at
@@ -1566,6 +1568,31 @@ exception: [json.exception.type_error.316]`, and on Windows every non-ASCII
 project path or home failed that way, including names the system's code page
 could spell (mcpp#693). The skip of names outside the Windows ANSI code page
 dates from mcpp#516.
+
+### `reproducibility` — how fixed the inputs of a build are (mcpp 2026.12.28.1+)
+
+```toml
+[build]
+reproducibility = "strict"
+```
+
+| level | the inputs of a build | the engine's directories |
+|---|---|---|
+| `"strict"` | packages and tools of the ecosystem alone, each at the version `mcpp.lock` records; a warning is an error, and `trim_paths` is on unless the profile states it | one for each exact set of inputs |
+| `"default"` | the ecosystem first; every other source is reported | one for each configuration, kept over time ([§2.9](#29-profilename--build-profiles)) |
+| `"relaxed"` | as `"default"` | of each target and profile, the one its last build used |
+
+`"strict"` is for a release and for CI that repeats one: it is `--locked`,
+`--managed-only` and `--strict` in one word, and a build without a `mcpp.lock`
+that needs one is refused. `"relaxed"` is for a machine short of disk: switching a
+flag back compiles again what the other value had compiled. No level changes what
+is compiled, nor where the products are: `target/<target>/<profile>/bin/` under
+all three.
+
+The value is the first of `--reproducibility` or `MCPP_REPRODUCIBILITY`, this key,
+the same key of `~/.mcpp/config.toml`, and `"default"`. Another word is refused,
+naming where it stands. `mcpp clean --keep-latest` does once what `"relaxed"`
+does after every build.
 
 ### 2.3.1 `[build] accel` — the accelerator this build targets
 
@@ -2042,6 +2069,15 @@ server that outlives the compile that started it and ends with that compile's
 process unit; `/Zi`, `/ZI` and `/FS` in a package's flags are refused before
 anything compiles.
 
+On the MSVC ABI, with cl.exe and with clang alike, the linker writes the debug
+information of a program or a shared library into its program database,
+`<name>.pdb` beside it, when the profile has debug information (2026.12.28.1+;
+before, the link kept none and a debugger named no function). The program names
+the file without a directory. An optimising profile states `/OPT:REF,ICF`, which
+`/DEBUG` turns off, and no profile links incrementally. A project whose own
+`ldflags` hold `/DEBUG` or `/PDB:` decides for itself. `mcpp pack` leaves the
+database out; `--debug-symbols <dir>` keeps it there.
+
 - Selection & default: a bare `mcpp build` uses the **`dev`** profile (`-O0 -g`) — the
   mainstream convention (cf. Cargo/Meson/CMake/Zig/Bazel). **Release is opt-in:**
   `mcpp build --release` (shorthand) or `--profile release`. `--dev` is the explicit
@@ -2054,7 +2090,10 @@ anything compiles.
   (A project that defaults to dev should pass `--release` when producing a distributable.)
 - Built-in profiles: `release` (-O2) / `dev`, `debug` (-O0 -g) / `dist` (-O3 + strip;
   **LTO is not enabled by default**). `[profile.<built-in name>]` can override a
-  built-in definition wholesale.
+  built-in definition wholesale. `debug` is another spelling of `dev`: one
+  directory, unless the project states a `[profile.debug]` of its own. A name that
+  is neither built in nor stated by the project is refused with the closest one
+  (2026.12.28.1+; before, `--profile relase` built with the knobs of `release`).
 - **The order of the flag lists.** Each of `cflags`, `cxxflags` and `ldflags`
   reaches a command as `[build]`'s, then the profile's, then
   `[target.<selector>.build]`'s: where a compiler or a linker takes the last of
@@ -2129,11 +2168,12 @@ anything compiles.
   [08 — The size of a test build](08-testing.md#the-size-of-a-test-build)).
   cl.exe has no level below `/Z7`, which `"lines"` compiles with there. Any other
   string is refused.
-- **Each profile owns its own build directory.** The resolved profile knobs
-  participate in the fingerprint, so `target/<triple>/` holds one hash directory
-  per profile and switching between them is incremental instead of a full
-  rebuild. It also means the disk cost scales with the number of profiles
-  actually use.
+- **Each profile owns its own directories.** Its products are under
+  `target/<target>/<profile>/bin/`, which its name and the target's decide and its
+  knobs do not (2026.12.28.1+). The engine's own directory of a configuration,
+  `target/.build/<key>/`, is one for each set of knobs, so switching between
+  profiles is incremental instead of a full rebuild; the disk cost scales with the
+  number of profiles in use.
 - **A configuration keeps one directory over time (2026.10.31.3+).** The part of
   the fingerprint a developer switches between -- the compiler family, the
   target, the standard library's family, the standard, the configuration's
@@ -2184,7 +2224,7 @@ the cache out while diagnosing something, and to give CI a no-sharing baseline.
 A host tool stays in the shared store under every mode: a tool is addressed by
 its sources and the host, and one entry serves every project that builds it;
 `local` applies to the dependencies its build compiles.
-`off` additionally clears this build's `target/<triple>/<fp>/` for a cold
+`off` additionally clears this build's `target/.build/<key>/` for a cold
 rebuild; `--no-cache` is a deprecated alias for it.
 
 Precedence: `--cache <mode>` **>** `MCPP_BUILD_CACHE` **>** `[build] cache` **>**
@@ -2233,9 +2273,11 @@ Inspection and reclamation:
 ```
 mcpp cache dir                      # where the cache lives
 mcpp cache list [--json]            # entries, sizes, last use
+mcpp cache stats                    # what the cache holds, by kind, and what it occupies
 mcpp cache info <pkg>@<ver>         # one entry, including the key inputs it was built with
 mcpp cache verify                   # every entry's file list against the disk
-mcpp cache gc --max-size 5GiB       # LRU-collect package and host tool entries to a budget
+mcpp cache gc                       # collect now, by config.toml's [cache] limits
+mcpp cache gc --max-size 5GiB       # ...or to this size, the least recently used first
 mcpp cache gc --older-than 30d      # ...or by how long since they were last used
 mcpp cache clean [--deps|--std|--tools|--all|--legacy]
 ```
@@ -2441,7 +2483,7 @@ finds them, as it does after vcpkg's applocal step or CMake's
 `$<TARGET_RUNTIME_DLLS>`. When two directories offer one name, the first in
 search order is placed and a note names both.
 
-`target/<triple>/<fp>/resolution.json` schema 2 stores the RuntimeBinding,
+`target/.build/<key>/resolution.json` schema 2 stores the RuntimeBinding,
 canonical requirements/providers/artifacts, LinkIntent, platform search
 mechanism, and post-link verdict. `mcpp why runtime` is a pure interpreter of
 the latest stored file: it neither re-resolves the manifest nor launches a
@@ -2603,7 +2645,7 @@ resource ID space belongs to the project. Set `version-info = true` alongside it
 mind the collision: there can be only one `RT_VERSION` at ordinal 1).
 
 To start from the generated script instead of a blank file, copy it out of the
-build directory (`target/<triple>/<fp>/res/<target>.mcpp.rc`) and list it in
+build directory (`target/.build/<key>/res/<target>.mcpp.rc`) and list it in
 `files`. The result is byte-identical, so moving from generated to hand-written
 never changes what ships.
 

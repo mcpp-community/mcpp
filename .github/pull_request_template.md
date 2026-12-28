@@ -2,6 +2,14 @@
 
 <!-- What changes, and why, in declarative sentences. Link the issues it closes. -->
 
+## Verified
+
+<!-- The pull request and the CI run in your fork whose checks passed on this commit
+     (fork, enable its workflows, open the branch as a pull request against the fork's
+     own `main`): the same checks run there, without an approval. Name the jobs that got
+     no machine (macOS). "documentation only" for a change of documentation alone; a
+     maintainer's branch in this repository names its `ci:full` run. -->
+
 ## Criteria
 
 <!-- For each change, the test that fails before it and passes after it, and

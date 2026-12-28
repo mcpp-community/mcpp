@@ -222,7 +222,7 @@ int main() {
                 << "A: " << name << " is not an x86-64 ELF shared object";
         }
         expect(fatal(s::lacks(out, "ld64.lld"))) << "B: ld64.lld appears in the build: " << out;
-        const auto graph = s::glob(app.at("target/x86_64-linux-android"), "*/build.ninja");
+        const auto graph = s::glob(app.at("target"), ".build/*/build.ninja");
         expect(fatal(!graph.empty())) << "B: no build graph for the Android row";
         for (const auto& l : s::lines_with(s::read_file(graph.front()), "ldflags"))
             if (std::regex_search(l, std::regex(R"(^\s*ldflags\s*=)")))
@@ -252,9 +252,9 @@ int main() {
             return s::text(r);
         };
         const auto out_dir = [&] {
-            for (const auto& d : s::glob(p.at("target/aarch64-macos"), "*"))
+            for (const auto& d : s::glob(p.at("target/.build"), "*"))
                 if (fs::is_directory(d)) return d;
-            expect(fatal(false)) << "no target/aarch64-macos/<fp>/ directory written";
+            expect(fatal(false)) << "no target/.build/<key>/ directory written";
             return fs::path{};
         };
         manifest("11.0");

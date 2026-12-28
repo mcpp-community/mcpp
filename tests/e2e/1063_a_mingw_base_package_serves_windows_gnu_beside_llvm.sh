@@ -42,7 +42,7 @@ out=$("$MCPP" build --target x86_64-windows-gnu 2>&1) || fail "the build over th
 grep -qE 'c-abi +ucrt +\(' <<<"$out" || fail "the base's C library is not reported by its name" "$out"
 grep -qE 'c\+\+-abi +libc\+\+ +\(mingw-w64-sysroot@' <<<"$out" || fail "the base's C++ layer is not reported" "$out"
 grep -qE 'compiler-runtime +compiler-rt +\(mingw-w64-sysroot@' <<<"$out" || fail "the base's compiler runtime is not reported" "$out"
-ninja=$(find target/x86_64-windows-gnu -name build.ninja | head -1)
+ninja=$(find target/.build -name build.ninja | head -1)
 cxx=$(grep '^cxxflags' "$ninja")
 grep -q -- "--sysroot=.*mingw-w64-sysroot" <<<"$cxx" && grep -q -- "-stdlib=libc++" <<<"$cxx" \
     || fail "the compile line does not name the base and libc++" "$cxx"

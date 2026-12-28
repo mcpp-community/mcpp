@@ -1160,6 +1160,14 @@ std::vector<fs::path> configuration_dirs(const fs::path& target) {
     return out;
 }
 
+std::vector<fs::path> configuration_dirs(const fs::path& target, std::string_view triple) {
+    auto out = configuration_dirs(target);
+    std::erase_if(out, [&](const fs::path& dir) {
+        return !json_file(dir / "products.json").value("of", std::string{}).starts_with(std::format("{}/", triple));
+    });
+    return out;
+}
+
 std::pair<e2e::outcome, BuildRecord> recorded(const project& p, std::vector<std::string> args, std::string_view name,
                                               options o) {
     const auto file = case_dir() / std::format("record-{}.ndjson", name);

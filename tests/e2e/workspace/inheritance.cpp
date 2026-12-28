@@ -117,7 +117,7 @@ include_dirs = ["shared/inc"]
         expect(fatal(got.contains("-DFROM_WORKSPACE=1"))) << "member 'silent' did not inherit [workspace.build] cxxflags; got: " << joined(got);
         expect(fatal(got.contains("-std=c++26"))) << "member 'silent' did not inherit [workspace.package] standard; got: " << joined(got);
         bool version_seen = s::text(builds["silent"]).contains("0.4.2");
-        for (const auto& f : s::glob(ws.at("target"), "*/*/resolution.json"))
+        for (const auto& f : s::glob(ws.at("target"), ".build/*/resolution.json"))
             version_seen = version_seen || std::regex_search(s::read_file(f), std::regex{R"("version": *"0\.4\.2")"});
         expect(fatal(version_seen)) << "member 'silent' did not inherit [workspace.package] version: " << s::text(builds["silent"]);
 
@@ -238,7 +238,7 @@ int lib_c(void) { return LEVEL; }
         for (std::string position : {"lib", "app"}) {
             // The database is removed before each build, so it holds that build's plan alone.
             fs::remove(cdb);
-            for (const auto& f : s::glob(ws.at("target"), "*/*/compile_commands.json")) fs::remove(f);
+            for (const auto& f : s::glob(ws.at("target"), ".build/*/compile_commands.json")) fs::remove(f);
             auto r = ws.mcpp({"build", "-p", position}, cdb_at_root);
             expect(fatal(e2e::succeeded(r))) << "A/B: -p " << position << ": " << s::text(r);
             expect(fatal(fs::exists(cdb))) << "A: no compile_commands.json (-p " << position << ")";
@@ -726,10 +726,9 @@ main = "src/main.cpp"
     };
 
     "986 a package keeps its instance when a command adds units"_test[s::gcc][s::elf] = [] {
-        // mcpp#986. `mcpp test` keeps a unit that an inactive feature gates and `mcpp build` drops
-        // it; the features and flags are the same. The instance is a function of the package's
-        // configuration, not of its units, so the test after a build compiles only what it adds:
-        // the gated unit and the test, not `a.cppm` again in a second instance directory.
+        // mcpp#986. The instance is a function of the package's configuration, not of its units, so
+        // the test after a build compiles only what it adds, not `a.cppm` again in a second instance
+        // directory. A unit that an inactive feature gates is not among it (mcpp#1157).
         const auto tmp = s::case_dir();
         s::project ws(tmp / "ws", {
             {"mcpp.toml", "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n\n[build]\nsources = [\"src/a.cppm\", \"src/b.cppm\"]\n\n"
@@ -748,7 +747,7 @@ main = "src/main.cpp"
         expect(fatal(e2e::succeeded(r))) << "the test failed: " << s::text(r);
         expect(s::find_files(ws.at("target"), R"(a\.m\.o)").size() == 1u) << "a.cppm has a second instance under the test: " << s::text(r);
         expect(fs::last_write_time(objects.front()) == stamp) << "a.cppm was compiled again under the test: " << s::text(r);
-        expect(s::find_files(ws.at("target"), R"(b\.m\.o)").size() == 1u) << "the gated unit the test keeps was not compiled: " << s::text(r);
+        expect(s::find_files(ws.at("target"), R"(b\.m\.o)").empty()) << "a unit of an inactive feature was compiled: " << s::text(r);
     };
 
     "954 the workspace's abi table is the root's statement"_test[s::gcc][s::elf] = [] {

@@ -43,8 +43,9 @@ RefreshDecision decide_after_miss(const IndexRoute&                         rout
                                   std::string_view                          subject,
                                   RefreshReason                             why = RefreshReason::DescriptorMiss);
 
-// Decides, and refreshes. True when the index was refreshed and the question is
-// worth asking again; a refresh that failed is reported, and the miss stands.
+// Decides, and refreshes. True when the index was refreshed, by this command or by another
+// since it began, and the question is worth asking again; a refresh that failed is reported,
+// and the miss stands.
 bool refresh_after_miss(const IndexRoute&                         route,
                         const std::vector<DependencyCoordinate>& candidates,
                         const mcpp::config::GlobalConfig&         cfg,
@@ -115,7 +116,7 @@ bool refresh_after_miss(const IndexRoute&                         route,
         mcpp::diag::warning("pm", refreshed.error());
         return false;
     }
-    return decision.shouldRefresh;
+    return decision.askAgain;
 }
 
 Lookup lookup_or_refresh(const IndexRoute&                         route,

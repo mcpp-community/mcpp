@@ -369,7 +369,7 @@ E2E standard{"standard", s::home_fixture, [] {
         expect(fatal(e2e::succeeded(r))) << "FAIL: a program importing std did not build with the platform's flag: " << log;
         expect(fatal(s::lacks(log, "Control-Flow Branch Protection"))) << "FAIL: the std module was refused for the flag";
         bool named = static_cast<bool>(s::has_line(log, R"(std\.cppm.*-fcf-protection=full|-fcf-protection=full.*std\.cppm)"));
-        for (const auto& n : s::glob(app.at("target"), "*/*/build.ninja"))
+        for (const auto& n : s::glob(app.at("target"), ".build/*/build.ninja"))
             if (e2e::contains(s::read_file(n), "fcf-protection=full")) named = true;
         expect(fatal(named)) << "FAIL: the std module's command does not name the platform's flag: " << log;
         r = app.mcpp({"run"});

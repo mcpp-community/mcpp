@@ -164,8 +164,8 @@ runner 收到一段 argv——它自己的 token，产物路径被追加或替�
 每个文件一行：
 
 ```
-data/data.txt<TAB>/abs/project/target/<triple>/<fp>/bin/data/data.txt
-libfw.so<TAB>/abs/project/target/<triple>/<fp>/bin/libfw.so
+data/data.txt<TAB>/abs/project/target/.build/<key>/bin/data/data.txt
+libfw.so<TAB>/abs/project/target/.build/<key>/bin/libfw.so
 ```
 
 第一个字段是相对于产物所在目录的目的路径，分隔符为 `/`；对于在子目录中

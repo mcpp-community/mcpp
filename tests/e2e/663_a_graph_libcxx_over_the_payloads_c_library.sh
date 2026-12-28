@@ -43,7 +43,7 @@ TOML
 # baseline is read from the command lines rather than from a line that is
 # absent by design.
 grep -q 'c++-abi.*graph)' base.log && fail "the baseline report names a graph C++ layer" base.log
-base_ninja=$(ls target/*/*/build.ninja | head -1)
+base_ninja=$(ls target/.build/*/build.ninja | head -1)
 grep -q -- '-isystem.*include/c++/v1' "$base_ninja" \
     || fail "the baseline compile line carries no payload libc++ -isystem" "$base_ninja"
 # On this host the payload's contract is self-contained, so the link line
@@ -62,7 +62,7 @@ rm -rf target
 "$MCPP" build > build.log 2>&1 || fail "the build over llvm.libcxx failed" build.log
 grep -E 'c\+\+-abi +libc\+\+ +\(libcxx@22\.1\.8\.1, graph\)' build.log \
     || fail "the report does not name llvm.libcxx as the C++ layer (graph)" build.log
-ninja=$(ls target/*/*/build.ninja | head -1)
+ninja=$(ls target/.build/*/build.ninja | head -1)
 grep -q -- '-isystem[^ ]*xim-x-llvm[^ ]*include/c++/v1' "$ninja" \
     && fail "the payload's libc++ headers are still on a compile line" "$ninja"
 grep -q -- '-nostdinc++' "$ninja" || fail "the compile lines carry no -nostdinc++" "$ninja"

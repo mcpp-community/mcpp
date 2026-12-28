@@ -165,7 +165,7 @@ int main() {
         write_app("[target.'cfg(os = \"emscripten\")'.abi]\nexceptions = false\n");
         r = app.mcpp(with("build"));
         expect(fatal(e2e::succeeded(r))) << "FAIL: the build with exceptions off failed (expected: it succeeds; only the run fails): " << s::text(r);
-        const auto plain_dir = newest_ninja(app.at("target/wasm32-emscripten")).value_or(fs::path()).parent_path();
+        const auto plain_dir = newest_ninja(app.at("target/.build")).value_or(fs::path()).parent_path();
         r = app.mcpp(with("run"));
         expect(fatal(!r)) << "FAIL: mcpp run succeeded with exceptions off -- the throw should have aborted: " << s::text(r);
         expect(fatal(s::no_line(s::text(r), "^caught: boom$"))) << "FAIL: the marker printed without -fexceptions";
@@ -175,7 +175,7 @@ int main() {
         write_app(emscripten_abi_table("exceptions"));
         r = app.mcpp(with("build"));
         expect(fatal(e2e::succeeded(r))) << "FAIL: the build with the abi table failed: " << s::text(r);
-        const auto exc_dir = newest_ninja(app.at("target/wasm32-emscripten")).value_or(fs::path()).parent_path();
+        const auto exc_dir = newest_ninja(app.at("target/.build")).value_or(fs::path()).parent_path();
         expect(fatal(exc_dir != plain_dir)) << "FAIL: the build with exceptions reused the fingerprint directory of the build without";
         r = app.mcpp(with("run"));
         expect(fatal(e2e::succeeded(r))) << "FAIL: the program did not run with the abi table present: " << s::text(r);

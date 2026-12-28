@@ -411,9 +411,9 @@ kind = "framework"
         r = p.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << "the host build failed\n" << s::text(r);
         std::optional<fs::path> newest;
-        for (const auto& n : s::glob(p.at("target"), "*/*/build.ninja"))
+        for (const auto& n : s::glob(p.at("target"), ".build/*/build.ninja"))
             if (!newest || fs::last_write_time(n) > fs::last_write_time(*newest)) newest = n;
-        expect(fatal(newest.has_value())) << "no target/*/*/build.ninja\n" << s::text(r);
+        expect(fatal(newest.has_value())) << "no target/.build/*/build.ninja\n" << s::text(r);
         const auto outdir = newest->parent_path();
         expect(fatal(executable(outdir / "bin/myapp"))) << "bin/myapp was not linked\n" << s::text(r);
         expect(fatal(executable(outdir / "bin/tool"))) << "bin/tool was not linked\n" << s::text(r);
