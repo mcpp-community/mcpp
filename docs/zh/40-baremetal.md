@@ -183,7 +183,7 @@ mcpp run
 
     Finished dev [unoptimized + debuginfo] in 0.05s
         Size blinky  text 8572  data 80  bss 5668  total 14320
-     Running `…/xim-x-qemu-riscv/9.2.4-1/bin/qemu-system-riscv64 … target/riscv64-none-elf/…/bin/blinky`
+     Running `…/xim-x-qemu-riscv/9.2.4-1/bin/qemu-system-riscv64 … target/riscv64-none-elf/dev/bin/blinky`
 
 hello from blinky
 float 3.1416
@@ -498,9 +498,9 @@ failures:
 一次 freestanding 链接产出三个文件，不是一个：
 
 ```
-target/riscv64-none-elf/<fingerprint>/bin/blinky        91640 bytes   ELF, for a debugger or `qemu -kernel`
-target/riscv64-none-elf/<fingerprint>/bin/blinky.bin     8664 bytes   flat image, what a flasher accepts
-target/riscv64-none-elf/<fingerprint>/bin/blinky.map    253369 bytes  link map
+target/riscv64-none-elf/dev/bin/blinky        91640 bytes   ELF, for a debugger or `qemu -kernel`
+target/riscv64-none-elf/dev/bin/blinky.bin     8664 bytes   flat image, what a flasher accepts
+target/riscv64-none-elf/dev/bin/blinky.map    253369 bytes  link map
 ```
 
 裸二进制由一条 `objcopy -O binary` 边产出，它使用的载荷与驱动本身相同。映射文件

@@ -115,11 +115,13 @@ export int store_dedupe(bool apply);
 // `--cache-unused-days` and `--keep-days` (design 2026-10-31 §4.6, §8.4): the
 // retention of the shared build cache and of a project's build directories,
 // in config.toml. Negative values are refused; 0 keeps everything.
+// `--cache-max-size` (mcpp#1153): what the build cache may occupy; 0, no limit.
 // `--update-notice true|false`: `[notices] update` (design 2026-12-18 §5.15).
 // `confirmed` (`-y`): a change of the mirror of the machine's xlings asks nothing.
 export int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays = {},
                        std::optional<std::int64_t> keepDays = {}, bool json = false,
-                       std::optional<bool> updateNotice = {}, bool confirmed = false);
+                       std::optional<bool> updateNotice = {}, bool confirmed = false,
+                       std::optional<std::string> cacheMaxSize = {});
 
 } // namespace mcpp::doctor
 
@@ -2378,8 +2380,8 @@ int set_reused_mirror(const mcpp::config::GlobalConfig& cfg, mcpp::provider::Pro
 
 int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays,
                        std::optional<std::int64_t> keepDays, bool json, std::optional<bool> updateNotice,
-                       bool confirmed) {
-    if (cacheUnusedDays || keepDays || updateNotice) {
+                       bool confirmed, std::optional<std::string> cacheMaxSize) {
+    if (cacheUnusedDays || keepDays || updateNotice || cacheMaxSize) {
         auto cfg = mcpp::config::load_or_init(/*quiet=*/false, {}, {},
                                               mcpp::config::Initialization::Local);
         if (!cfg) {
@@ -2400,6 +2402,19 @@ int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays,
             }
             mcpp::ui::status("Configured", std::format("{}.{} = {}{}", section, key, *value,
                                                        *value == 0 ? " (keep all)" : " days"));
+        }
+        if (cacheMaxSize) {
+            const auto bytes = mcpp::bmi_cache::parse_size(*cacheMaxSize);
+            if (!bytes) {
+                mcpp::ui::error(std::format("cache.max_size = {}: expected a size (\"50GiB\"), or 0 for no limit", *cacheMaxSize));
+                return 2;
+            }
+            if (auto w = mcpp::config::write_config_value(*cfg, "cache", "max_size", std::format("\"{}\"", *cacheMaxSize)); !w) {
+                mcpp::ui::error(w.error().message);
+                return 1;
+            }
+            mcpp::ui::status("Configured", std::format("cache.max_size = {}",
+                                                       *bytes ? mcpp::bmi_cache::human_bytes(*bytes) : "0 (no limit)"));
         }
         if (updateNotice) {
             if (auto w = mcpp::config::write_config_value(*cfg, "notices", "update", *updateNotice ? "true" : "false");

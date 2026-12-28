@@ -220,7 +220,7 @@ toolchain、lock/resolution 元数据以及构建目录元数据都可能被更�
 稳定的集成契约；标准输出仍是面向人的文本。
 
 每个配置的数据库写在
-`target/<triple>/<fingerprint>/compile_commands.json`——这个目录
+`target/.build/<key>/compile_commands.json`——这个目录
 由 toolchain、target、profile 与 feature 共同命名，也正是编译器实际运行
 所在的目录。每条在这个配置下做规划的命令(`build`、`test`、`run`、
 `--configure-only`)都把新鲜的计划合并进这一份文件，因此 `mcpp test` 加入
@@ -258,7 +258,7 @@ mcpp emit build-database --format json
 ```bash
 mcpp build              # incremental build
 mcpp clean              # clean target/
-mcpp clean --stale      # drop only target/<triple>/<fingerprint>/ dirs no build still uses
+mcpp clean --stale      # drop only target/.build/<key>/ dirs no build still uses
                         # (--dry-run lists and deletes nothing; --older-than 3d keeps newer unrecorded ones)
 mcpp clean --report     # where target/ holds its bytes, per configuration and area
 mcpp test               # compile and run tests/**/*.cpp — one binary per file,
@@ -325,7 +325,7 @@ mcpp pack --mode self-contained    # bundle loader, libc, and dependencies
   运行 `mcpp new --list-templates ocornut.imgui@1.92.8`）。
 - 解释默认决策：`mcpp why [toolchain|runtime|deps]`；宿主能力体检：
   `mcpp self doctor`；机器可读的解析清单：构建产物
-  `target/<triple>/<fp>/resolution.json`。
+  `target/.build/<key>/resolution.json`。
 - 离线运行：`mcpp --offline` 或 `MCPP_OFFLINE=1` 会阻止索引刷新、下载与
   工具链安装。在从未使用过的 home 中，它还会跳过首次使用时的沙箱引导
   （索引克隆、ninja、patchelf），只提示一次，并让该 home 保持未引导

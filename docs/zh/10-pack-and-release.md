@@ -413,12 +413,10 @@ mcpp run --target aarch64-ios-sim      --pkg-format app
 一步不同，因此已经声明过 profile 的工程仍然拿到它声明的那个，`mcpp pack` 也
 绝不会产出一个 `mcpp build` 在同样条件下产不出来的 flag 组合。
 
-> 有一条后果值得知道：裸 `mcpp build` 与裸 `mcpp pack` 现在会写进**不同的**
-> `target/<triple>/<fingerprint>/` 目录 —— 指纹把 profile 算了进去。手工放到
-> 构建产物旁边的文件（一个 DLL、一份数据）因此只在两条命令解析到同一个
-> profile 时才会被 `pack` 看见：要么把它写进 `[build] default-profile`，要么
-> 两条命令都带上 `--profile`。声明式通道（`[runtime] deploy_files`、
-> `runtime_search_dirs`）不受影响。
+> 有一条后果值得知道：裸 `mcpp build` 与裸 `mcpp pack` 在**不同的**目录中构建，即
+> `target/<目标>/dev/` 与 `target/<目标>/release/`。手工放到产物旁边的文件（一个 DLL、一份数据）
+> 不属于任何一次构建，`pack` 不会取它。声明式通道（`[runtime] deploy_files`、
+> `runtime_search_dirs`）在每个 profile 中都携带它。
 
 **调试信息会被剥离，发布者的路径随之消失。** 未 strip 的产物携带 DWARF，而
 DWARF 携带发布者源码树与构建目录的绝对路径。具体剥离什么取决于产物**是什么**
@@ -454,7 +452,8 @@ store 或宿主的库不会**（mcpp 2026.9.16.1+）。规则是 dh_strip 的「
 | 来自 store、宿主，或某个包部署的预构建库 | 否 | 它的字节属于它的发布者，供应商的库可能带着签名 |
 
 Mach-O 与 MSVC 的 PE 把调试信息放在映像之外，因此那里什么都不剥离，`Packing`
-这一行只在确实发生剥离的那一行上写「stripped」。`--no-strip` 与
+这一行只在确实发生剥离的那一行上写「stripped」。在 MSVC ABI 上，它是带 `debug` 的 profile 留在程序或库旁边的程序数据库
+（`<名>.pdb`）：包不携带它，`--debug-symbols <dir>` 把它复制到该目录（2026.12.28.1+）。`--no-strip` 与
 `--debug-symbols` 管辖每一个被剥离的文件。自己暂存库的构建程序，通过
 `mcpp::pack_strip()` 与 `mcpp::pack_debug_symbols_dir()` 读到同一个决定
 （[30 —— build.mcpp](30-build-mcpp.md)）。

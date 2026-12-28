@@ -130,7 +130,7 @@ tip: src/c.cppm was built as two units (private-fragment), and one of them faile
   不再运行（[SPEC-004 §9](../specs/manifest-semantics.md) 第 18 项）。`mcpp pack --pkg-format` 运行的构建程序在工程中运行：
   它写出的内容取决于打包请求与成员的暂存树。
 
-在 `[cache] unused_days` 之内没有构建使用过的条目与其他条目一样被移除。
+在 `[cache] unused_days` 之内没有构建使用过的条目，以及超过 `[cache] max_size` 时最久未使用的条目，与其他条目一样被移除（[25](25-home-indices-and-store.md)）。
 
 ## 构建的记录（2026.11.21.1+）
 

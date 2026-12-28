@@ -44,7 +44,7 @@ mcpp run --target x86_64-openkal
              runner debuggee   okrun --debugger {} (platform)
              link              lld, start ok_main (platform)
    Compiling app v0.1.0 (.)
-     Running `okrun … target/x86_64-openkal/…/bin/app.oke`
+     Running `okrun … target/x86_64-openkal/dev/bin/app.oke`
 ```
 
 每个值都带来源报告。`mcpp test`、`mcpp pack` 与 `--target aarch64-openkal` 无需更多声明；与本机架构不同的

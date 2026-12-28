@@ -147,7 +147,7 @@ $ mcpp run
    Compiling hello v0.1.0 (.)
 
     Finished dev [unoptimized + debuginfo] in 0.64s
-     Running `target/x86_64-linux-gnu/0946988e9e4b52ba/bin/hello`
+     Running `target/x86_64-linux-gnu/dev/bin/hello`
 
 Hello from hello!
 Built with import std + std::println on modular C++23.

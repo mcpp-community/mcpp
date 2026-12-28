@@ -253,6 +253,7 @@ std::filesystem::path cached_obj_path(const CacheKey& key, std::string_view rel)
 
 module :private;
 
+import mcpp.build.cache_blobs;
 import mcpp.home.files;
 import mcpp.toolchain.fingerprint;   // hash_file, hash_string: an entry's interfaces by content
 import mcpp.libs.copy;
@@ -478,6 +479,7 @@ populate_from(const CacheKey& key,
         }
     }
 
+    mcpp::build::cache_blobs::share(key.cacheRoot, cacheDir, files_of(arts));
     mcpp::libs::entry_sizes::state(cacheDir, files_of(arts));
     mcpp::libs::entry_payloads::state(cacheDir, key.payloads);
 
@@ -578,6 +580,7 @@ publish_staged(const CacheKey& key,
             return std::unexpected(std::format("expected build output missing: obj/{}", o.cacheRel));
         }
 
+    mcpp::build::cache_blobs::share(key.cacheRoot, staged, files_of(arts));
     mcpp::libs::entry_sizes::state(staged, files_of(arts));
     mcpp::libs::entry_payloads::state(staged, key.payloads);
 

@@ -7,7 +7,7 @@ description: Use when compiling the project in the current directory, for the ho
 
 Builds the project whose `mcpp.toml` is in the current directory or the
 nearest parent: its programs, libraries and the modules they import. Outputs
-go under `target/<triple>/<fingerprint>/`.
+go under `target/.build/<key>/`.
 
 ## Examples
 

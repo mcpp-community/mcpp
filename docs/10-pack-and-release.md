@@ -498,13 +498,12 @@ fallback. Only the last step differs, so a project that states a profile still
 gets the one it stated, and `mcpp pack` never produces an artifact built with
 flags `mcpp build` would not.
 
-> One consequence to know: a bare `mcpp build` and a bare `mcpp pack` now write
-> into **different** `target/<triple>/<fingerprint>/` directories, because the
-> fingerprint covers the profile. A file placed beside a built artifact by hand
-> — a DLL, a data blob — is therefore only visible to `pack` when both commands
-> resolve to the same profile: state it in `[build] default-profile`, or pass
-> `--profile` to both. The declarative channels (`[runtime] deploy_files`,
-> `runtime_search_dirs`) are unaffected.
+> One consequence to know: a bare `mcpp build` and a bare `mcpp pack` build in
+> **different** directories, `target/<target>/dev/` and
+> `target/<target>/release/`. A file placed beside a product by hand — a DLL, a
+> data blob — belongs to no build, and `pack` does not take it. The declarative
+> channels (`[runtime] deploy_files`, `runtime_search_dirs`) carry it in every
+> profile.
 
 **Debug information is stripped, and the publisher's paths go with it.** An
 unstripped artifact carries DWARF, and DWARF carries the absolute paths of the
@@ -545,6 +544,9 @@ rule is dh_strip's, a package strips what it built, and it covers:
 
 Mach-O and MSVC PE keep their debug information beside the image, so nothing is
 stripped there, and the `Packing` line says "stripped" only on a row that strips.
+On the MSVC ABI that is the program database a profile with `debug` leaves beside
+a program or a library (`<name>.pdb`): the package does not carry it, and
+`--debug-symbols <dir>` copies it there (2026.12.28.1+).
 `--no-strip` and `--debug-symbols` reach every stripped file. A build program
 that stages libraries of its own reads the same decision through
 `mcpp::pack_strip()` and `mcpp::pack_debug_symbols_dir()`

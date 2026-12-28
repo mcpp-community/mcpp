@@ -116,7 +116,16 @@ device_extensions = [".toy"]
 | `device_extensions`(2026.9.7.1+) | 这些扩展名被归类为**设备源**：不做 import 扫描、不产出 BMI，且没有 action 认领时被拒绝 |
 
 只做生成或检查、不编译某种语言的规则不声明 `device_extensions`;
-`08-build-rules` 就是这个形状，它的消费方把这个包写在 `[build-dependencies]` 中。
+`08-build-rules` 就是这个形状，它的消费方把这个包写在 `[build-dependencies]` 中。写有 `rule_module` 时，这样的特性不需要
+工程有 `build.mcpp`：引擎在请求该特性的每次构建中调用模块的 `apply()`；写明扩展名的模块则在工程含有这些源文件时以
+`compile()` 调用（2026.12.28.1+）。官方的布局（`layout-cargo`、`layout-xmake`）属于这一类。
+
+| 特性写明 | 引擎调用 | 条件 |
+|---|---|---|
+| `rule_module` 与 `device_extensions` | `bool compile()` | 工程含有这些扩展名的源文件 |
+| 只有 `rule_module` | `bool apply()` | 总是 |
+
+有自己的 `build.mcpp` 的工程自行调用这个函数。
 
 设备扩展名不在默认的 source glob 里。消费方通过点名这些文件来选入：
 

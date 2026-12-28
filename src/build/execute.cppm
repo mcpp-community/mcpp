@@ -6074,7 +6074,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                 for (auto const& f : fixtures_used(r))
                     tb.shardWhole = tb.shardWhole || !providers.contains(f);
             if (tb.shardWhole) return;
-            said(list.size(), tb.shardOf);
+            said(tb.shardPrograms->size(), tb.shardOf);   // one that did not build is of the shard too
         } else if (testOpts.shard) {
             const auto [index, count] = *testOpts.shard;
             std::vector<double> est;

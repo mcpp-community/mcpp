@@ -175,6 +175,7 @@ int main() {
 | `mcpp::runner(tok)` *(2026.8.19.2+)* | `mcpp:runner=` —— 见下 |
 | `mcpp::runner_spec` *(协议 19)* | `mcpp:runner-spec=` —— 一条陈述的 runner，与数据中的表逐字段对应；见下 |
 | `mcpp::cps_package` *(协议 22)* | `mcpp:cps-package=` —— 以 CPS 描述声明的、由其他构建系统安装的包，以 `include-dir`、`cflag`、`cxxflag`、`link-flag`、`runtime-search-dir`、`rerun-if-changed` 应用；见下 |
+| `mcpp::place_products(dir)` *(协议 23)* | `mcpp:place-products=` —— 工程中的又一个目录，每次构建成功后把本包的产物放到那里；见下 |
 | `mcpp::xpkg_dir(ns, name)` / `mcpp::xpkg_dir(name)` *(2026.8.19+)* | `[xlings.workspace]` 里声明的包的载荷目录 —— 本 manifest 声明的，或编进本构建程序的某个依赖声明的（2026.9.6.6+）；没声明或没安装时返回 `""`（见下） |
 | `mcpp::xpkg_source(ns, name)` / `mcpp::xpkg_program(ns, name)` *(协议 15)* | 该载荷从哪里来 —— `payload`、`override`、`pending` 或 `""` —— 以及一条覆盖点名的程序 |
 | `mcpp::xpkg_request(ns, name)` / `mcpp::xpkg_pending()` *(协议 15)* | 一个声明了 `provision = "on-request"` 的载荷的目录；尚未安装时请求它，此时 `xpkg_pending()` 为真，程序应当返回（见下） |
@@ -300,6 +301,20 @@ web.submit();
 `{}` 是产物，`{pkg:<name>}` 是 `require()` 中该包的根，由第一次使用该 runner 的 `mcpp run` 或 `mcpp test` 安装，构建
 不安装。一个 runner 只用一种方式陈述：同一名字既由 `runner_spec` 又由逐词调用陈述、同一名字提交两次、没有命令、或
 `host` 不是两个词之一时，在应用任何指令之前拒绝。逐词调用保持原义；覆盖、`enabled` 与每个名字一个提供者遵循数据的规则。
+
+### `place_products` —— 把产物放到工程自己的目录（2026.12.28.1+，协议 23）
+
+```cpp
+mcpp::place_products("out/bin");
+```
+
+构建把程序与库，以及放在它们旁边的文件，留在 `target/<目标>/<profile>/bin/` 之下（[09](09-commands-by-scenario.md)）。
+这一调用另外写明一个目录，相对工程的根，以 `/` 分隔，供期望它们在别处的脚本或习惯使用。引擎在构建成功之后放置：文件系统
+支持时为硬链接，每一份以改名替换；失败的构建不改变任何一份。不再由任何目标产生的产物被移除，程序不再写明的目录中的文件
+也是如此；`mcpp clean` 移除全部。不是由引擎放置的文件不会被替换；测试不放置；两个包的产物会成为同一个文件时拒绝，并点出
+两者。由被构建的包的构建程序陈述：依赖的构建程序陈述它没有作用。
+
+Cargo 与 xmake 的布局是插件：`mcpp.plugins` 的特性 `layout-cargo` 或 `layout-xmake`。
 
 ### `cps_package` —— 以 CPS 描述声明一个包（2026.12.4.1+，协议 22）
 
@@ -1743,7 +1758,9 @@ mcpp 在编译之前拒绝，写出两个包与两个接口文件的路径。
 
 一个包可以提供多条规则，每条位于一个特性之后（mcpp 2026.9.5.3+）。特性加入的单元是该
 特性的公开模块（SPEC-008 I2），`rule_module` 写出该特性合成程序所导入的模块，它必须由
-该特性的某个单元声明：
+该特性的某个单元声明。同时写出 `device_extensions` 的特性编译这些源文件，工程含有它们时，程序调用模块的
+`compile()`；不写的特性没有要等待的源文件，工程请求该特性时，程序在每次构建中调用模块的 `apply()`
+（2026.12.28.1+；此前被拒绝）。一个集合的特性：
 
 ```toml
 # 集合的清单

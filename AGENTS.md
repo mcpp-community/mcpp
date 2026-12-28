@@ -34,6 +34,10 @@ CHANGELOG in the same pull request.
 - **Every default is data, and every default has an explicit override.** A key's value is taken
   from four tiers in order: override (command line, environment), project (`mcpp.toml`), machine
   (`config.toml`), engine ([SPEC-004 §2](docs/specs/manifest-semantics.md)).
+- **A new capability is a build plugin first.** The engine takes it only when it needs state or
+  timing the engine alone has, serves every project without being stated, and holds no knowledge of
+  one tool or style; what a plugin lacks is an interface, and the engine adds that
+  ([SPEC-007 §0](docs/specs/build-plugins.md)).
 - **Hermetic by default.** Toolchains, sysroots and tools come from the package indices
   (xim-pkgindex, mcpp-index); the host is used only where a row's data says so or the user opts in
   (`MCPP_ALLOW_HOST_LIBS`). A host dependency that cannot be avoided is wrapped in an xpkg.
@@ -104,7 +108,10 @@ MCPP=<abs path of fresh mcpp> bash tests/e2e/<NNN>_<sentence>.sh
 
 ## 6. Change workflow
 
-- Every change goes through a pull request from a branch; `main` is never pushed to directly.
+- Every change goes through a pull request from a branch; `main` is never pushed to directly. A
+  contributor's branch passes the checks in the fork first, and the pull request links that run
+  under `Verified`; documentation alone is exempt
+  ([contributing](.agents/skills/mcpp-contributing/SKILL.md)).
 - Commits, pull-request text, CHANGELOG entries and release notes are English, declarative, without
   emoji or attribution trailers. Documentation is academic and declarative, and states only what is
   implemented ([docs style](.agents/skills/mcpp-docs-style/SKILL.md)).

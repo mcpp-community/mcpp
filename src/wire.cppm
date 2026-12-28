@@ -62,13 +62,16 @@ inline constexpr int kEnvelopeVersion = 1;
 // from what comes back.
 struct KindVersion { std::string_view kind; int version; };
 
-inline constexpr std::array<KindVersion, 19> kKinds{{
+inline constexpr std::array<KindVersion, 20> kKinds{{
     {"mcpp.env",             1},
     // `mcpp self config --format json`: mcpp's keys of the home and the
     // provider they choose, as mcpp resolved them (docs/50 §8).
     {"mcpp.config",          1},
     {"mcpp.xpkg",            1},
     {"mcpp.cache",           1},
+    // `mcpp cache stats --format json` (mcpp#1153): the entries by kind, what they
+    // hold and occupy, and the limits of `[cache]`.
+    {"mcpp.cache.stats",     1},
     // `mcpp why toolchain --format json`: what a build for one (target,
     // toolchain) pair WOULD resolve to, without building it — the five layers,
     // the driver, the triple, the C-library model, and either `ok` or a refusal

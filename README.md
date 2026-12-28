@@ -23,6 +23,7 @@ mcpp = toolchain management             | analogous: rustup, nvm
      + packaging and distribution       | analogous: cargo-dist, Conan packages
      + runtime and environment          | analogous: conda, Nix
      + engineering quality              | analogous: CTest, cargo test
+     + cross-building, one binary       | analogous: zig cc, Cosmopolitan; built on openkal
      + Human x Agent first-class users  | TUI x agent semantics; built-in --agent-skill-doc
 ```
 
@@ -33,6 +34,7 @@ mcpp = toolchain management             | analogous: rustup, nvm
 - **Packaging and distribution** — `mcpp pack` and `mcpp publish`. [10](docs/10-pack-and-release.md), [11](docs/11-publishing-a-library.md)
 - **Runtime and environment** — xlings isolation; runners reach a board or emulator. [23](docs/23-the-project-environment.md), [41](docs/41-devices.md)
 - **Engineering quality** — `mcpp test`, `mcpp why`, `compile_commands.json`. [08](docs/08-testing.md), [09](docs/09-commands-by-scenario.md)
+- **Cross-building and portable binaries** — `--target` builds for another system from this machine; `--target x86_64-openkal` builds one image that runs on Linux, macOS and Windows. [24](docs/24-openkal-cross.md), [27](docs/27-one-binary-on-every-system.md)
 - **Newcomer-friendly** — four files, a five-line manifest and one command. [01](docs/01-getting-started.md)
 - **Human and AI Agent** — both are first-class users; `--agent-skill-doc`, JSON and stable exit codes make agent-driven C++ practical. [50](docs/50-machine-output.md), [52](docs/52-driving-mcpp-from-a-program.md)
 
@@ -120,7 +122,7 @@ The first build installs a toolchain into `~/.mcpp/`; later builds reuse it.
 ```console
 $ mcpp run
     Finished dev [unoptimized + debuginfo] in 0.64s
-     Running `target/x86_64-linux-gnu/<hash>/bin/hello`
+     Running `target/x86_64-linux-gnu/dev/bin/hello`
 
 Hello from hello!
 Built with import std + std::println on modular C++23.
@@ -223,7 +225,7 @@ Hosts: Linux x86_64 / aarch64, macOS arm64, Windows x86_64.
 
 - Write a program: [01 — Getting Started](docs/01-getting-started.md), [04 — The mcpp.toml Manifest](docs/04-mcpp-toml.md), [Examples](docs/03-examples.md)
 - Publish a library: [11 — Publishing a Library](docs/11-publishing-a-library.md), [12 — Distributing a Prebuilt Library](docs/12-binary-distribution.md)
-- Build for another machine: [21 — The Target Triple](docs/21-the-target-triple.md), [40 — Bare-Metal](docs/40-baremetal.md)
+- Build for another machine: [21 — The Target Triple](docs/21-the-target-triple.md), [27 — One Binary On Every System](docs/27-one-binary-on-every-system.md), [40 — Bare-Metal](docs/40-baremetal.md)
 - Use a GPU: [42 — Heterogeneous Builds](docs/42-heterogeneous-builds.md)
 - Extend the build: [30 — Build Programs](docs/30-build-mcpp.md), [31 — Authoring a Rule Package](docs/31-authoring-a-rule-package.md)
 

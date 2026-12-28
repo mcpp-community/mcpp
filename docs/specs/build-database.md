@@ -112,7 +112,7 @@ mcpp 输出的 S1 文档满足 S1 等级 2,不输出 `ide.options`。等级 3 �
   `work-directory`、`arguments`、`object` 与 `compile_commands.json` 中对应条目的
   `file`、`directory`、`arguments`、`output` 取自同一条记录,因而逐字相同。
   `work-directory` 是编译器实际运行的目录——即输出目录
-  `target/<triple>/<fingerprint>`——对每个工程单元与每种工具链皆然;标准库单元
+  `target/.build/<key>`——对每个工程单元与每种工具链皆然;标准库单元
   保留它们本来所在的共享 std 缓存目录(§3.4)。`arguments` 中的每一项是编译器收到
   的一个参数,不带任何宿主的引号或转义,不经 shell 即可执行:单元自己的 flag 列表
   按 SPEC-004 §8 读成的词列出,引擎为宿主渲染的文本按该宿主的读取规则(POSIX `sh`

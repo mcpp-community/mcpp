@@ -4,11 +4,11 @@
 |---|---|
 | 规范编号 | SPEC-007 |
 | 标题 | 构建插件:配置、施工与校验的分工,运行时与规划期的义务 |
-| 状态 | 草案 v0.20 |
-| 版本 | 0.20 |
-| 最后修改 | 2026-12-27 |
-| 对应实现 | 逐条标注。未注明版本的「已实现」条款对应 mcpp >= 2026.9.26.1;注明 mcpp#702 的条款对应 mcpp >= 2026.9.26.2;注明 mcpp#707、#708、#709、#711 的条款对应 mcpp >= 2026.9.27.1;注明 mcpp#723 的条款对应 mcpp >= 2026.9.28.1;注明 mcpp 2026.9.28.2 的条款对应该版本;§9 与注明 mcpp#734 的条款对应 mcpp >= 2026.9.28.3;注明 mcpp#778 的条款对应 mcpp >= 2026.10.10.1;§10 对应 mcpp >= 2026.10.11.1;R9.10 与协议 17 对应 mcpp >= 2026.10.27.1;§3.1 与协议 18 对应 mcpp >= 2026.11.5.1;协议 19 对应 mcpp >= 2026.11.16.1;协议 20 与 R3.16、R3.17、R6.7、R10.7 对应 mcpp >= 2026.11.19.1;协议 21 与 R10.8–R10.10 对应 mcpp >= 2026.11.21.1;协议 22 与 R2.5 对应 mcpp >= 2026.12.4.1;R3.18 对应 mcpp >= 2026.12.22.1;R2.1 的拼写对应 mcpp >= 2026.12.27.3 |
-| 相关设计文档 | `.agents/docs/2026-09-26-compile-database-and-issue-699-design.md`(§5)、`.agents/docs/2026-09-28-ecosystem-design-and-optimisation-plan.md`(WS1、WS3)、`.agents/docs/2026-09-28-build-cost-foreign-toolsets-and-library-surface-design.md`(§3、§4)、`.agents/docs/2026-10-10-one-source-one-meaning-design.md`(§4)、`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md` |
+| 状态 | 草案 v0.21 |
+| 版本 | 0.21 |
+| 最后修改 | 2026-12-28 |
+| 对应实现 | 逐条标注。未注明版本的「已实现」条款对应 mcpp >= 2026.9.26.1;注明 mcpp#702 的条款对应 mcpp >= 2026.9.26.2;注明 mcpp#707、#708、#709、#711 的条款对应 mcpp >= 2026.9.27.1;注明 mcpp#723 的条款对应 mcpp >= 2026.9.28.1;注明 mcpp 2026.9.28.2 的条款对应该版本;§9 与注明 mcpp#734 的条款对应 mcpp >= 2026.9.28.3;注明 mcpp#778 的条款对应 mcpp >= 2026.10.10.1;§10 对应 mcpp >= 2026.10.11.1;R9.10 与协议 17 对应 mcpp >= 2026.10.27.1;§3.1 与协议 18 对应 mcpp >= 2026.11.5.1;协议 19 对应 mcpp >= 2026.11.16.1;协议 20 与 R3.16、R3.17、R6.7、R10.7 对应 mcpp >= 2026.11.19.1;协议 21 与 R10.8–R10.10 对应 mcpp >= 2026.11.21.1;协议 22 与 R2.5 对应 mcpp >= 2026.12.4.1;R3.18 对应 mcpp >= 2026.12.22.1;R2.1 的拼写对应 mcpp >= 2026.12.27.3;协议 23、R2.6 与 R9.11 对应 mcpp >= 2026.12.28.1 |
+| 相关设计文档 | `.agents/docs/2026-09-26-compile-database-and-issue-699-design.md`(§5)、`.agents/docs/2026-09-28-ecosystem-design-and-optimisation-plan.md`(WS1、WS3)、`.agents/docs/2026-09-28-build-cost-foreign-toolsets-and-library-surface-design.md`(§3、§4)、`.agents/docs/2026-10-10-one-source-one-meaning-design.md`(§4)、`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`、`.agents/docs/2026-12-28-build-directories-plugins-first-and-contribution-design.md`(§2、§3) |
 | 相关 issue | mcpp#699、mcpp#701、mcpp#702、mcpp#703、mcpp#707、mcpp#708、mcpp#709、mcpp#711、mcpp#734、mcpp#755、mcpp#778、mcpp#797、mcpp#852、mcpp#991、mcpp#1114 |
 | 使用文档 | [docs/30 - build.mcpp](../30-build-mcpp.md)、[docs/31 - 编写规则包](../31-authoring-a-rule-package.md) |
 
@@ -28,6 +28,7 @@
 | 规则包 | `rules-qt`、`rules-spirv`、`rules-cuda` | 代码生成,设备语言的编译 |
 | 依赖适配包 | `deps-vcpkg`、`deps-cmake` | 把外部包管理器或外部构建系统的产物接入构建 |
 | 分发成员 | `dist-wix`、`dist-apk` | 由链接产物生成可安装的分发物 |
+| 布局成员 | `layout-cargo`、`layout-xmake` | 陈述每次构建的产物另外放到哪个目录(R2.6) |
 
 项目自己的 `build.mcpp` 中的同类代码同样适用本规范。
 
@@ -35,6 +36,15 @@
 工具(vcpkg、CMake、Qt)的知识只属于它的插件。插件遇到的缺口若是通用的,由 mcpp 以通用机制
 补上(第 3.3 节的 `prepare`、第 4.1 节的 `runtime_search_dir`、第 4.3 节的 DLL 放置),而不
 由插件绕过。
+
+**插件优先。** 一项新能力**应当**先作为构建插件提供。引擎只在下列三条同时成立时接受它:
+
+1. 它需要引擎独有的状态或时机(身份、调度、构建目录、锁、缓存),插件的接口不能给出;
+2. 每个工程不经声明即受益,并且长期稳定;
+3. 它是通用机制,不含某一工具或某一风格的知识。
+
+插件缺少接口时,引擎增加的是接口,不是该能力。例:产物的固定路径与放置属于引擎(SPEC-004 §9 第 26 条),因为只有
+引擎知道构建何时完整结束;目录的风格属于插件。
 
 ## 1. 三类工作
 
@@ -82,6 +92,7 @@
   | 重新运行构建程序的依据 | `rerun_if_changed`、`rerun_if_changed_glob`、`rerun_if_env_changed` | 同名 | 协议 1、2 |
   | 报告与探测 | `warning`;`fact`、`floor` | 同名 | 协议 5、7 |
   | 其他构建系统安装的包,以其 CPS 描述(R2.5) | `cps_package` | `cps-package` | 协议 22 |
+  | 产物另外放置的目录(R2.6) | `place_products` | `place-products` | 协议 23 |
 
 - **R2.2** 相对路径按声明它的包的根目录解析。插件**禁止**把宿主系统目录(`/usr/include`、
   `/usr/lib`、`/lib`、`C:\Windows\System32` 及同类)声明为头文件、链接或运行时搜索目录;SDK
@@ -100,6 +111,12 @@
   的节点。无法回答的声明被拒绝,原因码为 `cps-no-matching-package`、`cps-components-unstated`、
   `cps-component-not-found`、`cps-description-invalid`(docs/14)。工具链阶段与平台阶段**禁止**这条声明。
   (**已实现**,mcpp >= 2026.12.4.1)
+- **R2.6** `place_products(<目录>)` 陈述声明包的产物在引擎自己的路径(SPEC-004 §9 第 26 条)之外再放到的目录。目录
+  相对工程的根,以 `/` 分隔;绝对路径、含 `.` 或 `..` 分量的路径**必须**拒绝。产物是该包的程序与库,以及构建放在它们
+  旁边的文件;测试不是产物。引擎在构建成功之后放置:以改名替换,可行时为硬链接;失败的构建**不得**改变任何一份;不再由
+  任何目标产生的文件、不再被陈述的目录中的文件**必须**移除;`mcpp clean` **必须**移除放置的全部文件。引擎**禁止**
+  覆盖不是由放置产生的文件。两条陈述给出同一个文件时拒绝,并指明双方。只有构建的工程自己的包的陈述生效;工具链阶段与
+  平台阶段**禁止**这条陈述。(**已实现**,mcpp >= 2026.12.28.1)
 
 ## 3. 施工:action
 
@@ -291,7 +308,7 @@
 
 插件分三层:引擎提供的 `mcpp.core`(L1);官方通用库 `mcpp.plugins`(L2),只基于 L1 编写,
 由 feature `plugins-core` 提供;具体插件(L3),即官方的 `mcpp.deps.*`、`mcpp.rules.*`、
-`mcpp.dist.*`、`mcpp.tools.*` 与第三方的 `mcpp.<namespace>.*`,基于 L1 或 L1 与 L2。依赖只
+`mcpp.dist.*`、`mcpp.tools.*`、`mcpp.layout.*` 与第三方的 `mcpp.<namespace>.*`,基于 L1 或 L1 与 L2。依赖只
 向下:L3 依赖 L2 或 L1,L2 依赖 L1,L1 不依赖任何一层。
 
 - **R9.1** 引擎提供给构建程序的接口名为 `mcpp.core`。`mcpp` 是它永久等价的写法:两者导出相同
@@ -314,6 +331,7 @@
   | 20 | 2026.11.19.1 | 链接单元的对象清单:`objects_of`、`objects_rsp_of`(`${mcpp.objects:<名字>}`、`${mcpp.objects_rsp:<名字>}`,R3.16);`dep_bin` 对未声明的工具陈述 `mcpp:undeclared-tool=`(R6.7) |
   | 21 | 2026.11.21.1 | 类型化读取者按弃用的读法回答时陈述 `mcpp:deprecated=<id>\t<问题>\t<拼写>`(R10.10) |
   | 22 | 2026.12.4.1 | 以 CPS 描述声明的包:`cps_package`(`mcpp:cps-package=`,一个 JSON 载荷,R2.5) |
+  | 23 | 2026.12.28.1 | 产物另外放置的目录:`place_products`(`mcpp:place-products=`,R2.6) |
 
 - **R9.3** 构建信息以事实陈述解析出的工具链,不针对任何外部构建系统:`tool(role)`(这一行的
   工具)、`abi_tool(role)`(目标 ABI 的原生工具,MSVC ABI 上为工具集的 `cl`、`link`、`lib`、
@@ -328,7 +346,7 @@
   地保持单文件放置的语义(R4.2)。程序的 deploy 条目在两条及以上时由一条这样的边放置。
   (**已实现**)
 - **R9.6** 构建程序可导入的模块若以 `mcpp.` 开头,第二段为 `core`、`plugins`、`deps`、`rules`、
-  `dist`、`tools` 的名字只由命名空间为 `mcpp` 的包提供;其他包使用 `mcpp.<自己的命名空间>.*`。
+  `dist`、`tools`、`layout`(mcpp >= 2026.12.28.1)的名字只由命名空间为 `mcpp` 的包提供;其他包使用 `mcpp.<自己的命名空间>.*`。
   引擎对违反者发出警告,因为它无法判断谁是官方(分支、私有镜像均属正当);mcpp-index 把同一
   规则作为收录条件。保留的第二段只在本条增加。(引擎警告 **已实现**;索引收录条件见 mcpp-index)
 - **R9.7** 构建程序导入的模块若由某个依赖在未启用的 feature 之后提供,错误**必须**写出包名与
@@ -351,6 +369,11 @@
   条件、警告与诊断;其他指令(含其他角色的 action)**必须**被拒绝(拒绝码 `platform-phase-directive`),
   消息点名第一条不属于该阶段的指令。陈述的内容在 SPEC-013 的 Program 层次合并;协议 17 的指令也可以由
   任何构建程序在构建阶段发出。(**已实现**,mcpp 2026.10.27.1)
+- **R9.11** 特性以 `rule_module` 写明合成的构建程序导入的模块。同时写明 `device_extensions` 的模块处理这些扩展名的
+  源文件,工程含有这样的源文件时以 `compile()` 调用;不写 `device_extensions` 的模块不处理任何源文件,工程经
+  `[build-dependencies]` 请求该特性时总是以 `apply()` 调用。两者都返回 `bool`,为假时构建程序失败。工程自己有
+  `build.mcpp` 时引擎不合成构建程序,由它调用这些函数。(**已实现**,mcpp >= 2026.12.28.1;此前引擎拒绝不写
+  `device_extensions` 的 `rule_module`)
 
 ## 10. 构建程序的库与构建插件(mcpp#797)
 
@@ -433,4 +456,5 @@
 | 0.16 | 2026-11-21 | 随 mcpp 2026.11.21.1(mcpp#991、#852,设计 2026-11-21 构建程序的输入):R10.3 的身份覆盖编译读取;新增 R10.8 头文件的用法提示、R10.9 包外读取与发布的拒绝、R10.10 契约中名字的歧义按变量判定;R9.2 的协议表增加协议 21。 |
 | 0.17 | 2026-12-05 | 随 mcpp 2026.12.4.1(设计 2026-11-27 §3.12):R2.1 的表与 R9.2 的协议表增加协议 22(`cps_package`);新增 R2.5 以 CPS 描述声明的包展开为既有指令。 |
 | 0.18 | 2026-12-21 | 随 mcpp 2026.12.22.1(设计 2026-12-21 D10,mcpp#1114):新增 R3.18,`${mcpp.self}` 是启动引擎的词,映像形态为运行器与映像两个词。 |
+| 0.21 | 2026-12-28 | 随 mcpp 2026.12.28.1(设计 2026-12-28 §2、§3,mcpp#1156、#1163):§0 插件优先;R2.1 的表与 R9.2 的协议表增加协议 23,新增 R2.6 `place_products`;新增 R9.11,不处理源文件的 `rule_module` 以 `apply()` 调用;R9.6 的保留段增加 `layout`。 |
 | 0.19 | 2026-12-26 | 随 mcpp 2026.12.26.1(设计 2026-12-25 M128):R10.7 补充:目标持有的包在一个构建程序中的依赖取该程序解析得到的版本。 |

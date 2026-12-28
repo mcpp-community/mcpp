@@ -336,7 +336,7 @@ host_module_collision(const std::vector<HostModule>& mods);
 inline constexpr std::string_view kReservedModulePrefix = "mcpp.";
 inline constexpr std::string_view kOfficialNamespace    = "mcpp";
 inline constexpr std::string_view kReservedSecondSegments[] = {
-    "core", "plugins", "deps", "rules", "dist", "tools",
+    "core", "plugins", "deps", "rules", "dist", "tools", "layout",
 };
 
 std::optional<std::string>

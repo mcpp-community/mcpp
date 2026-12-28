@@ -25,6 +25,41 @@ everyday build/test loop, [20 — Toolchain Management](20-toolchains.md),
 
 Every output below was produced by the version of mcpp this chapter ships with.
 
+## Where a build leaves its files (2026.12.28.1+)
+
+| path | holds | changes with |
+|---|---|---|
+| `target/<target>/<profile>/bin/` | the products: programs and libraries, with the files the build puts beside them; a workspace member's are in `bin/<member>/` | the target and the profile asked for, and nothing else |
+| `target/.build/<key>/` | the engine's own: objects, module interfaces, the graph, records; one directory for each configuration | toolchain, flags, features, versions |
+| `target/dist/` | what `mcpp pack` makes | the package |
+
+```
+$ mcpp build --release
+    Finished release [optimized] in 1.42s → target/x86_64-linux-gnu/release/bin/hello
+```
+
+The first path is the one to write in a script, a debugger's configuration or a
+CI step: a change of compiler, of a flag or of mcpp itself does not move it, and it
+always holds the last build of that target and profile. The target is written for
+a build for this machine too. The files are placed once a build has succeeded, so
+a build that fails leaves the previous ones; a product no target makes any more is
+removed. `mcpp run` starts the same program, and the machine-readable records state
+the path (`productPath`, [50](50-machine-output.md)). A script written for an
+earlier mcpp, `target/*/*/bin/hello`, finds it as before, and now finds one file
+for each profile rather than one for each configuration ever built.
+
+`target/.build/` is not an interface: its names and layout may change with any
+release. What an editor or a tool needs from it, the compile database among them,
+is in the record of the last build (`target/.last-result.json`).
+
+A project that wants its products elsewhere states it in one line of its build
+program ([30](30-build-mcpp.md), `place_products`); the directories of Cargo and of
+xmake are plugins, `mcpp.plugins` with the feature `layout-cargo` or `layout-xmake`.
+
+The first build after an upgrade from an earlier mcpp moves the directories it
+finds beside the target's name into `target/.build/` and runs each step of the
+graph once; units whose inputs did not change come from the build cache.
+
 ## Reclaiming disk without forcing a rebuild
 
 Two stores grow, they grow for different reasons, and one command each empties
@@ -32,12 +67,15 @@ them. Confusing them costs a full rebuild.
 
 | Store | Scope | Growth trigger | Emptied by |
 |---|---|---|---|
-| `target/<triple>/<fingerprint>/`, `target/.build-mcpp/{out,host}/` | one project | a configuration fingerprint changes and opens a new directory; a build program's outputs and the build programs are kept per configuration | `mcpp clean`, `mcpp clean --stale` |
+| `target/.build/<key>/`, `target/.build-mcpp/{out,host}/` | one project | a configuration fingerprint changes and opens a new directory; a build program's outputs and the build programs are kept per configuration | `mcpp clean`, `mcpp clean --stale` |
 | the build cache (`mcpp cache dir`) | the whole machine | any project compiles a dependency or a `std` module, or builds a host tool, or compiles the `mcpp` module its build program imports | collected after a build when unused for `[cache] unused_days`; `mcpp cache gc`, `mcpp cache prune`, `mcpp cache clean` |
 | the work directories of plans (`<home>/cache/{build-database,pack-formats,publish-plan}/`) | the whole machine, one per project | `mcpp emit build-database`, `mcpp pack --list-formats` or `mcpp publish` plans a project | collected with the build cache's entries, by last use; `mcpp cache clean --all` |
 
-`mcpp clean` removes `target/` entirely, and the next build recompiles
-everything. `mcpp clean --stale` removes only the fingerprint directories that
+`mcpp clean` removes `target/` entirely, with the products placed elsewhere in the
+project, and the next build recompiles everything. `mcpp clean --keep-latest`
+keeps of each target and profile the configuration its last build used and
+removes the others (2026.12.28.1+); `[build] reproducibility = "relaxed"` does so
+after every build ([04](04-mcpp-toml.md)). `mcpp clean --stale` removes only the fingerprint directories that
 no recorded build still uses, so the configurations in use survive. Each
 configuration directory names in `uses.list` the generated-source directories
 (`.build-mcpp/out/<hash>`) and build-program groups (`.build-mcpp/host/<group>`)
@@ -62,7 +100,7 @@ build used it, and of each `.build-mcpp` area, and removes nothing:
 
 ```
 $ mcpp clean --stale --dry-run
-would remove target/x86_64-linux-gnu/0123456789abcdef  (0.0 B)
+would remove target/.build/0123456789abcdef  (0.0 B)
 Would remove 1 directory (0.0 B)
 ```
 
@@ -99,18 +137,25 @@ key               kind          size       last used  package
 9234eed9ef786c13  std          0.0 B          2d ago  std  (incomplete)
 ```
 
-`mcpp cache gc` requires `--max-size`, `--older-than`, or both, and evicts
-package and host tool entries. A `std` BMI is shared by every project on the
-machine, and the implementation excludes it from size-driven eviction on the
-grounds that rebuilding one trades a lot of time for a little disk. `mcpp cache
-clean --std` remains the explicit way to remove it. It then asks the newest
+`mcpp cache gc` collects now what a build collects once a day, by the limits of
+config.toml (`[cache] unused_days` and `max_size`,
+[25](25-home-indices-and-store.md)), or by
+`--max-size`, `--older-than` or both (2026.12.28.1+; before, one of the two was
+required). By size the entries used least recently go first. A `std` BMI is
+shared by every project on the machine and is excluded from it: rebuilding one
+trades a lot of time for a little disk. `mcpp cache clean --std` is the explicit
+way to remove it. `mcpp cache stats` states what the cache holds by kind and what
+it occupies, and `mcpp cache info <name or key>` one entry of any kind: what it
+was keyed by, what it shares with others, and when it is collected. `gc` then asks the newest
 `okrun` among the host tools it built to reclaim the runner's own cache (`okrun
 cache gc`): an ok image's prepared copies and snapshots for another boot
 (openkal-image 0.4, 2026.11.3.1+).
 
 After a successful build, at most once a day, every entry -- package, host tool
 or `std` -- that no build has used for `[cache] unused_days` days (config.toml;
-default 30, `0` turns it off) is removed. A hit marks an entry used. A `path`
+default 30, `0` turns it off) is removed, and then, while the cache occupies more
+than `[cache] max_size` (default 50 GiB, `0` turns it off; 2026.12.28.1+), the
+entries used least recently. A hit marks an entry used. A `path`
 host tool's or `path` dependency's entry records the trees that use it, one
 file per tree in the entry's `users/` (2026.11.27.1+). When a tree changes, the
 build that writes or hits the entry of its new content withdraws the tree from
@@ -304,7 +349,7 @@ deprecated reading with the release that removes it (51 — Supported Versions).
 the build activates (2026.11.21.1+; docs/06).
 
 The same graph is recorded under `graph` in
-`target/<triple>/<fp>/resolution.json`, one entry per package with the root
+`target/.build/<key>/resolution.json`, one entry per package with the root
 first: `package` (canonical identity, namespace, name, version, source),
 `root`, `requested_by` (`requester`, `key`, `table`), `manifest_dir` (the
 package's root), `features` (those the build activates) and `feature_list`
@@ -437,7 +482,8 @@ $ mcpp build
   <package>`, then its diagnostics, while ninja waits for the steps still
   running.
 - `Finished` states the profile and the whole command's time, whether the
-  build had work to do or not. A command of a minute or more also states how
+  build had work to do or not, and after ` → ` where the products are: the file
+  of one, the directory and the count of several (2026.12.28.1+). A command of a minute or more also states how
   the time was spent, and names the step that took at least a quarter of the
   build when there is one: a compile by its source file, relative to its
   package, and an action by its label.

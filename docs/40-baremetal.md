@@ -214,7 +214,7 @@ Output (2026.9.30.1; the times vary by machine):
 
     Finished dev [unoptimized + debuginfo] in 0.05s
         Size blinky  text 8572  data 80  bss 5668  total 14320
-     Running `…/xim-x-qemu-riscv/9.2.4-1/bin/qemu-system-riscv64 … target/riscv64-none-elf/…/bin/blinky`
+     Running `…/xim-x-qemu-riscv/9.2.4-1/bin/qemu-system-riscv64 … target/riscv64-none-elf/dev/bin/blinky`
 
 hello from blinky
 float 3.1416
@@ -557,9 +557,9 @@ failures:
 A freestanding link produces three files rather than one:
 
 ```
-target/riscv64-none-elf/<fingerprint>/bin/blinky        91640 bytes   ELF, for a debugger or `qemu -kernel`
-target/riscv64-none-elf/<fingerprint>/bin/blinky.bin     8664 bytes   flat image, what a flasher accepts
-target/riscv64-none-elf/<fingerprint>/bin/blinky.map    253369 bytes  link map
+target/riscv64-none-elf/dev/bin/blinky        91640 bytes   ELF, for a debugger or `qemu -kernel`
+target/riscv64-none-elf/dev/bin/blinky.bin     8664 bytes   flat image, what a flasher accepts
+target/riscv64-none-elf/dev/bin/blinky.map    253369 bytes  link map
 ```
 
 The flat image is produced by an `objcopy -O binary` edge derived from the same

@@ -2511,7 +2511,7 @@ bool states_program_database(const std::vector<std::string>& flags) {
 // (`/DEBUG...`, `/PDB:...`) are the project's own, and the link is left to them.
 void state_program_databases(BuildPlan& plan) {
     const auto& config = plan.manifest.buildConfig;
-    if (!config.debug || states_program_database(config.ldflags)) return;
+    if (!config.debug || config.strip || states_program_database(config.ldflags)) return;
     std::set<std::filesystem::path> taken;
     for (auto& lu : plan.linkUnits) {
         if (lu.kind == LinkUnit::StaticLibrary || states_program_database(lu.linkFlags)) continue;

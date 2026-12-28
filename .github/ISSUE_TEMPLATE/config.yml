@@ -1,0 +1,14 @@
+blank_issues_enabled: true
+contact_links:
+  - name: How something is done
+    url: https://github.com/mcpp-community/mcpp/blob/main/docs/README.md
+    about: The documentation by task; a question it leaves open is a blank issue
+  - name: A library of mcpp-index
+    url: https://github.com/mcpplibs/mcpp-index/issues
+    about: A package that is missing, does not build, or is out of date
+  - name: A tool, a toolchain or a runtime of xlings
+    url: https://github.com/openxlings/xim-pkgindex/issues
+    about: A payload that is missing or does not install
+  - name: An official build plugin
+    url: https://github.com/mcpp-community/mcpp-plugins/issues
+    about: rules-*, tools-*, dist-*, deps-* and layout-*

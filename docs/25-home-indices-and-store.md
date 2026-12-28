@@ -286,14 +286,27 @@ a project's `target/` is its own. Each has a retention, in config.toml:
 | key | default | removed |
 |---|---|---|
 | `[cache] unused_days` | 30 | after a build, at most once a day: cache entries (packages, `std` modules, host tools, units, build programs' outputs) no build used for that many days |
+| `[cache] max_size` | `"50GiB"` | at the same time, while the cache occupies more than this: the entry used least recently, then the next. An entry used in the last day stays, and so does a `std` module (2026.12.28.1+) |
 | `[build] keep_days` | 3 | after `mcpp build` or `mcpp test`, at most once a day per project: build directories, and in those that stay the selection plans and package instances, no build used for that many days |
 | `[build] target_budget` | none | after every `mcpp build` or `mcpp test` whose `target/` holds more than this size (`"20GiB"`, `"512MiB"`): every build directory no configuration records as current, whatever its age (2026.11.8.1+) |
 
 `0` keeps everything. `target_budget` is read from the project's (or
 workspace root's) `mcpp.toml`, else from config.toml. When the directories still
 in use hold more than the budget, the build warns and names the three largest;
-nothing in use is removed. `mcpp self config --cache-unused-days <N>` and
-`--keep-days <N>` write them; `mcpp self config` shows them.
+nothing in use is removed. `mcpp self config --cache-unused-days <N>`,
+`--cache-max-size <size>` and `--keep-days <N>` write them; `mcpp self config`
+shows them. A size is a number of bytes or has a unit, `KiB`, `MiB`, `GiB` or
+`TiB`; `GB` and `G` mean `GiB`.
+
+**Equal bytes are kept once (2026.12.28.1+).** Entries whose keys differ often
+hold the same files: a package under two sets of features, a unit whose inputs
+moved while its object did not. The payloads of packages, units and `std` modules
+are hard links to one file per content under `build-cache/v1/blob/`, made after
+the bytes are compared. An entry's meaning does not depend on it: a volume
+without hard links keeps a copy for each entry. The entries of an earlier mcpp
+are shared by the daily collection, for two seconds each day, and by
+`mcpp cache gc` at once. `mcpp cache stats` states what the entries hold and what
+they occupy; the limit reads the second.
 
 A cache entry's files never change after they are written, and a file system
 mounted `noatime` or `relatime` does not record reads, so mcpp states a use: it
@@ -356,7 +369,7 @@ machine that stopped did not, and the directory is emptied and built again, whic
 one line says:
 
 ```
-Replaced target/x86_64-linux-gnu/d1c5a2f07b3e4c68 (41.2 MiB): the machine stopped during its last build, and nothing compiled there is reused
+Replaced target/.build/d1c5a2f07b3e4c68 (41.2 MiB): the machine stopped during its last build, and nothing compiled there is reused
 ```
 
 Dependencies and unchanged units come back from the caches of the home. An entry

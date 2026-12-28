@@ -1294,7 +1294,7 @@ override, and is reported once.
 `mcpp why sources` lists every source with what was consulted for it;
 `mcpp why tool <name>` and `mcpp why payload <ns:name>` narrow it to one.
 `--format json` answers the same as `mcpp.why.sources`, and every build writes
-the record into `target/<triple>/<fingerprint>/resolution.json`.
+the record into `target/.build/<key>/resolution.json`.
 
 ### `--managed-only` — refuse anything but the ecosystem's
 

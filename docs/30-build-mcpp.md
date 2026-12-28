@@ -194,6 +194,7 @@ int main() {
 | `mcpp::runner(tok)` *(2026.8.19.2+)* | `mcpp:runner=` — see below |
 | `mcpp::runner_spec` *(protocol 19)* | `mcpp:runner-spec=` — a runner as one statement, the table of data field for field; see below |
 | `mcpp::cps_package` *(protocol 22)* | `mcpp:cps-package=` — a package another build system installed, by its CPS description, applied as `include-dir`, `cflag`, `cxxflag`, `link-flag`, `runtime-search-dir` and `rerun-if-changed`; see below |
+| `mcpp::place_products(dir)` *(protocol 23)* | `mcpp:place-products=` — one more directory of the project where this package's products are placed after each build that succeeded; see below |
 | `mcpp::xpkg_dir(ns, name)` / `mcpp::xpkg_dir(name)` *(2026.8.19+)* | the payload directory of a package declared in `[xlings.workspace]` — by this manifest, or by a dependency compiled into this build program *(2026.9.6.6+)*; `""` when it was not declared or is not installed (see below) |
 | `mcpp::xpkg_source(ns, name)` / `mcpp::xpkg_program(ns, name)` *(protocol 15)* | where that payload comes from — `payload`, `override`, `pending`, or `""` — and the program an override named |
 | `mcpp::xpkg_request(ns, name)` / `mcpp::xpkg_pending()` *(protocol 15)* | the directory of a payload declared `provision = "on-request"`, asking for it when it is not installed yet; `xpkg_pending()` is then true and the program should return (see below) |
@@ -348,6 +349,27 @@ token calls, a `runner_spec` submitted twice for a name, one without a command,
 or a `host` other than the two words is refused before anything is applied.
 The token calls keep their meaning; overriding, `enabled` and the one supplier
 per name follow the rules of data.
+
+### `place_products` — the products in a directory of the project's own (2026.12.28.1+, protocol 23)
+
+```cpp
+mcpp::place_products("out/bin");
+```
+
+A build leaves its programs and libraries, with the files it puts beside them,
+under `target/<target>/<profile>/bin/` ([09](09-commands-by-scenario.md)). This
+call names one more directory, relative to the project's root with `/`
+separators, for a script or a habit that expects them elsewhere. The engine
+places them there once a build has succeeded, as hard links where the file system
+has them, each by a rename; a build that fails changes none. A product no target
+makes any more is removed, and so are the files of a directory the program no
+longer names; `mcpp clean` removes them all. A file the engine did not place is
+never replaced, tests are not placed, and two packages whose products would be
+one file are refused, naming both. The program of the package being built states
+it: a dependency's has no effect.
+
+The layouts of Cargo and xmake are plugins: `mcpp.plugins` with the feature
+`layout-cargo` or `layout-xmake`.
 
 ### `cps_package` — a package by its CPS description (2026.12.4.1+, protocol 22)
 
@@ -2137,7 +2159,11 @@ only in the build-program configuration, so:
 A package may offer several rules, each behind a feature (mcpp 2026.9.5.3+).
 The units a feature adds are that feature's public modules (SPEC-008 I2), and
 `rule_module` names the one the feature's synthesised program imports; it must
-be declared by one of the feature's units:
+be declared by one of the feature's units. A feature that states
+`device_extensions` too compiles those sources, and the program calls the
+module's `compile()` when the project has some; one that does not has no source to
+wait for, and the program calls its `apply()` in every build of a project that
+requests the feature (2026.12.28.1+; refused before). The features of a collection:
 
 ```toml
 # the collection's manifest

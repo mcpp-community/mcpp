@@ -638,19 +638,21 @@ myproject/
 ```
 myproject/
 ├── mcpp.lock                               # 整个工作空间一份锁文件
-└── target/<triple>/<configuration>/       # 以配置的谱系命名（§5.5）
-    ├── build.ninja, compile_commands.json  # 每个配置一张图、一份数据库
-    ├── obj/<package>/<digest>/             # 各包实例的中间产物
-    ├── gcm.cache/<package>/<digest>/       # 各实例的 BMI（clang 为 pcm.cache）
-    ├── instances.tsv                       # 构建最近一次使用各实例的时间
-    ├── modmap/                             # 导入它们的编译单元所读的模块映射
-    └── bin/
-        ├── server/                         # 成员的产物：bin/<包名>/
-        │   ├── server
-        │   └── libfoo.so                   # 其程序加载的共享库与运行时文件
-        └── ...
+└── target/
+    ├── <target>/<profile>/bin/             # 产物（docs/09）
+    │   ├── server/                         # 成员的产物：bin/<包名>/
+    │   │   ├── server
+    │   │   └── libfoo.so                   # 其程序加载的共享库与运行时文件
+    │   └── ...
+    └── .build/<configuration>/             # 引擎自己的，每个配置一个（§5.5）
+        ├── build.ninja, compile_commands.json  # 一张图、一份数据库
+        ├── obj/<package>/<digest>/         # 各包实例的中间产物
+        ├── gcm.cache/<package>/<digest>/   # 各实例的 BMI（clang 为 pcm.cache）
+        ├── instances.tsv                   # 构建最近一次使用各实例的时间
+        └── modmap/                         # 导入它们的编译单元所读的模块映射
 ```
 
+- 在两个配置中构建的成员（`standard` 不同）的产物，并列在同一个目标与 profile 的目录中。
 - 成员的程序与共享库位于它的**产物目录** `bin/<包名>/`，其程序加载的共享库、DLL 与部署文件
   放在旁边。两个成员包名相同时使用 `bin/<namespace>.<name>/`。带根包的工作空间中，根包仍使用
   `bin/`。

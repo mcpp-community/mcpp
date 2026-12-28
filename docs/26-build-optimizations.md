@@ -159,7 +159,8 @@ is the home's (the default):
   --pkg-format` runs in the project: what it writes depends on the pack's request and the
   member's staged tree.
 
-Entries no build used within `[cache] unused_days` are removed as other entries are.
+Entries no build used within `[cache] unused_days`, and the least recently used ones over `[cache]
+max_size`, are removed as other entries are ([25](25-home-indices-and-store.md)).
 
 ## The record of a build (2026.11.21.1+)
 

@@ -23,6 +23,7 @@ mcpp = toolchain management             | analogous: rustup, nvm
      + packaging and distribution       | analogous: cargo-dist, Conan packages
      + runtime and environment          | analogous: conda, Nix
      + engineering quality              | analogous: CTest, cargo test
+     + cross-building, one binary       | analogous: zig cc, Cosmopolitan; built on openkal
      + Human x Agent first-class users  | TUI x agent semantics; built-in --agent-skill-doc
 ```
 
@@ -33,6 +34,7 @@ mcpp = toolchain management             | analogous: rustup, nvm
 - **打包与分发** — `mcpp pack` 和 `mcpp publish`。[10](docs/zh/10-pack-and-release.md)、[11](docs/zh/11-publishing-a-library.md)
 - **运行时与环境** — xlings 隔离；runner 把产物送到开发板或模拟器。[23](docs/zh/23-the-project-environment.md)、[41](docs/zh/41-devices.md)
 - **工程化质量** — `mcpp test`、`mcpp why`、`compile_commands.json`。[08](docs/zh/08-testing.md)、[09](docs/zh/09-commands-by-scenario.md)
+- **交叉构建与通用二进制** — `--target` 在本机为另一个系统构建；`--target x86_64-openkal` 构建一份在 Linux、macOS 与 Windows 上运行的映像。[24](docs/zh/24-openkal-cross.md)、[27](docs/zh/27-one-binary-on-every-system.md)
 - **新手友好** — 从其他语言生态转来的人，可以从四个文件、五行清单和一条命令开始。[01](docs/zh/01-getting-started.md)
 - **人和 AI Agent** — 两者都当第一用户；`--agent-skill-doc`、JSON 和稳定退出码让 Agent 驱动的 C++ 开发可用。[50](docs/zh/50-machine-output.md)、[52](docs/zh/52-driving-mcpp-from-a-program.md)
 
@@ -120,7 +122,7 @@ mcpp run
 ```console
 $ mcpp run
     Finished dev [unoptimized + debuginfo] in 0.64s
-     Running `target/x86_64-linux-gnu/<hash>/bin/hello`
+     Running `target/x86_64-linux-gnu/dev/bin/hello`
 
 Hello from hello!
 Built with import std + std::println on modular C++23.
@@ -223,7 +225,7 @@ cmdline = "0.0.2"
 
 - 写一个程序：[01 —— 快速开始](docs/zh/01-getting-started.md)、[04 —— mcpp.toml 工程文件](docs/zh/04-mcpp-toml.md)、[示例](docs/zh/03-examples.md)
 - 发布一个库：[11 —— 发布一个库](docs/zh/11-publishing-a-library.md)、[12 —— 分发预编译库](docs/zh/12-binary-distribution.md)
-- 为另一台机器构建：[21 —— 目标三元组](docs/zh/21-the-target-triple.md)、[40 —— 裸机与 freestanding 目标](docs/zh/40-baremetal.md)
+- 为另一台机器构建：[21 —— 目标三元组](docs/zh/21-the-target-triple.md)、[27 —— 一份二进制用于各系统](docs/zh/27-one-binary-on-every-system.md)、[40 —— 裸机与 freestanding 目标](docs/zh/40-baremetal.md)
 - 使用 GPU：[42 —— 异构硬件构建](docs/zh/42-heterogeneous-builds.md)
 - 扩展构建：[30 —— 构建程序](docs/zh/30-build-mcpp.md)、[31 —— 编写规则包](docs/zh/31-authoring-a-rule-package.md)
 
