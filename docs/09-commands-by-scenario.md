@@ -46,18 +46,19 @@ it uses; `--stale` also removes those no kept configuration names
 its lineage instead of opening another (docs/04 §2.9), and after a build or a
 test run, at most once a day, `--stale` runs by itself with the window `[build]
 keep_days` (config.toml; default 3 days). Within a configuration that is
-kept, a selection plan directory (`plans/<key>/`) no recorded build names and
-no running plan holds is removed once its last use is outside that window; its
-`uses.list` then stops marking the build-cache entries, generated sources and
-build programs only it named (2026.12.27.1+). Each plan records the package
-instances it uses in `plans/<key>/instances.tsv` and its last use in
-`last-used` (a fast replay refreshes the mark); `--stale` keeps every instance
-named by a remaining plan, and removes an instance (`obj/<package>/<digest>/`
-and its BMIs) no remaining plan uses and no build has used within the window
-(2026.11.19.1+, 2026.12.27.1+). `mcpp clean --report` gives the size of each
-configuration's objects, BMIs and products, of each package instance with the
-days since a build used it, of each plan with its last use and whether a
-recorded build names it, and of each `.build-mcpp` area, and removes nothing:
+kept, `--stale` removes the plans of selections (`plans/<key>/`, docs/07 §5.5)
+no recorded build names and no build has used within the window, and each
+package instance (`obj/<package>/<digest>/` and its BMIs) no plan uses and no
+build has used within the window. A plan's `uses.list` states what it uses: its
+instances, the generated sources and build programs above and its entries of the
+build cache, which no longer count as used once the plan is gone; the time of
+the file is the plan's last use, and a build that runs the graph without
+planning renews it (2026.12.28.1+; before, a plan stayed as long as its
+configuration, and of the instances those of the plan that wrote the graph last
+were kept whatever the window). A configuration another build holds is left as
+it is. `mcpp clean --report` gives the size of each configuration's objects,
+BMIs and products, of each package instance and plan with the days since a
+build used it, and of each `.build-mcpp` area, and removes nothing:
 
 ```
 $ mcpp clean --stale --dry-run

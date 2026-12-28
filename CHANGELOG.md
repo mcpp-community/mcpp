@@ -8,13 +8,83 @@
 
 ### Fixed
 
-- Stale selection plan directories under `target/<triple>/<configuration>/plans/` are removed with the
-  `[build] keep_days` window; they no longer mark the global build-cache entries, generated sources and
-  build programs only they named as used.
-- Each selection plan records its own package instances and last use (a fast replay refreshes the mark);
-  `mcpp clean --stale` keeps the instances of every remaining plan, not only the last plan's, and drops
-  an instance once no live plan uses it. `mcpp clean --report` lists plans with their size, last use and
-  whether a recorded build names them.
+- The plan of a selection has an end. `target/<triple>/<configuration>/plans/<key>/` was removed only with its
+  configuration, and its `uses.list` counted the build-cache entries, generated sources and build programs it named as
+  used for as long. `mcpp clean --stale` and the sweep after a build remove a plan no recorded build names and no build
+  used within `[build] keep_days`; `mcpp clean --report` lists the plans (mcpp#1159).
+- `mcpp clean --stale` keeps the package instances of every plan that stays. It kept those of the plan that wrote the
+  configuration's graph last, and another selection's were compiled again once the window had passed (mcpp#1159).
+- A sweep changes a configuration holding its directory, and leaves one another build holds as it is (SPEC-011 §2).
+
+## [2026.12.27.3] - 2026-12-27
+
+### Fixed
+
+- A build program's `define`, `link_lib` and `link_search` are spelled for the toolchain the target is built with. They
+  were spelled for the one the program itself is compiled with: on a machine whose default is `cl.exe`, a define of a
+  cross build reached clang as `/DNAME=1` and was taken for a file (SPEC-007 R2.1).
+- Two builds that find a cache entry missing at one moment both go on. Of two programs that create a lock file together
+  macOS may answer one that it does not exist, and that build ended with `[lock-unavailable]`; so did one whose entry a
+  collection removed at that moment. The directory is made again and the lock asked for once more, for up to two
+  seconds (SPEC-011 §2.2).
+
+### Changed
+
+- The refusal of a prebuilt library that serves no leg of the build lists each published tag once. A leg of an archive
+  and a shared library was listed twice.
+
+## [2026.12.27.2] - 2026-12-27
+
+### Fixed
+
+- `mcpp pack` gives a stripped image the build-id the build gave it. A package strips the link's own output and seals
+  what is left, and kept the linker's build-id, which is over the symbol table as well; clang writes that table in
+  another order on another host. One program had another package for each architecture it was built on, and the AUR's
+  source package `mcpp-m`, whose image is compared with the published one, could not follow a release. The debug file
+  set apart has the same build-id (SPEC-013 §9.3).
+- `--target openkal` builds on Windows on ARM64 with Visual Studio. The tools of the platform were compiled with the
+  machine's default, `cl.exe`, and use the builtins of GCC and Clang. A platform's own tool is now built with the
+  toolchain the platform states where the machine's compiler speaks the other command dialect; elsewhere nothing is
+  built again. The runner a package carries for Windows is of the MinGW row there, as on every other machine
+  (mcpp#1152, SPEC-004 §10.1).
+- A build that refreshes the index because it lacks a version reads the new entry whole. It installed the version and
+  went on with the entry it had read before: the prebuilt package the new one names was not taken, and its manifest,
+  digest and revision were of the index before.
+
+## [2026.12.27.1] - 2026-12-27
+
+### Added
+
+- docs/12 states which toolchain a leg of a library package is built with: a leg serves the versions it was built
+  with and the later ones, so the oldest that compiles the library serves the most builds. The sheets of `mcpp pack`
+  and `mcpp add` say the same.
+
+### Changed
+
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.2` by default (openkal-image 0.10.3): an image is
+  named by the bytes that are loaded of it, so a program built on an x86-64 host and on an AArch64 host is one image.
+
+### Fixed
+
+- A stated `sysroot` is held to the C++ library the build uses. A Clang build over libc++ was refused a glibc older
+  than the machine's own `libstdc++.so.6` needs (2.38 on Ubuntu 24.04), which no artifact of it links.
+- `mcpp pack` states the glibc a static library needs also where it holds code that is not position independent, as
+  the assembly of FFmpeg in OpenCV is.
+- An archive asks for the glibc that first has the names it takes, and no longer for the newest symbol version of the
+  glibc it was made with: the link of its consumer chooses the version. FFmpeg made over glibc 2.44 asked for 2.44
+  because `cosh` has a version of that release, and asks for 2.33 (SPEC-014 §4.9).
+- A `sysroot` of Debian's or Ubuntu's layout serves a program that runs. Its loader is the one beside its C library;
+  `lib64` of such a root holds a link by an absolute path, which named the machine's own, and the program was refused
+  ("rule B: … one process cannot have two libcs").
+- A description that changes the files it writes into its package (`generated_files`), at the same version, has what
+  reads them compiled again. The unit cache knew a file of a package by its path alone, and an index that corrected a
+  `config.h` had its users keep the objects compiled over the previous one, without a word (SPEC-001 §10.2).
+- On Windows on ARM64, Clang builds `import std` with Visual Studio 2026 (`--toolchain llvm`). Its `std` module did not
+  precompile: "declaration of '_alloca' in the global module follows declaration in module std". The UCRT's `malloc.h`
+  is now read in the module's global fragment, as it is for x86_64 through `intrin.h`; no file of Visual Studio is
+  changed. The default there stays `msvc@system`.
+- NASM sources build beside cl.exe. Their include directories were written `/I<dir>`, cl.exe's spelling, which NASM
+  reads as an input file: "more than one input file specified".
 
 ## [2026.12.26.1] - 2026-12-26
 

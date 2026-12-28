@@ -5,10 +5,10 @@
 | **规范编号** | SPEC-004 |
 | **标题** | `mcpp.toml` 的平面划分、条件化形状、解析轴与命名规约 |
 | **状态** | **草案(Draft)** |
-| **版本** | 1.44 |
-| **最后修改** | 2026-12-27 |
+| **版本** | 1.45 |
+| **最后修改** | 2026-12-28 |
 | **最低实现版本** | 条件化形状:mcpp **2026.8.29.1**(`[target.<selector>.build-dependencies]` 起齐备);目标轴:mcpp **2026.9.6.4** |
-| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38 至 v1.40 条款 mcpp >= 2026.12.22.1;v1.41 条款 mcpp >= 2026.12.22.3;v1.42 条款 mcpp >= 2026.12.24.1;v1.43 条款 mcpp >= 2026.12.26.1 |
+| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38 至 v1.40 条款 mcpp >= 2026.12.22.1;v1.41 条款 mcpp >= 2026.12.22.3;v1.42 条款 mcpp >= 2026.12.24.1;v1.43 条款 mcpp >= 2026.12.26.1;v1.45 条款 mcpp >= 2026.12.28.1 |
 | **作者/维护** | mcpp-community |
 | **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24)<br>`.agents/docs/2026-12-06-cli-surface-people-and-agents-design.md`(§4.6、§4.8)<br>`.agents/docs/2026-12-08-package-identity-defines-and-program-env-design.md`(§8.2、§9 第 18 条) |
 | **相关使用文档** | [docs/04 —— mcpp.toml 字段参考](../04-mcpp-toml.md) |
@@ -821,11 +821,11 @@ mcpp 2026.9.26.2,#703)。**
     分区写出。实例目录的摘要与缓存键的配置部分由同一个函数产生(2026.11.21.1,mcpp#986)。
     可赋值宏解析后的词是这些标志之一,在采样之前折入(§8.2)。
     因此不同命令或选择对同一个包请求的不同 feature 各自占有一个实例,交替执行时不重新编译;特性
-    相同时 `mcpp build` 与 `mcpp test` 共用一个实例。实现以配置的 `instances.tsv` 与各 plan 目录的
-    `instances.tsv`、`last-used` 记录每个实例与各 plan 最近被使用的时间;`mcpp clean --stale` 删除
-    没有任何仍存在的 plan 使用且窗口内未被使用的实例,仍存在的 plan 写明的实例**必须**保留;
-    没有构建记录写明且无运行中 plan 持有的旧 plan 目录在窗口外被删除,其 `uses.list` 不再把只有它
-    写明的缓存条目记为已使用(2026.12.27.1)。
+    相同时 `mcpp build` 与 `mcpp test` 共用一个实例。计划使用的实例写在它的 `uses.list` 中,
+    该文件的时间是计划最近被使用的时间;`instances.tsv` 记录每个实例最近被构建使用的时间。
+    `mcpp clean --stale` 删除没有构建记录写明且窗口内未被使用的计划,以及没有计划写明且窗口内未被
+    使用的实例;保留的计划写明的实例**必须**保留(2026.12.28.1,mcpp#1159;此前计划与其配置同存)。
+    二者都在排他持有构建目录锁时进行(SPEC-011 §2 第 9 条)。
 18. **键中的路径按角色出现。** 缓存键中的路径**必须**以其角色写出:`<store>`(每一个存储根)、
     `<pkg>`(包的根)、`<out>`(构建程序的输出目录);绝对路径**禁止**进入键。来源被命名的包
     (索引的版本、git 的提交、路径依赖的内容摘要)的构建程序,其输出目录**必须**位于
@@ -1279,3 +1279,4 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
 | 1.42 | 2026-12-24 | mcpp 2026.12.24.1(设计 2026-12-22 §13.5):§9 第 21 条:开启的 ninja 代替 mcpp 链接的 ninja 执行构建图,两者可以在同一个构建目录上交替使用。 |
 | 1.43 | 2026-12-25 | mcpp 2026.12.26.1(设计 2026-12-25):§3.1 未写 `--target` 时条件针对所选工具链自己的目标;§4.2 `sysroot` 接受 `source`,并在条件选择器下生效;新增 §21 依赖条目的 `try-prebuilt`;§3.1.1 程序目标上的 `linkage = "static"`;§10.3 被携带的程序以它自己的闭包链接,`requires` 到达的包在其中;§15 第 2 条的 `?` 与第 9 条:store 的记录不是包的文件;新增 §22 包的元数据:条件的形式与描述符的键 `metadata`。 |
 | 1.44 | 2026-12-27 | mcpp 2026.12.27.2:§10.1 目标平台自己的工具在宿主工具链属于另一种命令方言时以平台所陈述的工具链构建(mcpp#1152;候选检查 `candidate_smoke.sh` 在 ARM64 的 Windows 上)。 |
+| 1.45 | 2026-12-28 | mcpp 2026.12.28.1:§9 第 17 条:选择的计划有自己的终点,没有构建记录写明且窗口内未被使用的计划被删除;计划写明它使用的包实例,保留的计划写明的实例不论窗口都保留;清理时排他持有构建目录锁(mcpp#1159)。 |

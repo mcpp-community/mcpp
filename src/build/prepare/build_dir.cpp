@@ -217,7 +217,7 @@ bool build_dir_needs_whole(const PrepareState& state, const std::filesystem::pat
     return !mcpp::build::graph_engine::current(outputDir, mcpp::build::cache_key::kCacheEpoch);
 }
 
-void record_build_dir(const PrepareState& state, const std::filesystem::path& outputDir,
+void record_build_dir(const PrepareState& state, const BuildPlan& plan, const std::filesystem::path& outputDir,
                       const std::filesystem::path& stateDir) {
     std::string uses;
     for (auto const& h : state.usedProgramOut) uses += "out " + h + "\n";
@@ -231,6 +231,8 @@ void record_build_dir(const PrepareState& state, const std::filesystem::path& ou
     // The payloads of this plan, which the fast path compares (mcpp#1140).
     for (auto const& p : state.storePayloads)
         uses += std::format("payload {}\t{}\n", p.dir.generic_string(), p.revision);
+    // Its package instances, in the configuration's directory (mcpp#1159).
+    for (auto const& [_, dir] : plan.instanceDirs) uses += std::format("instance {}\n", dir);
     std::error_code uec;
     // A plan of its own lists what it uses in its directory (the sweeps read
     // every plan's list).
@@ -242,6 +244,8 @@ void record_build_dir(const PrepareState& state, const std::filesystem::path& ou
     // Written when it is absent too: an empty list states that nothing is used.
     if (was != uses || !std::filesystem::exists(usesDir / "uses.list", uec))
         write_whole(usesDir / "uses.list", uses);
+    else
+        mcpp::home::mark_used(usesDir / "uses.list");   // its time is the plan's last use
     for (auto const& [name, text] : {std::pair{"lineage", lineage_text(state.fp)},
                                       std::pair{"toolchain", toolchain_text(state.fp)},
                                       std::pair{kBaseRecord, base_text(state.fp)},
