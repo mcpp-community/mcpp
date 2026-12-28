@@ -49,6 +49,8 @@
   built with the knobs of `release`. `debug` is another spelling of `dev`, with one directory.
 - The first build after the upgrade runs each step of a project's graph once, since the steps name the engine in its new
   place; units whose inputs did not change come from the build cache.
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.4` by default (libokrt 1.0.2,
+  openkal-llvm-runtime 0.23.1): a program built as an ok image keeps the drive of a name it puts together on Windows.
 - `mcpp test` compiles the sources of a package's active features, as `mcpp build` does. It also compiled those of an
   inactive feature that the package lists in `sources` as well: a library of a hundred gated modules was compiled whole
   for the tests of a program that uses twenty. A test that needs a feature asks for it, in `[test] features` or in its
@@ -65,7 +67,9 @@
 - `mcpp test <name>` does not compile the files of the programs it leaves out. Of a program of several files all but the
   first were taken for the package's own, and were built whatever was selected.
 - A project on another drive than the home, or in the root of a drive, builds with the mcpp of an ok image on Windows
-  (openkal-llvm-runtime 0.23.1, mcpplibs.os 0.4.26).
+  (openkal-platform 0.34.4, mcpplibs.os 0.4.26).
+- With GCC, two builds of one source give one object: the debug information of a unit that writes a module interface
+  named a file of the compile's own attempt. A `strict` build gives the same program in every directory.
 - A test begins at the `main` its framework offers whichever way the framework is reached. Where GoogleTest came through
   an ordinary dependency, as beneath a library of test support, a test with a `main` of its own did not link: `main` was
   defined twice (mcpp#1157).

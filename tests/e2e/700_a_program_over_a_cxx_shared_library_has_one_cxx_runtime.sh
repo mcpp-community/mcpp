@@ -78,7 +78,7 @@ write_app ''
 cd app
 "$MCPP" build --strict > default.log 2>&1 \
     || fail "the default shape did not build under --strict" default.log
-dir=$(ls -d target/*/*/ | head -1)
+dir=$(ls -d target/.build/*/ | head -1)
 out=$("$dir/bin/app" 2>&1) || fail "the program aborted: $out" default.log
 [ "$out" = "lib-3" ] || fail "expected lib-3, got: $out"
 "$READELF" -d "$dir/bin/app" | grep -q 'Shared library: \[libc++.so.1\]' \
