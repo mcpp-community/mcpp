@@ -6,9 +6,11 @@
 // 1031).
 import std;
 import mcpplibs.mtest;
+import mcpplibs.os.fs;
 import mcpp.test.support;
 
 using namespace mcpplibs::mtest;
+using os_lock = mcpplibs::os::fs::lock;
 namespace s = mcpp::test::support;
 namespace fs = std::filesystem;
 
@@ -718,5 +720,101 @@ E2E directories{"directories", s::home_fixture, [] {
         expect(fatal(fs::is_directory(cfg))) << "B: the configuration in use was removed\n" << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "over [build] target_budget"))) << "B: no warning for a target/ over budget in use\n" << s::text(r);
         expect(fatal(s::lacks(s::text(r), "unsupported key"))) << "B: target_budget is not a known key\n" << s::text(r);
+    };
+
+    "1159 a plan and what only it uses end together"_test[s::gcc] = [] {
+        // mcpp#1159: a plan's `uses.list` names its package instances, and its time is the plan's
+        // last use. A: what a plan that stays names is kept whatever the window, whichever plan was
+        // written last. B: a build that replays the graph renews the plan. C: a plan no recorded
+        // build names goes once the window has passed, and its instance with it. D: a configuration
+        // another build holds is left as it is.
+        const auto tmp = s::case_dir();
+        s::project ws(tmp / "ws", {
+            {"mcpp.toml", "[workspace]\nmembers = [\"dep\", \"one\", \"two\"]\n"},
+            {"dep/mcpp.toml", "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n\n[features]\nextra = { defines = [\"DEP_EXTRA=1\"] }\n\n[targets.dep]\nkind = \"lib\"\n"},
+            {"dep/src/lib.cppm", "export module p1159.dep;\n#ifdef DEP_EXTRA\nexport int dep_value() { return 2; }\n#else\nexport int dep_value() { return 1; }\n#endif\n"},
+            {"one/mcpp.toml", "[package]\nname = \"one\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\" }\n\n[targets.one]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+            {"one/src/main.cpp", "import p1159.dep;\nint main() { return dep_value() == 1 ? 0 : 1; }\n"},
+            {"two/mcpp.toml", "[package]\nname = \"two\"\nversion = \"0.1.0\"\n\n[dependencies]\ndep = { path = \"../dep\", features = [\"extra\"] }\n\n[targets.two]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+            {"two/src/main.cpp", "import p1159.dep;\nint main() { return dep_value() == 2 ? 0 : 1; }\n"},
+        });
+        build_ok(ws.mcpp({"build", "-p", "one"}), "the first build failed");
+        build_ok(ws.mcpp({"build", "-p", "two"}), "the second build failed");
+        const auto cfg = config_dir(ws.dir());
+        expect(fatal(!cfg.empty())) << "no configuration directory";
+        const auto lists = s::glob(cfg / "plans", "*/uses.list");
+        expect(fatal(lists.size() == 2u)) << "expected the lists of two plans, got " << lists.size() << "\n" << names(cfg / "plans");
+        for (const auto& list : lists)
+            expect(fatal(s::has_line(s::read_file(list), "instance dep/[0-9a-f]+"))) << "a plan does not name its instance:\n" << s::read_file(list);
+        const auto instances = [&] { return s::glob(cfg / "obj" / "dep", "*").size(); };
+        expect(fatal(instances() == 2u)) << "dep does not have two instances: " << instances();
+
+        // A.
+        auto r = ws.mcpp({"clean", "--stale", "--older-than", "0"});
+        build_ok(r, "clean --stale --older-than 0 failed");
+        expect(fatal(instances() == 2u)) << "A: an instance a plan uses was removed:\n" << s::text(r);
+        r = ws.mcpp({"clean", "--report"});
+        build_ok(r, "clean --report failed");
+        expect(fatal(s::has_line(s::text(r), " *plans/[0-9a-f]{16} .*used 0d ago, in use"))) << "A: the report does not list the plans:\n" << s::text(r);
+
+        // B.
+        for (const auto& list : lists) set_time(list, days_ago(5));
+        build_ok(ws.mcpp({"build", "-p", "one"}), "the replay failed");
+        expect(fatal(std::ranges::count_if(lists, [](const fs::path& l) { return fs::last_write_time(l) > days_ago(1); }) == 1))
+            << "B: the replay did not renew its plan, or renewed another";
+
+        // C.
+        const auto gone = cfg / "plans" / "feedfacefeedface";
+        const auto only = cfg / "obj" / "dep" / "ffffffff";
+        s::project(gone, {{"uses.list", "instance dep/ffffffff\n"}});
+        s::project(only, {{"lib.o", "x"}});
+        std::ofstream(cfg / "instances.tsv", std::ios::binary | std::ios::app) << "dep/ffffffff\t1\n";
+        r = ws.mcpp({"clean", "--stale"});
+        build_ok(r, "clean --stale failed");
+        expect(fatal(fs::exists(gone) && fs::exists(only))) << "C: a plan used within the window went, or its instance:\n" << s::text(r);
+        set_time(gone / "uses.list", days_ago(5));
+        r = ws.mcpp({"clean", "--stale", "--dry-run"});
+        build_ok(r, "clean --stale --dry-run failed");
+        expect(fatal(s::has_line(s::text(r), "would remove .*/plans/feedfacefeedface .*") && s::has_line(s::text(r), "would remove .*/obj/dep/ffffffff .*")))
+            << "C: the dry run does not name the plan and its instance:\n" << s::text(r);
+
+        // D, then the removal of C.
+        {
+            auto held = os_lock::acquire(cfg / ".mcpp-build.lock", os_lock::kind::shared, false);
+            expect(fatal(held.has_value())) << "the directory could not be held";
+            r = ws.mcpp({"clean", "--stale"});
+            build_ok(r, "D: clean --stale failed beside a build");
+            expect(fatal(fs::exists(gone) && e2e::contains(s::text(r), "a build holds it"))) << "D: a held configuration was changed:\n" << s::text(r);
+        }
+        r = ws.mcpp({"clean", "--stale"});
+        build_ok(r, "clean --stale failed");
+        expect(fatal(!fs::exists(gone) && !fs::exists(only))) << "C: the plan or its instance survived:\n" << s::text(r);
+        expect(fatal(instances() == 2u && s::glob(cfg / "plans", "*/uses.list").size() == 2u)) << "C: a recorded plan went with it:\n" << s::text(r);
+    };
+
+    "1159 a plan that is gone uses no cache entry"_test[s::gcc] = [] {
+        // mcpp#1159: the sweep after a build counts the build-cache entries a `uses.list` names as
+        // used today; those of a plan it removes, no longer. A package outside a workspace has no
+        // plan directory, and the configuration's own list keeps its instances.
+        const auto tmp = s::case_dir();
+        s::project ws(tmp / "ws", {
+            {"mcpp.toml", "[package]\nname = \"ws\"\nversion = \"0.1.0\"\n"},
+            {"src/main.cpp", "int main() { return 0; }\n"},
+        });
+        build_ok(ws.mcpp({"build"}), "the first build failed");
+        const auto cfg = config_dir(ws.dir());
+        const auto record = tmp / "cache-record.json";
+        std::ofstream(record, std::ios::binary) << "{}\n";
+        set_time(record, days_ago(3));
+        const auto gone = cfg / "plans" / "feedfacefeedface";
+        s::project(gone, {{"uses.list", "cache " + record.string() + "\n"}});
+        set_time(gone / "uses.list", days_ago(5));
+        ws.remove("target/.mcpp-swept");
+        build_ok(ws.mcpp({"build"}), "the sweeping build failed");
+        expect(fatal(!fs::exists(gone))) << "the plan survived the sweep";
+        expect(fatal(fs::last_write_time(record) <= days_ago(1))) << "the entry of a removed plan was counted as used";
+        const auto r = ws.mcpp({"clean", "--stale", "--older-than", "0"});
+        build_ok(r, "clean --stale --older-than 0 failed");
+        expect(fatal(!s::find_files(cfg / "obj", R"(main\.o)").empty())) << "the instances of the configuration's own plan went:\n" << s::text(r);
     };
 }};

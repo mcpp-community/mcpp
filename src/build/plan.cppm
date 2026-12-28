@@ -703,9 +703,10 @@ struct BuildPlan {
     // names a map.
     std::map<std::string, ModuleScope, std::less<>> moduleScopes;
     // The package instances this plan compiles, as `<package>/<digest>` below
-    // `obj/` and the BMI directory (design 2026-11-19 §11.1). Recorded with the
-    // time a plan last used each (`instances.tsv`), which `mcpp clean --stale`
-    // reads to remove an instance no build has used within its window.
+    // `obj/` and the BMI directory (design 2026-11-19 §11.1): named in the
+    // plan's `uses.list`, and recorded with the time a build last used each
+    // (`instances.tsv`). `mcpp clean --stale` removes an instance no list names
+    // and no build has used within its window.
     // Keyed by the package's qualified name; the value is `<slug>/<digest>`.
     // A GCC BMI records its imports at their instance paths, so the build
     // cache keys a package's entry by its instance too (`bmiPathConvention`).
@@ -1030,26 +1031,23 @@ std::filesystem::path objects_list_path(const BuildPlan& plan, std::string_view 
                                         std::string_view suffix);
 
 // The record of a configuration's package instances (design 2026-11-19 §11.1):
-// `<outputDir>/instances.tsv`, one `<package>/<digest>\t<seconds>\t<last>`
-// line per instance: the time a build last used it, and whether the plan that
-// wrote the build graph uses it. `record_instances` marks a plan's set as the
-// last one and stamps it; `touch_last_instances` restamps that set for a build
-// that runs the graph without planning (the fast path), writing only when a
-// stamp is an hour old. `mcpp clean` keeps the last set whatever the window.
-struct InstanceUse {
-    std::int64_t when = 0;
-    bool         last = false;
-};
-std::map<std::string, InstanceUse> read_instances(const std::filesystem::path& outputDir);
+// `<outputDir>/instances.tsv`, one `<package>/<digest>\t<seconds>` line per
+// instance, the time a build last used it. Which instances a plan uses now is
+// stated with everything else it uses, in its `uses.list`: `mcpp clean` keeps
+// what a list names, and the rest for as long as the window says.
+std::map<std::string, std::int64_t> read_instances(const std::filesystem::path& outputDir);
 void write_instances(const std::filesystem::path& outputDir,
-                     const std::map<std::string, InstanceUse>& instances);
+                     const std::map<std::string, std::int64_t>& instances);
 // `sharedPlans`: the configuration's directory is shared by plans of their own
 // (design 2026-11-27 §3.7.1), and the record is read and written under its own
-// lock. The last plan to record is the last plan, as when plans follow each
-// other: another plan's instances keep the time of their use.
+// lock.
 void record_instances(const std::filesystem::path& outputDir, const std::vector<std::string>& used,
                       bool sharedPlans = false);
-void touch_last_instances(const std::filesystem::path& outputDir);
+// The values of the lines `<word> <value>` of a `uses.list`.
+std::vector<std::string> uses_of(const std::filesystem::path& list, std::string_view word);
+// A build that ran the graph in `stateDir` without planning used the plan and
+// its instances now. The time of its `uses.list` is the plan's last use.
+void record_replay(const std::filesystem::path& outputDir, const std::filesystem::path& stateDir);
 
 // Writes the plan's `resolution.json` and, for a plan with a directory of its
 // own, the configuration's copy: each replaced whole, so plans that finish at
@@ -5640,27 +5638,22 @@ bool substitute_objects_tokens(const BuildPlan& plan, std::string& s, std::strin
     return used;
 }
 
-std::map<std::string, InstanceUse> read_instances(const std::filesystem::path& outputDir) {
-    std::map<std::string, InstanceUse> out;
+std::map<std::string, std::int64_t> read_instances(const std::filesystem::path& outputDir) {
+    std::map<std::string, std::int64_t> out;
     std::ifstream in(outputDir / "instances.tsv", std::ios::binary);
     for (std::string line; std::getline(in, line);) {
         const auto tab = line.find('\t');
         if (tab == std::string::npos) continue;
-        const auto tab2 = line.find('\t', tab + 1);
-        InstanceUse use;
-        std::from_chars(line.data() + tab + 1,
-                        line.data() + (tab2 == std::string::npos ? line.size() : tab2), use.when);
-        use.last = tab2 != std::string::npos && line.compare(tab2 + 1, std::string::npos, "1") == 0;
-        out[line.substr(0, tab)] = use;
+        // What follows the time, a release before 2026.12.28.1 wrote.
+        std::from_chars(line.data() + tab + 1, line.data() + line.size(), out[line.substr(0, tab)]);
     }
     return out;
 }
 
 void write_instances(const std::filesystem::path& outputDir,
-                     const std::map<std::string, InstanceUse>& instances) {
+                     const std::map<std::string, std::int64_t>& instances) {
     std::string text;
-    for (auto const& [dir, use] : instances)
-        text += std::format("{}\t{}\t{}\n", dir, use.when, use.last ? 1 : 0);
+    for (auto const& [dir, when] : instances) text += std::format("{}\t{}\n", dir, when);
     std::error_code ec;
     std::filesystem::create_directories(outputDir, ec);
     const auto file = outputDir / "instances.tsv";
@@ -5699,18 +5692,23 @@ void record_instances(const std::filesystem::path& outputDir, const std::vector<
         held.emplace(std::move(*lock));
     }
     auto instances = read_instances(outputDir);
-    for (auto& [dir, use] : instances) use.last = false;
-    for (auto const& dir : used) instances[dir] = {now_seconds(), true};
+    for (auto const& dir : used) instances[dir] = now_seconds();
     if (!instances.empty()) write_instances(outputDir, instances);
 }
 
-void touch_last_instances(const std::filesystem::path& outputDir) {
-    auto instances = read_instances(outputDir);
-    const auto now = now_seconds();
-    bool changed = false;
-    for (auto& [dir, use] : instances)
-        if (use.last && now - use.when >= 3600) { use.when = now; changed = true; }
-    if (changed) write_instances(outputDir, instances);
+std::vector<std::string> uses_of(const std::filesystem::path& list, std::string_view word) {
+    std::vector<std::string> out;
+    std::ifstream in(list, std::ios::binary);
+    for (std::string line; std::getline(in, line);)
+        if (line.size() > word.size() && line.starts_with(word) && line[word.size()] == ' ')
+            out.push_back(line.substr(word.size() + 1));
+    return out;
+}
+
+void record_replay(const std::filesystem::path& outputDir, const std::filesystem::path& stateDir) {
+    const auto list = stateDir / "uses.list";
+    if (mcpp::home::mark_used(list))
+        record_instances(outputDir, uses_of(list, "instance"), stateDir.lexically_relative(outputDir) != ".");
 }
 
 std::filesystem::path objects_list_path(const BuildPlan& plan, std::string_view output,
