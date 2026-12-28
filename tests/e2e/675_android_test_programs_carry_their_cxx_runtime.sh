@@ -60,7 +60,7 @@ EOF
 printf '\n[target.x86_64-linux-android]\nrunner = ["%s"]\n' "$TMP/ok-runner.sh" >> mcpp.toml
 "$MCPP" test --target x86_64-linux-android > t1.log 2>&1 || fail "mcpp test on the Android row failed" t1.log
 grep -q "ships no libc++.a" t1.log && fail "the contract still degraded to toolchain-coupled" t1.log
-prog=$(find target/x86_64-linux-android -path '*/bin/strings' -type f | head -1)
+prog=$(find target/.build -path '*/bin/strings' -type f | head -1)
 [ -n "$prog" ] || fail "no test program was built for x86_64-linux-android" t1.log
 "$readelf_bin/llvm-readelf" -d "$prog" > needed1.txt
 grep -q "NEEDED" needed1.txt || fail "the test program's dynamic section could not be read" needed1.txt

@@ -45,7 +45,7 @@ int main() {
     catch (std::exception const& e) { std::println("caught: {}", e.what()); }
 }
 CPP
-ninja_of() { dirname "$(ls -t $(find target/wasm32-emscripten -name build.ninja -not -path '*/.build-mcpp/*') | head -1)"; }
+ninja_of() { dirname "$(ls -t $(find target/.build -name build.ninja -not -path '*/.build-mcpp/*') | head -1)"; }
 
 echo "== 981/1: a release link carries the profile's level, a dev link -O0 =="
 write ''

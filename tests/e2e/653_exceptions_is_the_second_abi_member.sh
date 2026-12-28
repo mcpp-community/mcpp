@@ -128,7 +128,7 @@ echo "  ok: with no table the row's model catches the throw"
 write_app $'[target.\'cfg(os = "emscripten")\'.abi]\nexceptions = false\n'
 "$MCPP" build --target wasm32-emscripten > build-noexc.log 2>&1 \
     || fail "the build with exceptions off failed (expected: it succeeds; only the run fails)" build-noexc.log
-plain_dir=$(dirname "$(ls -t $(find target/wasm32-emscripten -name build.ninja -not -path '*/.build-mcpp/*') | head -1)")
+plain_dir=$(dirname "$(ls -t $(find target/.build -name build.ninja -not -path '*/.build-mcpp/*') | head -1)")
 if "$MCPP" run --target wasm32-emscripten > run-noexc.log 2>&1; then
     fail "mcpp run succeeded with exceptions off -- the throw should have aborted" run-noexc.log
 fi
@@ -143,7 +143,7 @@ echo "== 653/3: with exceptions, the marker prints, the flags reach both compile
 write_app $'[target.\'cfg(os = "emscripten")\'.abi]\nexceptions = true\n'
 "$MCPP" build --target wasm32-emscripten > build-exc.log 2>&1 \
     || fail "the build with the abi table failed" build-exc.log
-exc_dir=$(dirname "$(ls -t $(find target/wasm32-emscripten -name build.ninja -not -path '*/.build-mcpp/*') | head -1)")
+exc_dir=$(dirname "$(ls -t $(find target/.build -name build.ninja -not -path '*/.build-mcpp/*') | head -1)")
 [ "$exc_dir" != "$plain_dir" ] \
     || fail "the build with exceptions reused the fingerprint directory of the build without" build-exc.log
 
