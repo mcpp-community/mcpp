@@ -27,13 +27,13 @@ fs::path products(const s::project& p, std::string_view profile) {
     expect(fatal(found.size() == 1u)) << found.size() << " directories of products for " << profile;
     return found.front();
 }
-// The programs of a directory of products: the program database of the MSVC ABI beside each is
-// asserted by windows/msvc.cpp.
+// The programs of a directory of products. On the MSVC ABI a program database is beside each
+// (windows/msvc.cpp) and the DLLs of the C++ runtime (windows/placement.cpp).
 std::vector<std::string> names(const fs::path& dir) {
     std::vector<std::string> out;
     std::error_code ec;
     for (const auto& e : fs::recursive_directory_iterator(dir, ec))
-        if (!e.is_directory() && e.path().extension() != ".pdb") out.push_back(e.path().lexically_relative(dir).generic_string());
+        if (!e.is_directory() && e.path().extension() != ".pdb" && e.path().extension() != ".dll") out.push_back(e.path().lexically_relative(dir).generic_string());
     std::ranges::sort(out);
     return out;
 }

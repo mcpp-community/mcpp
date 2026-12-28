@@ -81,7 +81,8 @@ E2E blobs{"cache-blobs", s::home_fixture, [] {
             s::project p(work / "app", {
                 {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[build]\ndefines = [\"{}\"]\n", define)},
                 {"src/main.cpp", "extern const char table[];\nconst char table[65536] = {1};\nint main() { return table[0] - 1; }\n"}});
-            const auto r = p.mcpp({"build"}, home);
+            // Without debug information, which holds the compile's command on the MSVC ABI.
+            const auto r = p.mcpp({"build", "--release"}, home);
             expect(fatal(e2e::succeeded(r))) << s::text(r);
         };
         package("ONE");

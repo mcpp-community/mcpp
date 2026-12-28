@@ -1031,14 +1031,15 @@ std::vector<std::string> windows_executable_link_flags(const BuildPlan& plan, bo
 // the objects carry (`/Z7`, `-g`), and the image names the database by its file
 // name alone: a path would state the build's directory in every program.
 // `/DEBUG` turns `/INCREMENTAL` on, whose padding and `.ilk` no profile asks
-// for, and `/OPT:REF,ICF` off, which an optimising profile states again so that
+// for, and `/OPT:REF` and `/OPT:ICF` off, which an optimising profile states again so that
 // its image is the one it had without debug information.
 std::vector<std::string> program_database_link_flags(const BuildPlan& plan, bool sep, const LinkUnit& lu) {
     if (lu.programDatabase.empty()) return {};
     std::vector<std::string> words{"/DEBUG", "/PDB:" + escape_ninja_path(lu.programDatabase),
                                    "/PDBALTPATH:" + escape_ninja_path(lu.programDatabase.filename()),
                                    "/INCREMENTAL:NO"};
-    if (mcpp::build::realised_opt_level(plan.manifest.buildConfig) != "0") words.push_back("/OPT:REF,ICF");
+    // Two words: the driver of clang divides one at its comma (`-Wl,`).
+    if (mcpp::build::realised_opt_level(plan.manifest.buildConfig) != "0") words.insert(words.end(), {"/OPT:REF", "/OPT:ICF"});
     if (!sep)
         for (auto& w : words) w.insert(0, "-Wl,");
     return words;

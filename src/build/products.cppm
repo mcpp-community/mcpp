@@ -305,13 +305,12 @@ std::expected<void, std::string> declare(const BuildPlan& plan, std::string_view
     if (plan.productRoot.empty()) return {};
     const auto dirs = product_dirs(plan);
 
-    // What the graph makes, by product directory, a test's files apart.
-    std::set<std::string> tests;
+    // What the graph makes, by product directory, a test's files apart; and
+    // what it links, of which one path has one.
+    std::set<std::string> tests, linked;
     for (auto const& lu : plan.linkUnits)
-        if (lu.kind == LinkUnit::TestBinary) {
-            tests.insert(text(lu.output));
-            if (!lu.programDatabase.empty()) tests.insert(text(lu.programDatabase));
-        }
+        for (auto const& file : {lu.output, lu.programDatabase, lu.importLibrary})
+            if (!file.empty()) (lu.kind == LinkUnit::TestBinary ? tests : linked).insert(text(file));
     const auto is_test = [&](const std::string& name) {
         return tests.contains(name) || std::ranges::any_of(tests, [&](const std::string& t) {
                    return name.size() > t.size() && name.starts_with(t) && name[t.size()] == '.';
@@ -324,8 +323,11 @@ std::expected<void, std::string> declare(const BuildPlan& plan, std::string_view
         (is_test(name) ? tested : made)[dir].insert(name.substr(dir.size() + 1));
     }
 
-    // Two placements of this plan that give one file: the engine's own differ
-    // by their product directory, so one of the two is a build program's.
+    // Two placements of this plan that link one file: the engine's own differ
+    // by their product directory, so one of the two is a build program's. What
+    // is only copied beside two programs -- a shared library both load, the DLLs
+    // of the C++ runtime -- is one file as long as its content is one, which
+    // `publish` sees.
     struct Place { std::string from, to, by; };
     std::vector<Place> places;
     for (auto const& d : dirs) places.push_back({d, text(plan.productRoot / path(d)), {}});
@@ -337,6 +339,7 @@ std::expected<void, std::string> declare(const BuildPlan& plan, std::string_view
     };
     for (auto const& p : places)
         for (auto const& name : made[p.from]) {
+            if (!linked.contains(p.from + "/" + name)) continue;
             const auto [it, first] = writer.emplace(text(path(p.to) / path(name)), &p);
             if (first || (it->second->from == p.from && it->second->to == p.to)) continue;
             return std::unexpected(std::format(
@@ -423,7 +426,12 @@ std::expected<void, std::string> publish(const fs::path& project, const fs::path
             const auto now = stamp(src);
             json entryNow{{"of", of}, {"from", from}, {"to", to}, {"by", by}, {"key", key}, {"source", now}};
             if (link) entryNow["link"] = text(*link);
-            placed.insert(shownAt);
+            if (!placed.insert(shownAt).second) {
+                if (mcpp::build::stage::same_content(src, dst)) continue;
+                return std::unexpected(std::format(
+                    "two different files are placed at `{}`: that of `{}`, and that of `{}`.\n"
+                    "       Place the two packages in different directories.", shownAt, of_entry(files[shownAt], "from"), from));
+            }
             // What an earlier placement set aside goes once nothing holds it.
             if (was != files.end() && was->value(kAside, false) && !mcpp::home::drop_set_aside(dst)) entryNow[kAside] = true;
             if (was != files.end() && untouched(dst, *was)) {

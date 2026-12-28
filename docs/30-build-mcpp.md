@@ -365,8 +365,9 @@ has them, each by a rename; a build that fails changes none. A product no target
 makes any more is removed, and so are the files of a directory the program no
 longer names; `mcpp clean` removes them all. A file the engine did not place is
 never replaced, tests are not placed, and two packages whose products would be
-one file are refused, naming both. The program of the package being built states
-it: a dependency's has no effect.
+one file are refused, naming both; a library or a DLL that stands beside both with
+the same content is placed once. The program of the package being built states it:
+a dependency's has no effect.
 
 The layouts of Cargo and xmake are plugins: `mcpp.plugins` with the feature
 `layout-cargo` or `layout-xmake`.

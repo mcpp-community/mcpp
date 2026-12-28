@@ -229,6 +229,40 @@ UTest two_places_of_one_file_are_refused_when_the_graph_is_written{"Products/Two
     expect(ne(declared.error().find("two products are placed at `out/app`"), std::string::npos)) << declared.error();
 }};
 
+// A library beside two programs is one file while its content is one.
+UTest a_file_beside_two_programs_is_placed_once{"Products/AFileBesideTwoProgramsIsPlacedOnce", [] {
+    Project p;
+    auto plan = plan_of(p, kA, {});
+    for (const std::string member : {"a", "b"}) {
+        mcpp::build::LinkUnit u;
+        u.targetName = member;
+        u.kind = mcpp::build::LinkUnit::Binary;
+        u.output = fs::path("bin") / member / member;
+        plan.linkUnits.push_back(u);
+        mcpp::build::BuildPlan::LinkGroup g;
+        g.member = member;
+        g.productDir = fs::path("bin") / member;
+        plan.linkGroups.push_back(g);
+        plan.productPlaces.push_back({g.productDir, "out", member});
+    }
+    const auto graph = graph_of(plan) + "build bin/a/rt.dll bin/b/rt.dll : copy rt.dll\n";
+    const auto publish = [&](std::string_view a, std::string_view b) {
+        for (auto const& u : plan.linkUnits) write(plan.outputDir / u.output, u.targetName);
+        write(plan.outputDir / "bin/a/rt.dll", a);
+        write(plan.outputDir / "bin/b/rt.dll", b);
+        return products::publish(p.root, plan.outputDir, plan.state_dir());
+    };
+    const auto declared = products::declare(plan, graph);
+    expect(fatal(declared.has_value())) << declared.error();
+    const auto once = publish("one runtime", "one runtime");
+    expect(fatal(once.has_value())) << once.error();
+    for (const std::string name : {"a", "b"}) expect(eq(read(p.root / "out" / name), name));
+    expect(eq(read(p.root / "out/rt.dll"), std::string("one runtime")));
+    const auto differ = publish("one runtime", "another");
+    expect(fatal(!differ.has_value()));
+    expect(ne(differ.error().find("two different files are placed at `out/rt.dll`"), std::string::npos)) << differ.error();
+}};
+
 UTest cleaning_removes_what_was_placed_outside_target_and_keeps_what_was_changed{"Products/CleaningRemovesWhatWasPlacedOutsideTargetAndKeepsWhatWasChanged", [] {
     Project p;
     auto plan = plan_of(p, kA, {"app", "tool"});
