@@ -65,7 +65,7 @@ prog=$(find target/x86_64-linux-android -path '*/bin/strings' -type f | head -1)
 "$readelf_bin/llvm-readelf" -d "$prog" > needed1.txt
 grep -q "NEEDED" needed1.txt || fail "the test program's dynamic section could not be read" needed1.txt
 grep -q "libc++_shared.so" needed1.txt && fail "the test program still needs libc++_shared.so" needed1.txt
-grep -q "sysroot/usr/lib/x86_64-linux-android/[0-9]*/libc++.a" target/x86_64-linux-android/*/build.ninja \
+grep -q "sysroot/usr/lib/x86_64-linux-android/[0-9]*/libc++.a" target/.build/*/build.ninja \
     || fail "the link line does not name the sysroot's per-API libc++.a" t1.log
 echo "Android test programs carry their C++ runtime OK"
 
@@ -93,7 +93,7 @@ cd fw
 "$MCPP" build --target x86_64-linux-android > b3.log 2>&1 || fail "the shared library did not build" b3.log
 so=$(find target/x86_64-linux-android -name 'libfw.so' -type f | head -1)
 [ -n "$so" ] || fail "no libfw.so was built" b3.log
-grep -q "exclude-libs,libc++_static.a" target/x86_64-linux-android/*/build.ninja \
+grep -q "exclude-libs,libc++_static.a" target/.build/*/build.ninja \
     || fail "the link does not hide the archive the linker script opens" b3.log
 "$readelf_bin/llvm-readelf" -d "$so" > needed3.txt
 grep -q "libc++_shared.so" needed3.txt && fail "the self-contained shared library needs libc++_shared.so" needed3.txt

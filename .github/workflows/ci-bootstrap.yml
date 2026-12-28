@@ -71,7 +71,7 @@ jobs:
           mcpp self config --mirror GLOBAL
           mcpp build --strict
           case "$RUNNER_OS" in Windows) exe=mcpp.exe ;; *) exe=mcpp ;; esac
-          built=$(find target -type f -name "$exe" -path '*/bin/*' | grep -v '/dist/' || true)
+          built=$(find target -type f -name "$exe" -path '*/bin/*' | grep -v '/dist/\|/\.build/' || true)
           [ "$(printf '%s\n' "$built" | grep -c .)" = 1 ] || {
             echo "::error::expected one $exe under target/, found: ${built:-none}"; exit 1; }
           want=$(awk -F '"' '/^version[[:space:]]*=/{print $2; exit}' mcpp.toml)
@@ -148,7 +148,7 @@ jobs:
           # checkout's own pin, and asserts it.
           bash .github/tools/install_released_mcpp.sh "${{ steps.cmp.outputs.latest }}" "$(pwd)"
           mcpp build --strict
-          built=$(find target -type f -name mcpp -path '*/bin/*' | grep -v '/dist/' || true)
+          built=$(find target -type f -name mcpp -path '*/bin/*' | grep -v '/dist/\|/\.build/' || true)
           [ "$(printf '%s\n' "$built" | grep -c .)" = 1 ] || {
             echo "::error::expected one mcpp under target/, found: ${built:-none}"; exit 1; }
           "$built" --version

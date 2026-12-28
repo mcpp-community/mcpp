@@ -84,7 +84,7 @@ bmi_schedule = "on"
         (project / f"src/c_{index}.c").write_text(f"int c_{index}(void) {{ return {index}; }}\n")
     with (project / "build.log").open("w") as log:
         checked([mcpp, "build", "--release", "--configure-only", "-j", str(cap)], project, log)
-        graphs = list(project.glob("target/*/*/build.ninja"))
+        graphs = list(project.glob("target/.build/*/build.ninja"))
         assert len(graphs) == 1
         graph = graphs[0]
         build = graph.parent

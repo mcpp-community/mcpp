@@ -118,7 +118,7 @@ grep -q 'libnativeabi.so.1' "$report/dynamic.txt" || {
 python3 - "$report" <<'PYTRACE'
 import json, os, pathlib, re, shlex, subprocess, sys
 report = pathlib.Path(sys.argv[1])
-cdb = next(pathlib.Path('target/aarch64-linux-gnu').rglob('compile_commands.json'))
+cdb = next(pathlib.Path('target/.build').rglob('compile_commands.json'))
 entries = json.loads(cdb.read_text())
 entry = next(e for e in entries if e['file'].endswith('/headers.cpp'))
 args = entry.get('arguments') or shlex.split(entry['command'])

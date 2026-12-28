@@ -99,7 +99,7 @@ jobs:
           # target/ is not restored from a cache, so the tree holds exactly the
           # binary this build linked.
           case "${{ inputs.host }}" in windows-*) exe=mcpp.exe ;; *) exe=mcpp ;; esac
-          built=$(find target -type f -name "$exe" -path '*/bin/*' | grep -v '/dist/' || true)
+          built=$(find target -type f -name "$exe" -path '*/bin/*' | grep -v '/dist/\|/\.build/' || true)
           [ "$(printf '%s\n' "$built" | grep -c .)" = 1 ] || {
             echo "::error::expected one $exe under target/, found: ${built:-none}"; exit 1; }
           mkdir -p dist

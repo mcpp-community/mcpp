@@ -52,7 +52,7 @@ CPP
 
 "$MCPP" build --target "$TARGET" > build.log 2>&1 \
     || fail "the Android build failed" build.log
-outdir=$(dirname "$(ls -t target/$TARGET/*/build.ninja | head -1)")
+outdir=$(dirname "$(ls -t target/.build/*/build.ninja | head -1)")
 
 # ── 1. `app` on Android links as `shared` does: lib<name>.so, not <name> ───
 [ -f "$outdir/bin/libmyapp.so" ] \

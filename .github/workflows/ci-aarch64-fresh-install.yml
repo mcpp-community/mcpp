@@ -355,7 +355,7 @@ jobs:
             relative="${plan#target/}"
             mkdir -p "$evidence/$(dirname "$relative")"
             cp "$plan" "$evidence/$relative"
-          done < <(find target/aarch64-linux-gnu -type f -name build.ninja -print0)
+          done < <(find target/.build -type f -name build.ninja -print0)
       - name: GNU mcpp builds the LLVM path host helper (804 LLVM case only)
         env:
           MCPP: ${{ env.MCPP_NATIVE_GNU }}
