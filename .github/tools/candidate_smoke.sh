@@ -238,6 +238,17 @@ got=$("$runner" "$okb" --version)
 [[ "$got" == "mcpp $version" ]] || fail "the okb answers '$got', not 'mcpp $version'"
 echo "candidate: the okb runs on $os-$arch"
 
+# A START THAT KEEPS NOTHING. A runner keeps a snapshot of an image after its first start; where it
+# can keep none (a service without a home, a read-only cache, a confined run) the image's data is mapped
+# from the okb itself, and what follows the image in the archive reached the start of its .bss: xlings
+# 2026.12.28.2 ended there with SIGSEGV while every start with a cache answered. The cache named here lies
+# beneath a file, so no system can make it.
+: > "$work/no-directory"
+got=$(env -u HOME -u USERPROFILE -u LOCALAPPDATA -u XDG_CACHE_HOME OKRUN_CACHE="$work/no-directory/cache" \
+      "$runner" "$okb" --version 2>&1 | tr -d '\r') || true
+[[ "$got" == "mcpp $version" ]] || fail "the okb started without a snapshot answers '$got', not 'mcpp $version'"
+echo "candidate: the okb starts where the runner can keep nothing"
+
 # THE RUNNER A HOME HAS IS NOT THE ONE THE BUNDLE CARRIES. The entry a package manager placed runs the next
 # release's okb too, and stays while it is no older than the engine accepts (`floor` of okrun in its data).
 # Under that one the okb answers, ENDS, and builds a project. An image of this release asked for a later runner
