@@ -160,6 +160,19 @@ UTest a_build_programs_place_has_the_products_and_not_the_tests{"Products/ABuild
     expect(fs::exists(p.root / kDev / "app"));
 }};
 
+// Both ways: a program's name becomes a directory of programs, and a directory's a program.
+UTest a_program_becomes_a_directory_and_a_directory_a_program{"Products/AProgramBecomesADirectoryAndADirectoryAProgram", [] {
+    Project p;
+    const auto one = plan_of(p, kA, {"app"}, {"e2e"}), many = plan_of(p, kB, {"app"}, {"e2e/plain", "e2e/other"});
+    expect(fatal(build(p, one, "one").has_value()));
+    const auto apart = build(p, many, "many");
+    expect(fatal(apart.has_value())) << apart.error();
+    expect(eq(read(p.root / kDev / "e2e/plain"), "many"));
+    const auto again = build(p, one, "again");
+    expect(fatal(again.has_value())) << again.error();
+    expect(eq(read(p.root / kDev / "e2e"), "again"));
+}};
+
 // SPEC-011 §3: the file a running program keeps on Windows has a name of its own.
 UTest a_file_set_aside_is_no_product_and_goes_when_nothing_holds_it{"Products/AFileSetAsideIsNoProductAndGoesWhenNothingHoldsIt", [] {
     Project project;

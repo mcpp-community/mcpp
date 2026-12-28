@@ -722,6 +722,15 @@ std::vector<fs::path> find_files(const fs::path& root, std::string_view pattern)
     return found;
 }
 
+std::vector<fs::path> engine_dirs(const fs::path& project, std::string_view target) {
+    auto found = glob(project / "target", ".build/*/products.json");
+    std::erase_if(found, [&](const fs::path& f) {
+        return !json_file(f).value("of", std::string{}).starts_with(std::format("{}/", target));
+    });
+    for (auto& f : found) f = f.parent_path();
+    return found;
+}
+
 std::vector<std::string> listing(const fs::path& root) {
     std::vector<std::string> out;
     std::error_code ec;

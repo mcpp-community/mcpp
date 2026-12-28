@@ -136,10 +136,8 @@ main = "src/main.cpp"
         r = p.mcpp({"build"}, o);
         expect(fatal(e2e::succeeded(r))) << "FAIL: build failed: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "Finished"))) << "FAIL: no Finished: " << s::text(r);
-        const auto triples = s::glob(p.at("target"), "x86_64-linux-*");
-        expect(fatal(!triples.empty())) << "no target/x86_64-linux-* directory";
-        const auto fps = s::glob(triples.front(), "*");
-        expect(fatal(fps.size() == 1u)) << "expected one fingerprint directory under " << triples.front().string();
+        const auto fps = s::glob(p.at("target"), ".build/*");
+        expect(fatal(fps.size() == 1u)) << "expected one directory of the engine, found " << fps.size();
         const auto fp = fps.front();
         auto run = s::run(fp / "bin/tinybin");
         auto out = run.out;

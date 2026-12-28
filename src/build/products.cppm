@@ -260,6 +260,16 @@ void remove_empty_above(const fs::path& file, const fs::path& stop) {
         if (!fs::remove(dir, ec)) return;
 }
 
+// A file placed before where a directory of `name` is now: a program `e2e` that
+// became the programs of a directory `e2e/`.
+void clear_above(json& files, const fs::path& project, const fs::path& name) {
+    for (auto above = name.parent_path(); !above.empty(); above = above.parent_path()) {
+        const auto old = files.find(text(above));
+        if (old == files.end() || !untouched(project / above, *old)) continue;
+        if (take_away(project / above, *old)) files.erase(old);
+    }
+}
+
 std::string of_entry(const json& entry, const char* key) { return entry.value(key, std::string{}); }
 
 } // namespace
@@ -443,6 +453,7 @@ std::expected<void, std::string> publish(const fs::path& project, const fs::path
                                       "       Move the file, or place the products in another directory.", shownAt, by));
             }
             if (!identical) {
+                clear_above(files, project, path(shownAt));
                 const auto aside = put(src, dst, link);
                 if (!aside) return std::unexpected(aside.error());
                 if (*aside) entryNow[kAside] = true;

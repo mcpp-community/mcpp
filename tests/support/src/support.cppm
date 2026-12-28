@@ -268,6 +268,9 @@ std::vector<fs::path> find_files(const fs::path& root, std::string_view pattern)
 // component matches any run of characters and, as in a shell, no leading dot:
 // glob(p.at("target"), "*/*/build.ninja").
 std::vector<fs::path> glob(const fs::path& root, std::string_view pattern);
+// The engine's directories (`target/.build/<key>`) of `project` whose products stand under
+// `target/<target>/`: where the build graph and the records of a build for that target are.
+std::vector<fs::path> engine_dirs(const fs::path& project, std::string_view target);
 // Every path under `root`, relative and sorted (`find <root> | sort`): a tree to compare later.
 std::vector<std::string> listing(const fs::path& root);
 // The most recently written regular file under `root` named `name` (`ls -t $(find ...) | head -1`).
