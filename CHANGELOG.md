@@ -52,8 +52,9 @@
   the graph, the compile commands and the objects are below `target/.build/<key>/`.
 - The first build after the upgrade runs each step of a project's graph once, since the steps name the engine in its new
   place; units whose inputs did not change come from the build cache.
-- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.4` by default (libokrt 1.0.2,
-  openkal-llvm-runtime 0.23.1): a program built as an ok image keeps the drive of a name it puts together on Windows.
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.6` by default (the openkal 0.27.6 family, libokrt
+  1.0.2, openkal-llvm-runtime 0.23.1, openkal-image 0.10.5): a program built as an ok image keeps the drive of a name it
+  puts together on Windows.
 - `mcpp test` compiles the sources of a package's active features, as `mcpp build` does. It also compiled those of an
   inactive feature that the package lists in `sources` as well: a library of a hundred gated modules was compiled whole
   for the tests of a program that uses twenty. A test that needs a feature asks for it, in `[test] features` or in its
@@ -70,7 +71,11 @@
 - `mcpp test <name>` does not compile the files of the programs it leaves out. Of a program of several files all but the
   first were taken for the package's own, and were built whatever was selected.
 - A project on another drive than the home, or in the root of a drive, builds with the mcpp of an ok image on Windows
-  (openkal-platform 0.34.4, mcpplibs.os 0.4.26).
+  (openkal-platform 0.34.6, mcpplibs.os 0.4.26).
+- An `.okb` starts where its runner can keep no snapshot of it: without a home of its user, over a cache that is only
+  read, in a confined run. Where an image's data crossed a multiple of 64 KiB, the bytes of the archive behind the image
+  were the first of its zero-initialised data, and the program ended with an access violation or computed with them.
+  `mcpp pack` writes zeros there, so a new `.okb` starts under an okrun that is already installed (openkal-image 0.10.5).
 - Two builds of one source give one object. With GCC the debug information of a unit that writes a module interface
   named a file of the compile's own attempt, and with clang on the MSVC ABI an object held the time of its compile. With
   GCC a `strict` build gives the same program in every directory.
