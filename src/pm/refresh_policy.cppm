@@ -160,12 +160,10 @@ RefreshDecision decide_for_miss(const RefreshPolicy&     policy,
     // buy two multi-repo syncs, for the same reason a build with two missing
     // packages does not.
     auto status = mcpp::provider::open(env)->default_index_status(policy.debounceSeconds);
-    if (status.present && status.ageSeconds >= 0
-        && status.ageSeconds < policy.debounceSeconds) {
+    if (status.present && status.age && status.ageSeconds() < policy.debounceSeconds) {
         d.reason = RefreshReason::SuppressedDebounce;
-        const auto running = std::chrono::steady_clock::now() - mcpp::ui::command_start();
         d.askAgain = !g_refreshed_this_process
-            && std::chrono::seconds{status.ageSeconds} <= std::chrono::ceil<std::chrono::seconds>(running);
+            && *status.age <= std::chrono::steady_clock::now() - mcpp::ui::command_start();
         return d;
     }
     d.reason = status.present ? why : RefreshReason::IndexAbsent;
@@ -229,8 +227,8 @@ std::string staleness_note(const mcpp::provider::Location& env) {
     auto st = mcpp::provider::open(env)->default_index_status(0);
     if (!st.present) return "no local package index";
     return st.rev
-        ? std::format("local index {} ({})", *st.rev, age_phrase(st.ageSeconds))
-        : std::format("local index {}", age_phrase(st.ageSeconds));
+        ? std::format("local index {} ({})", *st.rev, age_phrase(st.ageSeconds()))
+        : std::format("local index {}", age_phrase(st.ageSeconds()));
 }
 
 } // namespace mcpp::pm

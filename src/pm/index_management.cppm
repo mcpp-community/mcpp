@@ -192,8 +192,8 @@ bool refresh_for_query(const mcpp::config::GlobalConfig& cfg) {
     }
     const auto status = provider->default_index_status(cfg.searchTtlSeconds);
     if (!status.present) return false;
-    if (status.ageSeconds >= 0)
-        mcpp::diag::note("index", std::format("the local indices, refreshed {}", ago(status.ageSeconds)));
+    if (status.age)
+        mcpp::diag::note("index", std::format("the local indices, refreshed {}", ago(status.ageSeconds())));
     return true;
 }
 
@@ -555,7 +555,7 @@ int index_status() {
         // it is what actually tells you whether two machines — or a CI cache
         // and a laptop — hold the same index, which the age never could.
         std::println("  {:<10} {:<8} {:<12} {:<12} {}",
-                     label, state, fmt_age(st.ageSeconds),
+                     label, state, fmt_age(st.ageSeconds()),
                      st.rev.value_or("-"), st.dir.string());
     };
 

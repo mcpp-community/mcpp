@@ -47,7 +47,7 @@ struct FakeRegistry {
     std::filesystem::path index_dir() const { return home / "data" / "mcpplibs"; }
 
     // Age the refresh marker by writing it and back-dating it.
-    void mark_refreshed(std::chrono::seconds ago = std::chrono::seconds{0}) {
+    void mark_refreshed(std::chrono::milliseconds ago = std::chrono::milliseconds{0}) {
         auto marker = index_dir() / ".mcpp-index-updated";
         std::ofstream(marker) << "ok\n";
         std::error_code ec;
@@ -173,9 +173,13 @@ UTest a_miss_beside_another_process_refresh_is_asked_again{"PmIndexRefresh/AMiss
     expect(!d.shouldRefresh && d.askAgain);
     expect(eq(d.reason, RefreshReason::SuppressedDebounce));
 
-    reg.mark_refreshed(running + std::chrono::seconds{300});
-    d = mcpp::pm::decide_for_miss(policy, env, "pkg");
-    expect(!d.shouldRefresh && !d.askAgain);
+    // Refreshed before the command began, by less than a second too: the command read that index.
+    const auto since = [] { return std::chrono::ceil<std::chrono::milliseconds>(std::chrono::steady_clock::now() - mcpp::ui::command_start()); };
+    for (const std::chrono::milliseconds before : {std::chrono::milliseconds{50}, std::chrono::milliseconds{300'000}}) {
+        reg.mark_refreshed(since() + before);
+        d = mcpp::pm::decide_for_miss(policy, env, "pkg");
+        expect(!d.shouldRefresh && !d.askAgain) << before;
+    }
 
     reg.mark_refreshed(running + std::chrono::hours{99});
     d = mcpp::pm::decide_for_miss(policy, env, "pkg");
