@@ -726,10 +726,9 @@ main = "src/main.cpp"
     };
 
     "986 a package keeps its instance when a command adds units"_test[s::gcc][s::elf] = [] {
-        // mcpp#986. `mcpp test` keeps a unit that an inactive feature gates and `mcpp build` drops
-        // it; the features and flags are the same. The instance is a function of the package's
-        // configuration, not of its units, so the test after a build compiles only what it adds:
-        // the gated unit and the test, not `a.cppm` again in a second instance directory.
+        // mcpp#986. The instance is a function of the package's configuration, not of its units, so
+        // the test after a build compiles only what it adds, not `a.cppm` again in a second instance
+        // directory. A unit that an inactive feature gates is not among it (mcpp#1157).
         const auto tmp = s::case_dir();
         s::project ws(tmp / "ws", {
             {"mcpp.toml", "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n\n[build]\nsources = [\"src/a.cppm\", \"src/b.cppm\"]\n\n"
@@ -748,7 +747,7 @@ main = "src/main.cpp"
         expect(fatal(e2e::succeeded(r))) << "the test failed: " << s::text(r);
         expect(s::find_files(ws.at("target"), R"(a\.m\.o)").size() == 1u) << "a.cppm has a second instance under the test: " << s::text(r);
         expect(fs::last_write_time(objects.front()) == stamp) << "a.cppm was compiled again under the test: " << s::text(r);
-        expect(s::find_files(ws.at("target"), R"(b\.m\.o)").size() == 1u) << "the gated unit the test keeps was not compiled: " << s::text(r);
+        expect(s::find_files(ws.at("target"), R"(b\.m\.o)").empty()) << "a unit of an inactive feature was compiled: " << s::text(r);
     };
 
     "954 the workspace's abi table is the root's statement"_test[s::gcc][s::elf] = [] {
