@@ -19,6 +19,7 @@ import mcpp.build.test_protocol;   // the runner's side of the test protocol (do
 import mcpp.build.test_fixture;    // the run fixtures it serves (SPEC-017 P11)
 import mcpp.build.test_impact;     // the tests a change affects (docs/08)
 import mcpp.build.test_schedule;   // the order, division and shards of a run (docs/08)
+import mcpp.build.test_select;     // the patterns that select tests (SPEC-017 P4.4)
 import mcpp.diag;
 import mcpp.build.plan;
 import mcpp.toolchain.triple;
@@ -5358,52 +5359,26 @@ static std::string part_label(const std::filesystem::path& root, const std::file
     return file.stem().generic_string();
 }
 
-// THE PATTERNS OF A SELECTION (SPEC-017 §2). A pattern selects the tests and
-// parts whose name contains it; a pattern that begins with `!` leaves out those
-// whose name contains the rest (mcpp#1087), as a `!` glob of `[test] discover`
-// leaves out files. Beside other patterns it narrows what they select; alone it
-// selects everything else. A program whose own name is left out is not built.
-static bool excludes(std::string_view f) { return f.size() > 1 && f.front() == '!'; }
-
-static bool left_out(const std::vector<std::string>& filters, std::string_view name) {
-    return std::ranges::any_of(filters, [&](const std::string& f) {
-        return excludes(f) && name.find(std::string_view(f).substr(1)) != std::string_view::npos;
-    });
-}
-
-// The patterns that select (`!` ones are not among them); none: every name.
-static bool named_by(const std::vector<std::string>& filters, std::string_view name) {
-    bool any = false;
-    for (const auto& f : filters) {
-        if (excludes(f)) continue;
-        any = true;
-        if (name.find(f) != std::string_view::npos) return true;
-    }
-    return !any;
+// The patterns of a selection are read by mcpp.build.test_select.
+namespace ts_select = mcpp::build::test_select;
+// The patterns of a command once the programs they may name are known.
+template <std::ranges::input_range Programs>
+void settle_patterns(TestOptions& o, Programs&& programs) {
+    if (o.filters.empty()) return;
+    std::vector<std::string> names;
+    for (auto const& p : programs) names.push_back(p.name);
+    o.filters = ts_select::settled(std::move(o.filters), names);
 }
 
 static bool test_matches(const LinkUnit& lu, const std::vector<std::string>& filters) {
     if (filters.empty()) return true;
-    if (left_out(filters, lu.targetName)) return false;
-    if (named_by(filters, lu.targetName)) return true;
+    if (ts_select::left_out(filters, lu.targetName)) return false;
+    if (ts_select::named(filters, lu.targetName)) return true;
     const auto root = part_root(lu.ownSources);
     return std::ranges::any_of(lu.ownSources, [&](const std::filesystem::path& f) {
         const auto part = std::format("{}/{}", lu.targetName, part_label(root, f));
-        return !left_out(filters, part) && named_by(filters, part);
+        return ts_select::selects(filters, part);
     });
-}
-
-// Whether `name` is selected: no `!` pattern leaves it out, and one of the
-// other patterns is a substring of it, or there is none.
-static bool selected_by(const std::vector<std::string>& filters, std::string_view name) {
-    return !left_out(filters, name) && named_by(filters, name);
-}
-
-// The patterns as a command line wrote them, for a message and the store's record.
-static std::string patterns_text(const std::vector<std::string>& filters) {
-    std::string out;
-    for (const auto& f : filters) out += (out.empty() ? "" : " ") + f;
-    return out;
 }
 
 // A TEST PROGRAM TO RUN: built by this command, or read from an archive.
@@ -5509,6 +5484,13 @@ struct TestBuild {
     // Phase A, the bulk pass, and any attribution drive.
     long long                                buildMs = 0;
     bool                                     bulkBuiltEverything = false;
+    // `--shard`, assigned before the build (`shard_before_build`): the programs
+    // of this shard, and of how many. None: the run assigns its tests.
+    std::optional<std::set<std::string>>     shardPrograms;
+    std::size_t                              shardOf = 0;
+    // A test of this shard uses a run fixture that a program of another shard
+    // serves: every program is built, and the run assigns its tests.
+    bool                                     shardWhole = false;
     std::filesystem::path                    ninjaLog;
     std::uintmax_t                           logFrom = 0;
     // MCPP_BIN_<NAME> for each program of the package, built before the
@@ -5546,20 +5528,31 @@ struct TestBuild {
     bool                                     interpreterNoted = false;
 };
 
+// The sources the test programs state themselves: each program's entry and, of a
+// program of several files, the others too. They are built with their program and
+// never with the package: `mcpp test e2e/build` compiled the 90 files of the
+// program `unit` beside it, eight minutes of one run (mcpp#1137).
+static std::set<std::filesystem::path> test_sources(const BuildContext& ctx) {
+    std::set<std::filesystem::path> own;
+    for (auto& lu : ctx.plan.linkUnits) {
+        if (lu.kind != mcpp::build::LinkUnit::TestBinary) continue;
+        if (lu.entryMain) own.insert(*lu.entryMain);
+        own.insert(lu.ownSources.begin(), lu.ownSources.end());
+    }
+    return own;
+}
+
 // Phase A goal set: every shared prerequisite — all package/dep compile
-// units EXCEPT the tests' own main TUs, plus any non-test link outputs.
+// units EXCEPT the tests' own sources, plus any non-test link outputs.
 // In test mode the lib link unit is skipped entirely (plan.cppm), so the
 // package's module objects are the only place shared breakage can show
 // up; building them here is what keeps a broken src/ module a PACKAGE
 // error instead of N identical per-test compile failures.
 static std::vector<std::string> test_package_goals(const BuildContext& ctx) {
-    std::set<std::filesystem::path> testMains;
-    for (auto& lu : ctx.plan.linkUnits)
-        if (lu.kind == mcpp::build::LinkUnit::TestBinary && lu.entryMain)
-            testMains.insert(*lu.entryMain);
+    const auto own = test_sources(ctx);
     std::vector<std::string> goals;
     for (auto& cu : ctx.plan.compileUnits)
-        if (!testMains.contains(cu.source))
+        if (!own.contains(cu.source))
             goals.push_back(cu.object.generic_string());
     for (auto& lu : ctx.plan.linkUnits)
         if (lu.kind != mcpp::build::LinkUnit::TestBinary)
@@ -5569,23 +5562,20 @@ static std::vector<std::string> test_package_goals(const BuildContext& ctx) {
 
 // The part of Phase A that one member's tests need: the objects of the
 // member's closure, which are the ones its test binaries link other than the
-// tests' own main TUs. A member whose package does not build is found by
+// tests' own sources. A member whose package does not build is found by
 // building these alone, so that a group's other members still run.
 static std::vector<std::string> member_package_goals(const BuildContext& ctx,
                                                     std::string_view owner) {
-    std::set<std::filesystem::path> testMains;
-    for (auto& lu : ctx.plan.linkUnits)
-        if (lu.kind == mcpp::build::LinkUnit::TestBinary && lu.entryMain)
-            testMains.insert(*lu.entryMain);
-    std::set<std::filesystem::path> mainObjects;
+    const auto own = test_sources(ctx);
+    std::set<std::filesystem::path> ownObjects;
     for (auto& cu : ctx.plan.compileUnits)
-        if (testMains.contains(cu.source)) mainObjects.insert(cu.object);
+        if (own.contains(cu.source)) ownObjects.insert(cu.object);
     std::set<std::filesystem::path> seen;
     std::vector<std::string> goals;
     for (auto& lu : ctx.plan.linkUnits) {
         if (lu.kind != mcpp::build::LinkUnit::TestBinary || lu.memberOf != owner) continue;
         for (auto& o : lu.objects)
-            if (!mainObjects.contains(o) && seen.insert(o).second)
+            if (!ownObjects.contains(o) && seen.insert(o).second)
                 goals.push_back(o.generic_string());
     }
     return goals;
@@ -5628,6 +5618,58 @@ static std::optional<BuildError> test_phase_a(TestBuild& tb, const TestOptions& 
     // prerequisites. Printing a success banner right before per-test
     // failures read as a contradiction; the final summary carries timing.
     return std::nullopt;
+}
+
+// The run store of a build, and the durations its earlier runs measured (docs/08
+// "The order of a run"), read before anything runs.
+static std::filesystem::path test_store(const BuildContext& ctx) {
+    return ctx.projectRoot / (ctx.manifest.testStore.empty() ? std::string("target/mtest") : ctx.manifest.testStore);
+}
+static mcpp::build::test_schedule::History test_history(const BuildContext& ctx, const TestOptions& testOpts) {
+    if (ctx.manifest.testStore == "none") return {};
+    return mcpp::build::test_schedule::read_history(
+        test_store(ctx), 30,
+        testOpts.shard ? std::optional(mcpp::invocation::get("GITHUB_RUN_ID").value_or("")) : std::nullopt,
+        testOpts.shard ? std::nullopt : std::optional(machine_class()));
+}
+// How a run divides a program of several files (`[test] split`).
+static std::string test_split(const BuildContext& ctx, const TestOptions& testOpts) {
+    if (!testOpts.split.empty()) return testOpts.split;
+    return ctx.manifest.testSplit.empty() ? std::string("file") : ctx.manifest.testSplit;
+}
+
+// THE SHARD, ASSIGNED BEFORE THE BUILD (mcpp#1137, SPEC-017 O10 item 4). Where
+// each selected program runs whole, the assignment reads what is known now --
+// the programs' names and the store -- and the shard builds its own programs
+// alone. A run that divides programs, or selects cases, knows its tests only
+// from the programs' lists, and is assigned when they are built; why is said
+// under --verbose.
+template <class Keep>
+static void shard_before_build(TestBuild& tb, const TestOptions& testOpts, Keep&& keep) {
+    if (!testOpts.shard) return;
+    const auto after = [](std::string_view why) {
+        mcpp::log::verbose("test", std::format("the shard is assigned after the build: {}", why));
+    };
+    if (!testOpts.cases.empty() || testOpts.listCases) return after("cases are selected (--case, --cases)");
+    const auto split = test_split(*tb.ctx, testOpts);
+    if (split == "case") return after("[test] split = \"case\" gives each case a process");
+    const auto history = test_history(*tb.ctx, testOpts);
+    if (split == "auto" && !history.empty()) return after("[test] split = \"auto\" divides programs by their measured cases");
+    std::vector<double> estimates;
+    std::vector<std::string> names;
+    for (auto const& lu : tb.ctx->plan.linkUnits) {
+        if (!keep(lu)) continue;
+        if (split != "none" && lu.ownSources.size() >= 2)
+            return after(std::format("{} is divided by its files ([test] split = \"{}\")", lu.targetName, split));
+        names.push_back(lu.targetName);
+        estimates.push_back(mcpp::build::test_schedule::estimate(history, lu.targetName, {}));
+    }
+    const auto [index, count] = *testOpts.shard;
+    const auto bin = mcpp::build::test_schedule::assign(estimates, names, static_cast<std::size_t>(count));
+    tb.shardPrograms.emplace();
+    tb.shardOf = names.size();
+    for (std::size_t i = 0; i < names.size(); ++i)
+        if (bin[i] == static_cast<std::size_t>(index - 1)) tb.shardPrograms->insert(names[i]);
 }
 
 // 6. Phase B. First a single keep-going bulk build over every selected
@@ -5882,6 +5924,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
         return lu.kind == mcpp::build::LinkUnit::TestBinary
             && (owner.empty() || lu.memberOf == owner)
             && (!tb.affected || tb.affected->contains(lu.targetName))
+            && (!tb.shardPrograms || tb.shardPrograms->contains(lu.targetName))
             && test_matches(lu, testOpts.filters);
     };
     std::vector<TestResult> results;
@@ -5953,14 +5996,8 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
     // than its share, and `--shard` assigns the tests to shards. Measured on
     // the e2e programs (design 2026-11-14): one file of two cases ran 807 s at
     // the end of a 1931 s run while the other workers stood idle.
-    const auto storeDir = ctx->manifest.testStore.empty() ? ctx->projectRoot / "target" / "mtest"
-                                                          : ctx->projectRoot / ctx->manifest.testStore;
-    const auto history = ctx->manifest.testStore == "none"
-        ? mcpp::build::test_schedule::History{}
-        : mcpp::build::test_schedule::read_history(
-              storeDir, 30, testOpts.shard ? std::optional(mcpp::invocation::get("GITHUB_RUN_ID").value_or(""))
-                                           : std::nullopt,
-              testOpts.shard ? std::nullopt : std::optional(machine_class()));
+    const auto storeDir = test_store(*ctx);
+    const auto history = test_history(*ctx, testOpts);
 
     using Runnable = TestRunnable;
     std::vector<Runnable> runnable;
@@ -6024,8 +6061,21 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
         }
         // THE SHARD: every test assigned, longest first, to the shard with the
         // least work; this command runs its own. The assignment reads only the
-        // store and the list, so each shard computes the same one.
-        if (testOpts.shard) {
+        // store and the list, so each shard computes the same one. One assigned
+        // before the build is the list already.
+        const auto said = [&](std::size_t mine, std::size_t all) {
+            if (json) return;
+            const auto [index, count] = *testOpts.shard;
+            mcpp::ui::info("Shard", std::format("{}/{}: {} of {} test(s){}", index, count, mine, all,
+                                               history.empty() ? ", no measured run in the store" : ""));
+        };
+        if (tb.shardPrograms) {
+            for (auto const& r : list)
+                for (auto const& f : fixtures_used(r))
+                    tb.shardWhole = tb.shardWhole || !providers.contains(f);
+            if (tb.shardWhole) return;
+            said(list.size(), tb.shardOf);
+        } else if (testOpts.shard) {
             const auto [index, count] = *testOpts.shard;
             std::vector<double> est;
             std::vector<std::string> names;
@@ -6034,9 +6084,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
             std::vector<Runnable> mine;
             for (std::size_t i = 0; i < list.size(); ++i)
                 if (bin[i] == static_cast<std::size_t>(index - 1)) mine.push_back(std::move(list[i]));
-            if (!json)
-                mcpp::ui::info("Shard", std::format("{}/{}: {} of {} test(s){}", index, count, mine.size(),
-                                                   list.size(), history.empty() ? ", no measured run in the store" : ""));
+            said(mine.size(), list.size());
             list = std::move(mine);
             if (list.empty()) return;
         }
@@ -6695,16 +6743,14 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
     // names, built, described as `mcpp run --print-launch` describes a program -- the `mcpp.launch`
     // envelope, composed here where the run composes it -- and not started. A debugger starts it.
     if (print_launch_flag()) {
-        const Runnable* chosen = nullptr;
-        for (auto const& r : runnable)
-            if (r.name == testOpts.filters.front()) chosen = &r;
-        if (!chosen && runnable.size() == 1) chosen = &runnable.front();
-        if (!chosen) {
+        const auto asked = ts_select::text(testOpts.filters);
+        if (runnable.size() != 1) {
             mcpp::ui::error(runnable.empty()
-                ? std::format("--print-launch: no test that built is named '{}'", testOpts.filters.front())
-                : std::format("--print-launch describes one test, and '{}' names {}: name one", testOpts.filters.front(), runnable.size()));
+                ? std::format("--print-launch: no test that built is named '{}'", asked)
+                : std::format("--print-launch describes one test, and '{}' names {}: name one", asked, runnable.size()));
             return 2;
         }
+        const Runnable* chosen = &runnable.front();
         if (!invocationNotRunReason.empty()) {
             mcpp::ui::error(invocationNotRunReason);
             return 2;
@@ -6818,8 +6864,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                 // `[test] split = "file"` a program of several files with cases
                 // in several of them runs as one process per file, each named
                 // `<program>/<file stem>` as the run's records name it.
-                const auto split = !testOpts.split.empty() ? testOpts.split
-                                 : ctx->manifest.testSplit.empty() ? std::string("file") : ctx->manifest.testSplit;
+                const auto split = test_split(*ctx, testOpts);
                 if ((split == "file" || split == "auto") && r.ownFiles >= 2) {
                     std::set<std::string> files;
                     for (const auto& c : report.listed)
@@ -6897,8 +6942,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
         // `[test] split = "case"` gives each case its own process; "none" runs
         // the program once; "auto" divides by file, and a part the store
         // measured longer than its share of the run into groups of its cases.
-        const auto split = !testOpts.split.empty() ? testOpts.split
-                                 : ctx->manifest.testSplit.empty() ? std::string("file") : ctx->manifest.testSplit;
+        const auto split = test_split(*ctx, testOpts);
         const bool measured = split == "auto" && !history.empty();
         if (invocationNotRunReason.empty()) {
             const auto divides = [&](const Runnable& r) {
@@ -7064,7 +7108,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                 std::ranges::stable_sort(parts, std::greater{}, [](auto const& p) { return p.ids.size(); });
                 std::size_t n = 0;
                 // A pattern that named a part, not its program, keeps that part.
-                const bool whole = selected_by(testOpts.filters, r.name);
+                const bool whole = ts_select::selects(testOpts.filters, r.name);
                 for (auto& [where, machine, ids, index, of, within] : parts) {
                     Runnable part = r;
                     const auto label = split == "case" ? where : part_label(r.partRoot, where);
@@ -7082,7 +7126,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                         const std::vector<std::string> whose{within};
                         part.declaredSecs = declared(within.empty() ? &ids : &whose);
                     }
-                    if (left_out(testOpts.filters, part.name) || (!whole && !selected_by(testOpts.filters, part.name))) continue;
+                    if (ts_select::left_out(testOpts.filters, part.name) || (!whole && !ts_select::selects(testOpts.filters, part.name))) continue;
                     part.protocolDir = r.protocolDir / "split" / std::to_string(n++);
                     std::error_code ec;
                     std::filesystem::create_directories(part.protocolDir, ec);
@@ -7097,6 +7141,8 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
         }
         run_tests_now(runnable);
     }
+    // Nothing ran: the caller builds the other shards' programs and asks again.
+    if (tb.shardWhole) return 0;
     // The run, kept in the mtest store's form (`[test] store`): one that ran a
     // program, and not a listing.
     if (const auto& st = ctx->manifest.testStore; st != "none" && !testOpts.listCases
@@ -7105,7 +7151,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                           testStartedWall,
                           std::chrono::duration_cast<std::chrono::milliseconds>(
                               std::chrono::steady_clock::now() - tLoop).count(),
-                          runJobs, patterns_text(testOpts.filters),
+                          runJobs, ts_select::text(testOpts.filters),
                           testOpts.shard ? std::format("{}/{}", testOpts.shard->first, testOpts.shard->second)
                                          : std::string{});
     summary.elapsedMs = carriedMs + std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -7407,6 +7453,8 @@ export int run_test_archive(std::span<const std::string> passthrough, BuildOverr
     const auto into = *root / "target" / ".test-archive" / "run";
     auto opened = ta::open(fs::absolute(testOpts.archive, ec), into);
     if (!opened) { mcpp::ui::error(std::format("--archive {}: {}", testOpts.archive.string(), opened.error())); return 2; }
+    settle_patterns(testOpts, opened->manifest.legs | std::views::transform([](auto const& l) -> auto const& { return l.tests; })
+                                                    | std::views::join);
     const auto cwd = opened->manifest.cwd.empty() ? *root : *root / opened->manifest.cwd;
     // THE PROGRAMS THE RUN NAMES: an archive written with `--no-programs`
     // carries none of the package's programs.
@@ -7465,9 +7513,9 @@ export int run_test_archive(std::span<const std::string> passthrough, BuildOverr
             // parts the run divides and selects after listing; an archive does not carry the
             // files a part is named by (design 2026-11-20 §5.14).
             const bool names_part = std::ranges::any_of(testOpts.filters, [&](const std::string& f) {
-                return !excludes(f) && f.starts_with(t.name + "/");
+                return !ts_select::excludes(f) && f.starts_with(t.name + "/");
             });
-            if (left_out(testOpts.filters, t.name) || (!names_part && !selected_by(testOpts.filters, t.name))) continue;
+            if (ts_select::left_out(testOpts.filters, t.name) || (!names_part && !ts_select::selects(testOpts.filters, t.name))) continue;
             TestRunnable r;
             r.name = t.name;
             r.program = (opened->root / t.program).lexically_normal();
@@ -7730,9 +7778,9 @@ fast_test_plan(const std::filesystem::path& projectRoot, const TestOptions& test
     std::map<fs::path, int> markers;
     for (auto const& t : record["tests"]) {
         const std::string name = t.value("name", "");
-        bool selected = selected_by(testOpts.filters, name);
+        bool selected = ts_select::selects(testOpts.filters, name);
         for (auto const& stem : t["stems"])
-            selected = selected || selected_by(testOpts.filters, std::format("{}/{}", name, stem.get<std::string>()));
+            selected = selected || ts_select::selects(testOpts.filters, std::format("{}/{}", name, stem.get<std::string>()));
         if (!selected) continue;
         TestRunnable r;
         r.name = name;
@@ -7854,6 +7902,7 @@ export int run_tests(std::span<const std::string> passthrough,
     }
     auto testRoot = discovered->packageRoot;
     auto testTargets = std::move(discovered->targets);
+    settle_patterns(testOpts, testTargets);
     if (testTargets.empty()) {
         // Names where it looked when the manifest chose the place, so that a
         // glob that matches nothing is not read as a project without tests.
@@ -7873,7 +7922,7 @@ export int run_tests(std::span<const std::string> passthrough,
     if (testOpts.list) {
         std::size_t total = 0;
         for (auto& t : testTargets) {
-            if (!selected_by(testOpts.filters, t.name)) continue;
+            if (!ts_select::selects(testOpts.filters, t.name)) continue;
             ++total;
             auto abs = std::filesystem::absolute(testRoot / t.main)
                            .lexically_normal().generic_string();
@@ -8026,8 +8075,8 @@ export int run_tests(std::span<const std::string> passthrough,
         if (!any) {
             if (json)
                 std::println("{{\"error\":\"no-tests-matched\",\"filter\":\"{}\"}}",
-                             mcpp::libs::json_fields::escaped(patterns_text(testOpts.filters)));
-            mcpp::ui::error(std::format("no tests match '{}'", patterns_text(testOpts.filters)));
+                             mcpp::libs::json_fields::escaped(ts_select::text(testOpts.filters)));
+            mcpp::ui::error(std::format("no tests match '{}'", ts_select::text(testOpts.filters)));
             return 2;
         }
     }
@@ -8064,11 +8113,25 @@ export int run_tests(std::span<const std::string> passthrough,
     // The tests' own lines follow, as they always have.
     mcpp::build::progress::close();
 
-    test_bulk(tb, testOpts, filter_match);
+    shard_before_build(tb, testOpts, filter_match);
+    test_bulk(tb, testOpts, [&](const mcpp::build::LinkUnit& lu) {
+        return filter_match(lu) && (!tb.shardPrograms || tb.shardPrograms->contains(lu.targetName));
+    });
     test_resolve_runner(tb, testOpts, json);
     summary.buildMs = tb.buildMs;
-    const int rc = test_run_member(tb, testOpts, passthrough, json, memberName, /*owner=*/"",
-                                   member_ms(), summary);
+    int rc = test_run_member(tb, testOpts, passthrough, json, memberName, /*owner=*/"", member_ms(), summary);
+    if (tb.shardWhole) {
+        mcpp::diag::note("build", "a test of this shard uses a run fixture that a program of another shard serves: "
+                                  "every selected program is built, and the shard is assigned to the run");
+        auto again = mcpp::build::dirlock::acquire(ctx->outputDir);
+        if (!again) { mcpp::ui::error(mcpp::build::dirlock::refused(again.error())); return 2; }
+        ctx->buildLock = std::move(*again);
+        tb.shardPrograms.reset();
+        tb.shardWhole = false;
+        test_bulk(tb, testOpts, filter_match);
+        summary.buildMs = tb.buildMs;
+        rc = test_run_member(tb, testOpts, passthrough, json, memberName, /*owner=*/"", member_ms(), summary);
+    }
     if (fastPossible && tb.affected == std::nullopt && testOpts.archive.empty()) write_test_plan(tb, "");
     if (rc != 0 || testOpts.archive.empty()) return rc;
     // The leg an archive records: the requested target by its canonical name, else what the build is for.
@@ -8108,10 +8171,11 @@ export int run_test_legs(std::span<const std::string> passthrough,
     }
     auto discovered = mcpp::build::discover_test_targets(*root, base.package_filter, base.target_triple);
     if (!discovered) { mcpp::ui::error(discovered.error()); return 2; }
+    settle_patterns(testOpts, discovered->targets);
     // Nothing to build, a listing, or a filter that selects nothing: the
     // answer does not depend on the target, and is the one-leg answer.
     const bool anyMatch = testOpts.filters.empty()
-        || std::ranges::any_of(discovered->targets, [&](auto const& t) { return selected_by(testOpts.filters, t.name); });
+        || std::ranges::any_of(discovered->targets, [&](auto const& t) { return ts_select::selects(testOpts.filters, t.name); });
     if (discovered->targets.empty() || testOpts.list || !anyMatch) {
         base.target_triple = requested.front().triple;
         return run_tests(passthrough, std::move(base), testOpts);
@@ -8340,12 +8404,13 @@ export int run_test_legs(std::span<const std::string> passthrough,
 // planned together again without it.
 export void run_workspace_tests(std::span<const std::string> passthrough,
                                 const BuildOverrides& base,
-                                const TestOptions& testOpts,
+                                TestOptions testOpts,
                                 const std::filesystem::path& wsRoot,
                                 const std::vector<std::vector<std::string>>& groups,
                                 std::vector<WorkspaceTestMember> members,
                                 const WorkspaceTestHooks& hooks) {
     const bool json = (testOpts.format == TestMessageFormat::Json);
+    settle_patterns(testOpts, members | std::views::transform(&WorkspaceTestMember::targets) | std::views::join);
     if (json) mcpp::ui::set_quiet(true);
     // The report covers the planning and the packages' own builds (Phase A);
     // it is closed before the tests' own lines.
@@ -8376,12 +8441,12 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
         if (members[i].targets.empty()) { slots[i].note = members[i].noTests; continue; }
         // As `test_matches' asks of a planned test: the program, or a part of it.
         auto names_it = [&](const mcpp::manifest::Target& t) {
-            if (selected_by(testOpts.filters, t.name)) return true;
+            if (ts_select::selects(testOpts.filters, t.name)) return true;
             std::vector<std::filesystem::path> own{std::filesystem::path(t.main)};
             for (auto const& f : t.testSources) own.emplace_back(f);
             const auto root = part_root(own);
             auto part = [&](const std::string& f) {
-                return selected_by(testOpts.filters, std::format("{}/{}", t.name, part_label(root, f)));
+                return ts_select::selects(testOpts.filters, std::format("{}/{}", t.name, part_label(root, f)));
             };
             return part(t.main) || std::ranges::any_of(t.testSources, part);
         };
@@ -8726,8 +8791,8 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
         } else if (slot.noMatch) {
             if (json)
                 std::println("{{\"error\":\"no-tests-matched\",\"filter\":\"{}\"}}",
-                             mcpp::libs::json_fields::escaped(patterns_text(testOpts.filters)));
-            mcpp::ui::error(std::format("no tests match '{}'", patterns_text(testOpts.filters)));
+                             mcpp::libs::json_fields::escaped(ts_select::text(testOpts.filters)));
+            mcpp::ui::error(std::format("no tests match '{}'", ts_select::text(testOpts.filters)));
             rc = 2;
         } else if (!slot.note.empty()) {
             if (!json) std::println("{}", slot.note);

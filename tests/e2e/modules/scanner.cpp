@@ -360,6 +360,28 @@ sources = ["src/target/unix/target.cppm"]
         expect(e2e::contains(s::text(r), "header units")) << s::text(r);
     };
 
+    "a conditional import beside a private module fragment is read of the units the source is compiled as"_test[s::gcc] = [] {
+        // mcpp#1151 (SPEC-019 §5). GCC refuses a source with `module :private;`, which the build
+        // compiles as two units; the compiler's scan of a conditional import was given the source as
+        // written. A: a condition above the fragment, and one inside it, each true and each false;
+        // B: a description, which keeps the source, names the imports of the interface alone as its own.
+        s::project p({{"src/zz.cppm", "export module zz;\nexport int zz() { return 40; }\n"},
+                      {"src/yy.cppm", "export module yy;\nexport int yy() { return 2; }\n"},
+                      {"src/main.cpp", "import a;\nint main() { return a() == WANT ? 0 : 1; }\n"},
+                      {"src/a.cppm", "export module a;\n#if defined(ABOVE)\nimport zz;\n#endif\nexport int a();\nmodule :private;\n"
+                                     "#if defined(INSIDE)\nimport yy;\n#endif\nint a() {\n    int n = 0;\n#if defined(ABOVE)\n    n += zz();\n#endif\n"
+                                     "#if defined(INSIDE)\n    n += yy();\n#endif\n    return n;\n}\n"}});
+        for (const auto& [defines, want] : std::vector<std::pair<std::string, int>>{
+                 {"", 0}, {", \"ABOVE\"", 40}, {", \"INSIDE\"", 2}, {", \"ABOVE\", \"INSIDE\"", 42}}) {
+            p.write("mcpp.toml", std::format("[package]\nname    = \"fragment\"\nversion = \"0.1.0\"\n\n[build]\ndefines = [\"WANT={}\"{}]\n", want, defines));
+            const auto r = p.mcpp({"run"});
+            expect(e2e::succeeded(r)) << "A: defines" << defines << "\n" << s::text(r);
+        }
+        const auto r = p.mcpp({"emit", "build-database"});
+        expect(fatal(e2e::succeeded(r))) << "B: " << s::text(r);
+        expect(e2e::contains(r.out, "zz")) << "B: the interface's import is not in the description";
+    };
+
     "1197 a conditional import is read by the row's scan and an edit rebuilds it"_test[s::llvm] = [] {
         // Design 2026-12-21 D5: one P1689 backend, three drivers from one assembler, used at plan
         // time and on the scan edges. On a clang row the program driver's record is its standard

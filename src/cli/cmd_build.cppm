@@ -190,6 +190,7 @@ import mcpp.build.seal;
 import mcpp.build.command_line;   // response_file_words, for --expand
 import mcpp.build.schedule.detach_codegen;
 import mcpp.build.test_targets;
+import mcpp.build.test_select;
 import mcpp.build.test_schedule;   // --shard, --failed
 import mcpp.cli.selection;
 import mcpp.build.build_database;
@@ -1569,7 +1570,7 @@ int cmd_test(const mcpplibs::cmdline::ParsedArgs& parsed,
             mcpp::ui::info("Finished", std::format("the store's last run ({}) failed nothing: no test to run", f->run));
             return 0;
         }
-        to.filters = f->programs;
+        to.filters = mcpp::build::test_select::exactly(f->programs);
         if (!f->whole) to.cases = f->cases;
         mcpp::ui::info("Selected", std::format("what failed in run {}: {} program(s){}", f->run, f->programs.size(),
                                                f->whole ? std::string{}

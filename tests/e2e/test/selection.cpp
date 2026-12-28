@@ -121,6 +121,79 @@ E2E selection{"selection", s::home_fixture, [] {
         expect(e2e::contains(s::text(none), "no tests match '!/0'")) << s::text(none);
     };
 
+    "1137 the name of a program selects that program and a wildcard whole names"_test = [] {
+        // mcpp#1137, SPEC-017 P4.4: `io` ran `asio` too. A: a program's name selects it alone, and
+        // `!` before it leaves it out alone; B: `*` and `?` match whole names; C: any other pattern
+        // is a part of a name; D: `--failed` reads the names the store kept, each that program's.
+        s::project p{{"mcpp.toml", manifest("names")},
+                     {"tests/io.cpp", "int main() { return 0; }\n"},
+                     {"tests/asio.cpp", "int main() { return 0; }\n"},
+                     {"tests/io_file.cpp", "int main() { return 0; }\n"}};
+        const auto listed = [&](std::vector<std::string> patterns) {
+            patterns.insert(patterns.begin(), {"test", "--list", "--message-format", "json"});
+            const auto r = p.mcpp(patterns);
+            expect(fatal(e2e::succeeded(r))) << s::text(r);
+            std::vector<std::string> names;
+            for (const auto& l : s::json_lines(r.out))
+                if (l.contains("test")) names.push_back(l["test"]);
+            std::ranges::sort(names);
+            return names;
+        };
+        using Names = std::vector<std::string>;
+        expect(eq(listed({"io"}), Names{"io"})) << "A";
+        expect(eq(listed({"!io"}), Names{"asio", "io_file"})) << "A";
+        expect(eq(listed({"io*"}), Names{"io", "io_file"})) << "B";
+        expect(eq(listed({"*io"}), Names{"asio", "io"})) << "B";
+        expect(eq(listed({"??io"}), Names{"asio"})) << "B";
+        expect(eq(listed({"si", "_f"}), Names{"asio", "io_file"})) << "C";
+        p.write("tests/io.cpp", "int main() { return 1; }\n");
+        e2e::expect_diagnostic("test result: FAILED");
+        auto r = p.mcpp({"test"});
+        expect(!e2e::succeeded(r));
+        p.write("tests/io.cpp", "int main() { return 0; }\n");
+        r = p.mcpp({"test", "--failed"});
+        expect(e2e::succeeded(r) && e2e::contains(s::text(r), "1 passed")) << "D: " << s::text(r);
+    };
+
+    "1137 the files of a program that is not selected are not compiled"_test = [] {
+        // The package's own build took every file of a program of several files but its first:
+        // `mcpp test one` compiled the program `unit`. Here a file of `unit` does not parse.
+        s::project p{{"mcpp.toml", manifest("others") + "\n[test]\nprograms = \"directory\"\n"},
+                     {"tests/one.cpp", "int main() { return 0; }\n"},
+                     {"tests/unit/a.cpp", "int main() { return 0; }\n"},
+                     {"tests/unit/b.cpp", "this does not even parse\n"}};
+        const auto r = p.mcpp({"test", "one"});
+        expect(e2e::succeeded(r) && e2e::contains(s::text(r), "1 passed")) << s::text(r);
+        // Selected, its failure is that test's and not the package's.
+        e2e::expect_diagnostic("");
+        const auto all = p.mcpp({"test"});
+        expect(e2e::exited(all, 1)) << s::text(all);
+        expect(e2e::contains(s::text(all), "one ... ok")) << "a test failed with the build of another: " << s::text(all);
+    };
+
+    "1137 a shard builds its own programs alone"_test = [] {
+        // SPEC-017 O10 item 4: where each program runs whole the shards are assigned before the
+        // build. Each of two shards builds two of four programs, and together they run each once;
+        // a program that does not build is one shard's failure alone.
+        s::project p{{"mcpp.toml", manifest("shards")},
+                     {"tests/a.cpp", "int main() { return 0; }\n"}, {"tests/b.cpp", "int main() { return 0; }\n"},
+                     {"tests/c.cpp", "int main() { return 0; }\n"}, {"tests/d.cpp", "this does not even parse\n"}};
+        e2e::expect_diagnostic("");
+        std::size_t ran = 0, failed = 0;
+        for (const auto* shard : {"1/2", "2/2"}) {
+            p.remove("target");
+            const auto r = p.mcpp({"test", "--shard", shard});
+            const auto out = s::text(r);
+            expect(e2e::contains(out, std::format("{}: 2 of 4 test(s)", shard))) << out;
+            const auto built = s::find_files(p.at("target"), "[abcd]\\.o(bj)?").size();
+            expect(built <= 2u) << "shard " << shard << " compiled " << built << " tests";
+            for (const auto* name : {"a", "b", "c"}) ran += out.contains(std::format("{} ... ok", name));
+            failed += !e2e::succeeded(r);
+        }
+        expect(eq(ran, std::size_t{3})) << "the shards together do not run each test once";
+        expect(eq(failed, std::size_t{1})) << "a program that does not build failed another shard";
+    };
+
     "159 test list"_test = [] {
         // `mcpp test --list` names the (selected) tests and builds nothing; a file that does not
         // parse is listed too.

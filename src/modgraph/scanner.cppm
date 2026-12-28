@@ -240,6 +240,8 @@ UnitIncludeDirs unit_include_dirs(const PackageRoot& p);
 // compiler's dependency scan reads them under the unit's compile, or why it
 // could not be scanned.
 using CompilerAnswer = std::function<std::expected<SourceUnit, std::string>(const SourceUnit&)>;
+// Gives `u` the declaration and the imports of such an answer.
+void take_answer(SourceUnit& u, const SourceUnit& scanned);
 
 // `closures` states each compiled package's closure (mcpp#732); a module name
 // is then unique per closure, and without them in the whole graph. `answer`
@@ -1637,16 +1639,23 @@ void answer_from_compiler(ScanResult& result, const CompilerAnswer& answer) {
             result.errors.push_back(ScanError{u.path, 0, scanned.error()});
             continue;
         }
-        u.provides          = scanned->provides;
-        u.providesInterface = scanned->providesInterface;
-        u.declaration       = scanned->declaration;
-        // A partition import is named by its module in a record (`m:part`);
-        // a re-export the text read stays one only where the scan imports it.
-        u.requires_         = scanned->requires_;
-        std::erase_if(u.reexports, [&](const ModuleId& r) {
-            return std::ranges::none_of(u.requires_, [&](auto const& q) { return q.logicalName == r.logicalName; });
-        });
+        take_answer(u, *scanned);
     }
+}
+
+void take_answer(SourceUnit& u, const SourceUnit& scanned) {
+    u.provides          = scanned.provides;
+    u.providesInterface = scanned.providesInterface;
+    u.declaration       = scanned.declaration;
+    // A partition import is named by its module in a record (`m:part`);
+    // a re-export the text read stays one only where the scan imports it.
+    u.requires_         = scanned.requires_;
+    std::erase_if(u.reexports, [&](const ModuleId& r) {
+        return std::ranges::none_of(u.requires_, [&](auto const& q) { return q.logicalName == r.logicalName; });
+    });
+    // What the compiler found in the private module fragment alone, where the
+    // source was asked as the two units it is compiled as.
+    if (!scanned.fragmentImports.empty()) u.fragmentImports = scanned.fragmentImports;
 }
 
 ScanResult scan_package(const std::filesystem::path& root,

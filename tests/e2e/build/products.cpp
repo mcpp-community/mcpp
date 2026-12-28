@@ -81,6 +81,7 @@ E2E products_suite{"products", s::home_fixture, [] {
         build_ok(p.mcpp({"build", "--profile", "debug"}), "--profile debug");
         expect(fs::exists(products(p, "dev") / s::exe("hello")));
         expect(s::glob(p.at("target"), "*/debug").empty()) << "one concept has two directories";
+        e2e::expect_diagnostic("no profile is named `relase`");
         const auto r = p.mcpp({"build", "--profile", "relase"});
         expect(!e2e::succeeded(r)) << "a misspelt profile was built";
         expect(e2e::contains(s::text(r), "no profile is named `relase`; did you mean `release`?")) << s::text(r);
@@ -99,6 +100,7 @@ E2E products_suite{"products", s::home_fixture, [] {
         expect(eq(names(dir), std::vector{s::exe("one"), s::exe("two")}));
         const auto before = s::read_file(dir / s::exe("one"));
         p.write("src/main.cpp", "int main() { return no_such_name; }\n");
+        e2e::expect_diagnostic("build failed in hello");
         expect(!e2e::succeeded(p.mcpp({"build"})));
         expect(s::read_file(dir / s::exe("one")) == before) << "C: a failed build changed a product";
         p.write("src/main.cpp", kMain);
@@ -128,6 +130,7 @@ E2E products_suite{"products", s::home_fixture, [] {
         expect(fs::exists(app.at("out/bin") / s::exe("hello"))) << "D: not placed";
         expect(fs::exists(products(app, "dev") / s::exe("hello"))) << "D: the engine's own path is gone";
         app.write("build.mcpp", "import mcpp;\nint main() { mcpp::place_products(\"../elsewhere\"); }\n");
+        e2e::expect_diagnostic("stated mcpp::place_products");
         auto r = app.mcpp({"build"});
         expect(!e2e::succeeded(r) && e2e::contains(s::text(r), "mcpp::place_products(\"../elsewhere\")")) << s::text(r);
         app.write("build.mcpp", "import mcpp;\nint main() { mcpp::place_products(\"out/bin\"); }\n");
@@ -158,6 +161,7 @@ E2E products_suite{"products", s::home_fixture, [] {
                             "[targets.same]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"}, {"a/src/main.cpp", kMain},
             {"b/mcpp.toml", "[package]\nname = \"b\"\nversion = \"0.1.0\"\n[build-dependencies]\nlayouts.workspace = true\n"
                             "[targets.same]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"}, {"b/src/main.cpp", kMain}});
+        e2e::expect_diagnostic("two products are placed at");
         r = ws.mcpp({"build", "--workspace"});
         expect(!e2e::succeeded(r) && e2e::contains(s::text(r), "two products are placed at `target/dev/" + s::exe("same") + "`")) << s::text(r);
     };
@@ -180,10 +184,23 @@ E2E products_suite{"products", s::home_fixture, [] {
     };
 
     "a level keeps the path and decides what is accepted and what stays"_test = [] {
+        // A dependency a branch names, which only a lock holds to one commit.
         s::project lib(s::case_dir() / "lib", {{"mcpp.toml", "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n\n[targets.lib]\nkind = \"lib\"\n"},
                                                {"src/lib.cpp", "int lib() { return 0; }\n"}});
-        s::project p{{"mcpp.toml", std::string(kManifest) + "\n[dependencies]\nlib = { path = \"../lib\" }\n"}, {"src/main.cpp", kMain}};
+        const auto git = s::on_path("git");
+        if (!git) skip("git is not installed");
+        for (const auto& args : std::vector<std::vector<std::string>>{
+                 {"init", "--quiet", "-b", "main"}, {"add", "-A"},
+                 {"-c", "user.name=test", "-c", "user.email=test@local", "commit", "--quiet", "-m", "lib"}}) {
+            auto words = args;
+            words.insert(words.begin(), {"-C", lib.dir().string()});
+            expect(fatal(e2e::succeeded(s::run(*git, words)))) << "git " << args.front();
+        }
+        s::project p{{"mcpp.toml", std::string(kManifest) + std::format("\n[dependencies]\nlib = {{ git = \"file://{}\", branch = \"main\" }}\n",
+                                                                        lib.dir().generic_string())}, {"src/main.cpp", kMain}};
         // Strict: the resolution is the recorded one.
+        e2e::expect_diagnostic("there is no mcpp.lock");
+        e2e::expect_diagnostic("expected \"strict\", \"default\" or \"relaxed\"");
         auto r = p.mcpp({"build", "--reproducibility", "strict"});
         expect(!e2e::succeeded(r)) << "F: a strict build without a lock\n" << s::text(r);
         expect(e2e::contains(s::text(r), "reproducibility = \"strict\" was given and there is no mcpp.lock")) << s::text(r);
@@ -224,6 +241,7 @@ E2E products_suite{"products", s::home_fixture, [] {
         build_ok(r, "clean --keep-latest");
         expect(eq(configurations(p), std::size_t{2})) << s::text(r);
         expect(fs::exists(dev) && fs::exists(products(p, "release") / s::exe("hello"))) << "a product went";
+        e2e::expect_diagnostic("--keep-latest states what is kept");
         expect(!e2e::succeeded(p.mcpp({"clean", "--keep-latest", "--stale"}))) << "two rules of what stays";
         build_ok(p.mcpp({"clean", "--stale", "--older-than", "0"}), "clean --stale");
         expect(fs::exists(dev)) << "a sweep of the engine's directories took a product";
