@@ -337,10 +337,10 @@ fs::path tree_digest_rows(const fs::path& root) {
          / (mcpp::toolchain::hash_string(path_text(root)).substr(0, 16) + ".tsv");
 }
 
-std::string tree_content_digest(PrepareState& state, const fs::path& root) {
+std::string tree_content_digest(PrepareState& state, const fs::path& root, const mcpp::manifest::Manifest& m) {
     const auto key = path_text(root);
     if (auto it = state.treeDigests.find(key); it != state.treeDigests.end()) return it->second;
-    auto digest = mcpp::build::source_tree_digest(root, tree_digest_rows(root));
+    auto digest = mcpp::build::source_tree_digest(root, tree_digest_rows(root), named_paths(root, m));
     state.treeDigests.emplace(key, digest);
     return digest;
 }
@@ -353,7 +353,7 @@ std::string source_identity_suffix(PrepareState& state, std::size_t pkgIdx) {
     if (id.sourceKind == "git" && !id.sourceRef.empty()) return "+git." + id.sourceRef;
     if (id.sourceKind != "path") return {};
     const fs::path root = id.sourceRef.empty() ? state.packages[pkgIdx].root : fs::path(id.sourceRef);
-    return "+path." + tree_content_digest(state, root).substr(0, 16);
+    return "+path." + tree_content_digest(state, root, state.packages[pkgIdx].manifest).substr(0, 16);
 }
 
 namespace {
@@ -381,7 +381,7 @@ std::string program_identity(PrepareState& state, std::size_t i, const ProgramSo
         // in place, the packaging revision of an index package's payload; a
         // pinned git checkout is named by its commit.
         if (!ident || (ident->sourceKind != "version" && ident->sourceKind != "git"))
-            tree = tree_content_digest(state, pkg.root);
+            tree = tree_content_digest(state, pkg.root, pkg.manifest);
         else if (ident->sourceKind == "version") tree = revision_suffix(pkg.manifest.package.payloadRevision);
         const auto& f = d < state.buildProgramFeaturesByPackage.size()
             ? state.buildProgramFeaturesByPackage[d] : std::vector<std::string>{};

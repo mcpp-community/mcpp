@@ -109,6 +109,14 @@
   before, and so is another library that defines them (SPEC-002 §7.7; mcpp#1167).
 - A tool a project uses keeps its command when the shell, which had installed it first, removes its own, and a home no
   longer registers a payload its last project removed (libxlings 2026.12.29.1).
+- A tool is built again when a source or a header its manifest names outside the package's directory changes, such as
+  `../../shared/*.cpp`, and a library compiled from such files is not taken from the build cache. The digest that names a
+  `path` package held its directory alone, so the tool store and the cache went on serving what was built before the
+  edit, `mcpp clean` and `--cache off` or not (SPEC-001 §10.4; mcpp#1169).
+- A new source in a directory other than `src/` that the manifest selects is compiled by the next build. The check of
+  the last build's record walked `src/` whatever `sources` said, and the build ended as finished without the file
+  (SPEC-001 §10.4 item 10).
+- A compiler slot whose record names an attempt cut short is free, as one that names nothing is (mcpp#1169).
 - `runtime.symbol_provision` of `resolution.json` holds under `not_reported` what the check counted and did not report.
   The counts appeared in the text of a finding alone, and a build that linked nothing lost them.
 

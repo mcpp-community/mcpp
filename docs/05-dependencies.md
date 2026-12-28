@@ -842,7 +842,10 @@ of Windows on ARM64, does not compile them. The choice is passed to the tool's s
 `mcpp build -p <tool>` in the workspace and the same tool built for a consumer
 use the same compiler. The source digest of a tool package skips directories
 that hold their own `mcpp.toml`, so editing a workspace member does not rebuild
-a tool the workspace root provides.
+a tool the workspace root provides. The sources and the header
+directories the tool's manifest names are the tool's wherever they lie, so an
+edit of one outside its directory (`../../shared/*.cpp`) rebuilds it
+*(2026.12.29.1+)*.
 
 ### A feature that provides the package's tools (mcpp 2026.9.27.1+)
 

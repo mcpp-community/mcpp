@@ -2245,7 +2245,9 @@ package by its `name@version`, a `git` dependency by its resolved commit, and a
 `<version>+path.<digest>` in `mcpp cache list`. The digest covers every file's
 relative path and content below the dependency's root, except `target/`,
 `.git/`, `.mcpp/`, `compile_commands.json` and a subdirectory with its own
-`mcpp.toml`. Two projects that reach one library through `path`, a clean build,
+`mcpp.toml`. The sources and the header directories the dependency's manifest
+names are covered wherever they lie, `../shared/*.cpp` as well *(2026.12.29.1+)*.
+Two projects that reach one library through `path`, a clean build,
 and a CI run that restores `$MCPP_HOME/build-cache` reuse one entry while the
 library's sources are the same, wherever its tree is checked out; an edit is a
 new key. An entry records the trees that use it *(2026.11.27.1+)*: a tree that
