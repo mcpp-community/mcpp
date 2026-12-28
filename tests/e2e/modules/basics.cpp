@@ -27,11 +27,10 @@ std::string output_of(const fs::path& program) {
     return out;
 }
 
-// The only build directory of the project's x86_64 Linux target (`ls -d target/x86_64-linux-*/`,
-// then `ls` of it).
+// The only build directory of the project.
 fs::path build_dir(const s::project& p) {
-    const auto dirs = s::glob(p.at("target"), "x86_64-linux-*/*");
-    expect(fatal(!dirs.empty())) << "no build directory under target/x86_64-linux-*";
+    const auto dirs = s::configuration_dirs(p.at("target"));
+    expect(fatal(!dirs.empty())) << "no build directory under target/.build";
     return dirs.front();
 }
 
@@ -152,7 +151,7 @@ E2E basics{"basics", s::home_fixture, [] {
             expect(fatal(e2e::succeeded(r))) << tc << ": second build\n" << s::text(r);
             expect(fatal(steps(s::text(r)) == 0u)) << tc << ": the second build did " << steps(s::text(r)) << " steps\n" << s::text(r);
             std::string answers;
-            for (const auto& f : s::find_files(parts.at("target"), "repro.*"))
+            for (const auto& f : s::find_files(parts.at("target/.build"), "repro.*"))
                 if (f.generic_string().contains("/bin/repro")) answers += output_of(f);
             expect(fatal(answers == "42")) << tc << ": wrong answer: " << answers;
 

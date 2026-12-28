@@ -490,7 +490,7 @@ driver = "compiler"
         auto planned = [&](std::string_view triple) {
             auto r = app.mcpp({"build", "--target", std::string(triple)});
             std::string plan;
-            for (const auto& dir : s::engine_dirs(app.dir(), triple))
+            for (const auto& dir : s::configuration_dirs(app.at("target"), triple))
                 for (const auto& graph : s::find_files(dir, R"(build\.ninja)")) plan += s::read_file(graph);
             return std::pair(plan, s::text(r));
         };

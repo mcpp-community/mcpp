@@ -2185,9 +2185,8 @@ void finish_record(mcpp::build::result::Record& r, bool ok, std::string_view fai
 
 // THE END OF A BUILD THAT SUCCEEDED: its products are placed under the paths
 // people name (mcpp.build.products), the record says where, and `Finished`
-// names them. A product that cannot be placed -- a program still running on
-// Windows -- fails the build, whose product paths would otherwise show an
-// earlier one.
+// names them. A product that cannot be placed fails the build, whose product
+// paths would otherwise show an earlier one.
 bool finish_with_products(mcpp::build::result::Record& r, std::vector<mcpp::build::result::Artifact> artifacts) {
     const auto state = r.planDir.empty() ? r.outputDir : r.planDir;
     if (auto placed = mcpp::build::products::publish(r.projectRoot, r.outputDir, state); !placed) {

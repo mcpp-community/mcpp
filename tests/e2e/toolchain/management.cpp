@@ -136,7 +136,7 @@ main = "src/main.cpp"
         r = p.mcpp({"build"}, o);
         expect(fatal(e2e::succeeded(r))) << "FAIL: build failed: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "Finished"))) << "FAIL: no Finished: " << s::text(r);
-        const auto fps = s::glob(p.at("target"), ".build/*");
+        const auto fps = s::configuration_dirs(p.at("target"));
         expect(fatal(fps.size() == 1u)) << "expected one directory of the engine, found " << fps.size();
         const auto fp = fps.front();
         auto run = s::run(fp / "bin/tinybin");
