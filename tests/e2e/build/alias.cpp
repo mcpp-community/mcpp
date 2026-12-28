@@ -15,7 +15,7 @@ namespace {
 // The graph and the compile database of every build under `target`.
 std::string graphs_of(const s::project& p) {
     std::string text;
-    for (const auto& n : s::glob(p.at("target"), "*/*/build.ninja")) text += s::read_file(n);
+    for (const auto& n : s::glob(p.at("target"), ".build/*/build.ninja")) text += s::read_file(n);
     for (const auto& n : s::find_files(p.at("target"), "compile_commands\\.json")) text += s::read_file(n);
     return text;
 }

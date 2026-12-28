@@ -101,7 +101,7 @@ grep -q "state a self-contained C++ runtime and load the C++ shared library 'lib
     || fail "the refusal does not name the statement and the library" split.log
 grep -q 'cxx_runtime = { shared = "self-contained" }' split.log \
     || fail "the refusal does not name the private-copy remedy" split.log
-ninja=$(ls target/*/*/build.ninja 2>/dev/null | head -1 || true)
+ninja=$(ls target/.build/*/build.ninja 2>/dev/null | head -1 || true)
 [ -z "$ninja" ] || ! grep -q '^build bin/liblib.so' "$ninja" \
     || fail "a build graph was written before the refusal" "$ninja"
 if command -v jq >/dev/null 2>&1; then

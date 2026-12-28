@@ -345,7 +345,7 @@ int main() {
         if (!e.path().filename().string().starts_with(".")) triples.push_back(e.path().filename().string());
         std::ranges::sort(triples);
         const auto host = triples.front();
-        const auto graphs = s::glob(p.at("target"), "*/*/build.ninja");
+        const auto graphs = s::glob(p.at("target"), ".build/*/build.ninja");
         expect(fatal(!graphs.empty())) << "no build.ninja after the initial build";
         const auto g0 = graphs.front();
         s::write_executable(s::case_dir() / "runner.sh", "#!/bin/sh\nprintf 'RUNNER: %s\\n' \"$1\"\nexec \"$@\"\n");

@@ -137,7 +137,7 @@ E2E layers{"layers", s::home_fixture, [] {
         auto r = p.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << "FAIL: the baseline build failed: " << s::text(r);
         expect(fatal(s::no_line(s::text(r), R"(c\+\+-abi.*graph\))"))) << "FAIL: the baseline report names a graph C++ layer";
-        const auto base = s::read_file(first(p.at("target"), "*/*/build.ninja").value_or(fs::path()));
+        const auto base = s::read_file(first(p.at("target"), ".build/*/build.ninja").value_or(fs::path()));
         expect(fatal(s::has_line(base, R"(-isystem.*include/c\+\+/v1)"))) << "FAIL: the baseline compile line carries no payload libc++ -isystem";
         expect(fatal(s::has_line(base, R"(xim-x-llvm[^ ]*libc\+\+\.a)"))) << "FAIL: the baseline link line does not name the payload's libc++.a";
         p.write("mcpp.toml", p.read("mcpp.toml") + "\n[dependencies]\nllvm.libcxx = { git = \"https://github.com/mcpplibs/libcxx.git\", tag = \"22.1.8.1\" }\n");
@@ -145,7 +145,7 @@ E2E layers{"layers", s::home_fixture, [] {
         r = p.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << "FAIL: the build over llvm.libcxx failed: " << s::text(r);
         expect(fatal(s::has_line(s::text(r), R"(c\+\+-abi +libc\+\+ +\(libcxx@22\.1\.8\.1, graph\))"))) << "FAIL: the report does not name llvm.libcxx as the C++ layer (graph)";
-        const auto ninja = s::read_file(first(p.at("target"), "*/*/build.ninja").value_or(fs::path()));
+        const auto ninja = s::read_file(first(p.at("target"), ".build/*/build.ninja").value_or(fs::path()));
         expect(fatal(s::no_line(ninja, R"(-isystem[^ ]*xim-x-llvm[^ ]*include/c\+\+/v1)"))) << "FAIL: the payload's libc++ headers are still on a compile line";
         expect(fatal(e2e::contains(ninja, "-nostdinc++"))) << "FAIL: the compile lines carry no -nostdinc++";
         expect(fatal(e2e::contains(ninja, "-nostdlib++"))) << "FAIL: the link line carries no -nostdlib++";

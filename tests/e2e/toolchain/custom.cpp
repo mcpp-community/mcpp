@@ -68,7 +68,7 @@ E2E custom{"custom", s::home_fixture, [] {
         while (run.ends_with('\n')) run.pop_back();
         expect(fatal(run == "built by a toolchain named by path")) << "FAIL: the program did not run: " << run;
         std::string ninja;
-        for (const auto& n : s::glob(app.at("target"), "*/*/build.ninja")) ninja += s::read_file(n);
+        for (const auto& n : s::glob(app.at("target"), ".build/*/build.ninja")) ninja += s::read_file(n);
         expect(fatal(s::has_line(ninja, std::format(R"(^cxx *= /usr/bin/env {}/bin/clang\+\+)", literal(T.string()))))) << "FAIL: the launcher does not prefix the compiler";
         expect(fatal(e2e::contains(ninja, "--ld-path=" + wrapper.string()))) << "FAIL: the stated linker is not named";
         expect(fatal(fs::exists(linked) && !s::read_file(linked).empty())) << "FAIL: the stated linker did not run";
@@ -254,7 +254,7 @@ E2E custom{"custom", s::home_fixture, [] {
         auto r = app.mcpp({"build"}, o);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         std::string ninja;
-        for (const auto& n : s::glob(app.at("target"), "*/*/build.ninja")) ninja += s::read_file(n);
+        for (const auto& n : s::glob(app.at("target"), ".build/*/build.ninja")) ninja += s::read_file(n);
         expect(e2e::contains(ninja, "--ld-path=" + (T / "bin/ld.lld").string())) << "the tree's lld is not named by its address";
         expect(fatal(fs::exists(linked) && !s::read_file(linked).empty())) << "the tree's lld did not run";
         r = app.mcpp({"why", "toolchain"}, o);
@@ -337,7 +337,7 @@ E2E custom{"custom", s::home_fixture, [] {
         expect(fatal(!bins.empty())) << "no app";
         expect(e2e::contains(s::run(bins.front()).out, "42"));
         std::string ninja;
-        for (const auto& n : s::glob(app.at("target"), "*/*/build.ninja")) ninja += s::read_file(n);
+        for (const auto& n : s::glob(app.at("target"), ".build/*/build.ninja")) ninja += s::read_file(n);
         expect(s::lacks(ninja, "-fuse-ld=lld")) << "lld was named for a tree without it";
         r = app.mcpp({"why", "toolchain"}, o);
         out = s::text(r);

@@ -2462,20 +2462,27 @@ export int run_build_plan(BuildContext& ctx, bool no_cache,
                         }
                     // The size of the directory left beside it (mcpp#927, 2026-11-12
                     // §18 P6): what the reader decides about, with the command.
+                    // Under the relaxed level the sweep after this build
+                    // removes it.
+                    const bool goes = ctx.reproducibility == mcpp::build::reproducibility::Level::Relaxed;
                     mcpp::diag::warning("build", std::format(
-                        "the configuration changed{}: {} is built in full beside {} ({}); "
-                        "`mcpp clean --stale` drops it once no build uses it",
+                        "the configuration changed{}: {} is built in full beside {} ({}){}",
                         what.empty() ? std::string{} : " (" + what + ")",
                         ctx.outputDir.filename().string(), was.filename().string(),
-                        mcpp::bmi_cache::human_bytes(mcpp::bmi_cache::dir_size(was))));
+                        mcpp::bmi_cache::human_bytes(mcpp::bmi_cache::dir_size(was)),
+                        goes ? "" : "; `mcpp clean --stale` drops it once no build uses it"));
                 }
                 break;
             }
         }
     }
 
-    // P0: save build cache for fast-path on next invocation.
-    if (!coldBuild && !r->ninjaProgram.empty()) {
+    // P0: save build cache for fast-path on next invocation. A strict build is
+    // not recorded: its inputs are checked by every build, and a request under
+    // another level that replayed its graph would get products without the
+    // paths a debugger reads.
+    if (!coldBuild && !r->ninjaProgram.empty()
+        && ctx.reproducibility != mcpp::build::reproducibility::Level::Strict) {
         auto fpHex = ctx.outputDir.filename().string();
         auto runTargets = compute_run_targets(ctx.plan);
         auto [runEnvKey, runEnvValue] = compute_run_env(ctx.plan);

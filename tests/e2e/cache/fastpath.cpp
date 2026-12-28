@@ -88,13 +88,13 @@ E2E fastpath{"fastpath", s::home_fixture, [] {
             return out;
         };
         const auto dir_for_opt = [&](std::string_view want) -> std::optional<fs::path> {
-            for (const auto& d : s::glob(app.at("target"), "*/*"))
+            for (const auto& d : s::glob(app.at("target"), ".build/*"))
                 if (fs::is_regular_file(d / "build.ninja") && opt_of(d) == want) return d;
             return std::nullopt;
         };
         const auto dirs = [&] {
             std::string out;
-            for (const auto& d : s::glob(app.at("target"), "*/*"))
+            for (const auto& d : s::glob(app.at("target"), ".build/*"))
                 if (fs::is_regular_file(d / "build.ninja")) out += "  " + d.string() + " -> " + opt_of(d) + "\n";
             return out;
         };

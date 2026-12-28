@@ -127,7 +127,7 @@ int main() {
         expect(s::lacks(s::text(a), "matched no source file")) << "the flags embed gives were reported as a glob that matched nothing";
         expect(s::has_line(s::text(a), "^1.3.2 true")) << "the program did not call the embedded zlib";
         fs::path dir;
-        for (const auto& d : s::glob(app.at("target"), "*/*"))
+        for (const auto& d : s::glob(app.at("target"), ".build/*"))
             if (dir.empty() && fs::is_directory(d) && std::regex_match(d.filename().string(), std::regex{"[0-9a-f]{16}"})) dir = d;
         expect(fatal(!dir.empty())) << "no build directory";
         const auto db = s::find_file(dir, "compile_commands.json").value_or(app.at("compile_commands.json"));

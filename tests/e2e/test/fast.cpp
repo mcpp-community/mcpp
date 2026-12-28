@@ -72,7 +72,7 @@ int main() {{
         expect(e2e::contains(first.transcript(), "1 passed; 0 failed")) << "the first test's summary";
         expect(e2e::contains(s::text(second), "1 passed; 0 failed")) << "the second test's summary";
         // The protocol files were the invocations', and went with them.
-        expect(s::glob(p.at("target"), "*/*/test-protocol/*").empty()) << "an ended invocation left its protocol directory";
+        expect(s::glob(p.at("target"), ".build/*/test-protocol/*").empty()) << "an ended invocation left its protocol directory";
 
         // The issue's own shape: a test that builds its own project with mcpp. The inner build has
         // the test's environment; it finds the directory free, the configuration built and its

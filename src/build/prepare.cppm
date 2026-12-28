@@ -94,6 +94,7 @@ import mcpp.build.graph_shape;  // #407: the graph says which mode wrote it
 import mcpp.build.build_program;
 import mcpp.build.backend;      // BuildOptions for the tool sub-build
 import mcpp.build.ninja;        // make_ninja_backend — driving that sub-build
+import mcpp.build.reproducibility;
 import mcpp.provider;
 import mcpp.provider.select;
 import mcpp.provider.runtime_selection;
@@ -819,6 +820,8 @@ export struct BuildContext {
     // The scanned module graph. Only `mcpp pack` reads it — see the note at
     // the assignment for why the plan cannot answer its question.
     mcpp::modgraph::Graph           graph;
+    // The level the build was planned under (`[build] reproducibility`).
+    mcpp::build::reproducibility::Level reproducibility = mcpp::build::reproducibility::Level::Default;
     // Resolved profile name (resolve_profile_name). Carried so run_build_plan
     // can record it in .build_cache — without it the fast path cannot tell
     // whether a cached build.ninja was generated for the profile being asked

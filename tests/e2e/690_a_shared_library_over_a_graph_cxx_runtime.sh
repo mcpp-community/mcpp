@@ -103,7 +103,7 @@ grep -q "'fw' states its form itself (\[targets.fw\] kind = \"shared\")" refused
     || fail "the refusal does not name the package's own statement" refused.log
 grep -q 'linkage = "static" }' refused.log \
     && fail "the refusal offers an edge remedy the package's constraint defeats" refused.log
-ninja=$(ls target/*/*/build.ninja 2>/dev/null | head -1 || true)
+ninja=$(ls target/.build/*/build.ninja 2>/dev/null | head -1 || true)
 [ -z "$ninja" ] || ! grep -q '^build bin/libfw.so' "$ninja" \
     || fail "a build graph with the shared library was written before the refusal" "$ninja"
 if command -v jq >/dev/null 2>&1; then

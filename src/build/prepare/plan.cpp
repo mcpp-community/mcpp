@@ -2130,6 +2130,7 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
             : o.originLine > 0 ? std::format("{}:{}", o.originFile, o.originLine) : o.originFile;
     }
     ctx.profile     = state.effectiveProfile;
+    ctx.reproducibility = state.reproducibility;
     ctx.activeFeatureRequest = state.workspacePlan() ? state.requestedFeatures
                                                      : state.overrides.features;
     ctx.compilerChoice = { state.platformToolchainPin && state.tcOrigin == TcOrigin::TargetPin

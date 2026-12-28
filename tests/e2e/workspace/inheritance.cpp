@@ -117,7 +117,7 @@ include_dirs = ["shared/inc"]
         expect(fatal(got.contains("-DFROM_WORKSPACE=1"))) << "member 'silent' did not inherit [workspace.build] cxxflags; got: " << joined(got);
         expect(fatal(got.contains("-std=c++26"))) << "member 'silent' did not inherit [workspace.package] standard; got: " << joined(got);
         bool version_seen = s::text(builds["silent"]).contains("0.4.2");
-        for (const auto& f : s::glob(ws.at("target"), "*/*/resolution.json"))
+        for (const auto& f : s::glob(ws.at("target"), ".build/*/resolution.json"))
             version_seen = version_seen || std::regex_search(s::read_file(f), std::regex{R"("version": *"0\.4\.2")"});
         expect(fatal(version_seen)) << "member 'silent' did not inherit [workspace.package] version: " << s::text(builds["silent"]);
 
@@ -238,7 +238,7 @@ int lib_c(void) { return LEVEL; }
         for (std::string position : {"lib", "app"}) {
             // The database is removed before each build, so it holds that build's plan alone.
             fs::remove(cdb);
-            for (const auto& f : s::glob(ws.at("target"), "*/*/compile_commands.json")) fs::remove(f);
+            for (const auto& f : s::glob(ws.at("target"), ".build/*/compile_commands.json")) fs::remove(f);
             auto r = ws.mcpp({"build", "-p", position}, cdb_at_root);
             expect(fatal(e2e::succeeded(r))) << "A/B: -p " << position << ": " << s::text(r);
             expect(fatal(fs::exists(cdb))) << "A: no compile_commands.json (-p " << position << ")";

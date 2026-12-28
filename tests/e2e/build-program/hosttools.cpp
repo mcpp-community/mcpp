@@ -566,7 +566,7 @@ int main() {
         // The helper's object address, read from the plan ninja was given.
         auto helper_address = [](const s::project& p) {
             std::smatch m;
-            for (const auto& n : s::glob(p.at("target"), "*/*/build.ninja")) {
+            for (const auto& n : s::glob(p.at("target"), ".build/*/build.ninja")) {
                 const auto g = s::read_file(n);
                 if (std::regex_search(g, m, std::regex(R"(obj/[^ :|\n]*helper\.o(bj)?)")))
                     return m.str();
@@ -605,7 +605,7 @@ int main() {
         const std::string cache_dir = std::regex_search(env, m, std::regex("(^|\n) *build cache *= *([^\r\n]*)")) ? m[2].str() : "";
         expect(fatal(e2e::succeeded(c_inst.mcpp({"build"})))) << "the deep installer did not build at its own root";
         const auto deep_addr = helper_address(c_inst);
-        const auto builds = s::glob(c_inst.at("target"), "*/*");
+        const auto builds = s::glob(c_inst.at("target"), ".build/*");
         const auto triple_fp = builds.empty() ? std::string() : builds.front().lexically_relative(c_inst.dir()).generic_string() + "/";
         const auto longest = cache_dir.size() + std::string_view("/tool/.build/0123456789abcdef/").size() + triple_fp.size() + deep_addr.size() + 8;
         std::println("READING C cache directory: {}", cache_dir);

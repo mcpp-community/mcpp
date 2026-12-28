@@ -998,7 +998,7 @@ int main() {
         expect(fatal(out.has_value())) << "B: the generated header is not under target/";
         fs::remove_all(out->parent_path());
         for (const auto& d : s::glob(p.at("target"), "*/*/bin")) fs::remove_all(d);
-        for (const auto& d : s::glob(p.at("target"), "*/*/obj")) fs::remove_all(d);
+        for (const auto& d : s::glob(p.at("target"), ".build/*/obj")) fs::remove_all(d);
         auto b = p.mcpp({"run", "-v"});
         expect(fatal(e2e::succeeded(b))) << "B: the build after the output was deleted";
         expect(e2e::contains(s::text(b), "generated 7")) << "B: the program did not run again";
