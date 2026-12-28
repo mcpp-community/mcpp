@@ -19,6 +19,7 @@
 #  13. every table the manifest reference documents is in the lookup index
 #  14. a link labelled with a chapter number points at that chapter, by its title
 #  15. every table row is inside a table
+#  16. the index of the specifications states each one's own version and date
 #
 # What it deliberately does NOT check: whether a chapter documents what is
 # implemented, whether an assertion's strength matches its evidence, or whether
@@ -446,6 +447,37 @@ for f in files:
     close(run)
 sys.exit(1 if bad else 0)
 PYROW
+
+# ── 16. the index of the specifications states each one's version and date ──
+#
+# docs/specs/README.md repeats both, and rule 4 asks that a row is there. Six of
+# twenty rows named a version up to three behind their specification
+# (2026-12-29), so a reader who compared the two could not tell which held.
+python3 - <<'PYSPECS' || fail=1
+import re, pathlib, sys
+rows = {}
+for line in pathlib.Path("docs/specs/README.md").read_text().split("\n"):
+    m = re.match(r"\| \[SPEC-\d+\]\(([a-z0-9-]+\.md)\) \|", line)
+    if m:
+        cells = [c.strip() for c in line.strip("|").split("|")]
+        rows[m.group(1)] = cells
+bad = 0
+for f in sorted(pathlib.Path("docs/specs").glob("*.md")):
+    if f.name == "README.md":
+        continue
+    head = "\n".join(f.read_text().split("\n")[:30])
+    version = (re.search(r"^\| \**版本\** \| *v?([0-9.]+)", head, re.M)
+               or re.search(r"^\| \**状态\** \|.*?v([0-9.]+)", head, re.M))
+    date = re.search(r"^\| \**最后修改\** \| *([0-9-]+)", head, re.M)
+    cells = " | ".join(rows.get(f.name, []))
+    if not version or not re.search(rf"v{re.escape(version.group(1))} \|", cells):
+        print(f"FAIL: docs/specs/README.md: {f.name} is of version {version.group(1) if version else 'none stated'}, its row names another")
+        bad += 1
+    if not date or f"| {date.group(1)} |" not in cells:
+        print(f"FAIL: docs/specs/README.md: {f.name} was changed on {date.group(1) if date else 'no date stated'}, its row names another")
+        bad += 1
+sys.exit(1 if bad else 0)
+PYSPECS
 
 if [[ "$fail" -eq 0 ]]; then
   echo "OK: docs structure checks pass"
