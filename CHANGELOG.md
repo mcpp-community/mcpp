@@ -47,6 +47,9 @@
   (SPEC-017 O10; mcpp#1137).
 - A profile that is neither built in nor stated by the project is refused with the closest name; `--profile relase` was
   built with the knobs of `release`. `debug` is another spelling of `dev`, with one directory.
+- A script that searches `target/` for a program finds it twice, in the engine's directory and where it is placed: name
+  `target/<target>/<profile>/bin/`, or leave `target/.build/` out. `target/*/*/bin/<name>` finds the product as before;
+  the graph, the compile commands and the objects are below `target/.build/<key>/`.
 - The first build after the upgrade runs each step of a project's graph once, since the steps name the engine in its new
   place; units whose inputs did not change come from the build cache.
 - The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.4` by default (libokrt 1.0.2,
