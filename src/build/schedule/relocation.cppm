@@ -277,6 +277,9 @@ std::expected<Plan, std::string> relocate_words(std::vector<std::string>& words,
         fs::remove_all(plan.directory, ec);
         return Plan{};
     }
+    // GCC writes its switches into the debug information, the name of the
+    // attempt's map among them: two compiles of one unit gave two objects.
+    if (bmiByMap) out.push_back("-gno-record-gcc-switches");
     for (auto& w : aux_words(auxNaming, named.output)) out.push_back(std::move(w));
     if (auto made = make_directories(plan); !made) return std::unexpected(made.error());
     words = std::move(out);

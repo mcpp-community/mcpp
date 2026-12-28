@@ -544,8 +544,9 @@ int main() { f(); }
         // that decides it is obeyed.
         const auto databases = [](const s::project& p, std::string_view where) { return s::glob(p.at("target"), where); };
         const auto checked = [&](std::string_view toolchain, std::string_view none) {
-            const std::string manifest = std::format("[package]\nname    = \"kept\"\nversion = \"0.1.0\"\n[toolchain]\nwindows = \"{}\"\n", toolchain);
-            s::project p(s::case_dir() / toolchain.substr(0, 4), {{"mcpp.toml", manifest}, {"src/main.cpp", "#include <cstdio>\nint main() { std::puts(\"kept\"); }\n"}});
+            const auto manifest = std::string("[package]\nname    = \"kept\"\nversion = \"0.1.0\"\n")
+                                + (toolchain == "cl" ? "[toolchain]\nwindows = \"msvc@system\"\n" : "");
+            s::project p(s::case_dir() / toolchain, {{"mcpp.toml", manifest}, {"src/main.cpp", "#include <cstdio>\nint main() { std::puts(\"kept\"); }\n"}});
             const auto built = [&](std::vector<std::string> args) {
                 const auto r = p.mcpp(std::move(args));
                 expect(fatal(e2e::succeeded(r))) << toolchain << ": " << s::text(r);
@@ -569,8 +570,8 @@ int main() { f(); }
             built({"build"});
             expect(databases(p, "*/dev/bin/*.pdb").empty()) << toolchain << " D: " << none << " was not obeyed";
         };
-        checked("msvc@system", "/DEBUG:NONE");
-        checked("llvm", "-Wl,/DEBUG:NONE");
+        checked("cl", "/DEBUG:NONE");
+        checked("clang", "-Wl,/DEBUG:NONE");   // the default toolchain of Windows
     };
 
     "a declared C level reaches cl.exe, and a word of the GNU drivers is named with its spelling"_test[s::msvc] = [] {

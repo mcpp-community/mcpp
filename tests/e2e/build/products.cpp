@@ -261,6 +261,20 @@ E2E products_suite{"products", s::home_fixture, [] {
         expect(e2e::contains(s::text(r), "reproducibility = \"relaxed\"")) << s::text(r);
     };
 
+    "a strict build gives the same bytes in two directories"_test[s::gcc][s::elf] = [] {
+        // Compiled each time: the cache would answer the second with the objects of the first.
+        const s::files files{
+            {"mcpp.toml", kManifest},
+            {"src/main.cpp", "import std;\nimport hello.part;\nint main() { std::println(\"{} {}\", part(), std::source_location::current().file_name()); }\n"},
+            {"src/part.cppm", "export module hello.part;\nexport int part() { return 7; }\n"}};
+        s::project one(s::case_dir() / "one", files), other(s::case_dir() / "another/place", files);
+        for (const std::string profile : {"dev", "release"}) {
+            for (const auto* p : {&one, &other}) build_ok(p->mcpp({"build", "--profile", profile, "--reproducibility", "strict", "--cache", "off"}), profile);
+            expect(s::read_file(products(one, profile) / s::exe("hello")) == s::read_file(products(other, profile) / s::exe("hello")))
+                << "F: the " << profile << " program depends on the directory or on the process that built it";
+        }
+    };
+
     "clean --keep-latest keeps the last build of each target and profile"_test = [] {
         s::project p{{"mcpp.toml", kManifest}, {"src/main.cpp", kMain}};
         build_ok(p.mcpp({"build"}), "build");

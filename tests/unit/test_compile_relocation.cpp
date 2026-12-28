@@ -60,6 +60,8 @@ UTest a_gcc_module_map_names_the_attempts_bmi{"Relocation/AGccModuleMapNamesTheA
     auto plan = rl::relocate(argv, {"obj/p/d1/x.m.o", "", "gcm.cache/p/d1/x.gcm", true}, "a2", "dumpbase");
     expect(fatal(bool(plan) && plan->relocated()));
     expect(eq(argv[1], std::string("-fmodule-mapper=.mcpp-attempts/a2/module.map")));
+    // The attempt's own path is not written into the debug information: a unit gives one object.
+    expect(std::ranges::contains(argv, std::string("-gno-record-gcc-switches")));
     // Its own module below the attempt, relative to the repository; its imports where they are.
     expect(eq(BuildDir::read(".mcpp-attempts/a2/module.map"),
               std::string("$root gcm.cache\nx ../.mcpp-attempts/a2/out/gcm.cache/p/d1/x.gcm\ny y.gcm\n")));

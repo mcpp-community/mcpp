@@ -52,7 +52,7 @@ E2E usage{"usage", [] {
         for (const std::string_view command : kHidden)
             expect(!e2e::contains(r.out, std::format("\n  {} ", command))) << "--help lists the internal '" << command << "'";
         expect(e2e::contains(r.out, "mcpp --agent-skill-doc   how to use mcpp, for agents; every command takes it")) << r.out;
-        expect(e2e::contains(r.out, "3 more commands, 7 more options: mcpp --help --all")) << r.out;
+        expect(e2e::contains(r.out, "3 more commands, 8 more options: mcpp --help --all")) << r.out;
         // A pipe reads the help without escapes, and no line is wrapped for a terminal it does not have.
         expect(!e2e::contains(r.out, "\x1b[")) << "the help in a pipe carries escapes";
         const auto all = s::mcpp({"--help", "--all"}, here);

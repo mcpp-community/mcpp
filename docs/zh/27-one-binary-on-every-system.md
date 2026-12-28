@@ -2,7 +2,7 @@
 
 **读者：** 程序的使用者分布在 Linux、macOS 与 Windows 上的人。
 
-**本章回答的问题：** 一次构建怎样供三个系统使用，以及何时不能。
+**本章回答的那一个问题：** 一次构建怎样供三个系统使用，以及何时不能。
 
 **不在这里：** 从一台机器构建每个系统自己的可执行文件，见
 [24 —— 在 openkal 之上交叉编译](24-openkal-cross.md)；包所用的容器，见
@@ -26,7 +26,7 @@ mcpp pack --target openkal --pkg-format okb           # 只有映像，以 `okru
 
 ## 目标 `<arch>-openkal`（mcpp 2026.10.26.2）
 
-上面每个 target 都是每个操作系统一个产物：源码共享，程序不共享。target
+每个原生 target 都是每个操作系统一个产物：源码共享，程序不共享。target
 `<arch>-openkal` 每种**架构**产出一个产物 —— *ok 映像*（openkal SPEC 第 12 章）——
 由加载器在该架构的每个系统上运行。`okrun` 是 Linux、macOS 与 Windows 上的加载器。
 
