@@ -106,19 +106,24 @@ export int cache_gc(const std::string& maxSizeArg, const std::string& olderThanA
 // `mcpp cache clean [--deps] [--std] [--all] [--legacy]`.
 export int cache_clean(bool deps, bool stds, bool tools, bool all, bool legacy);
 
-// COLLECTION AFTER A BUILD, at most once a day (mcpp#874, mcpp#1153), by the two
+// COLLECTION AFTER A BUILD, at most every three hours (mcpp#874, mcpp#1153), by the two
 // limits of `[cache]` in config.toml:
 //
 //   * `unused_days` (30; 0: none): an entry of any kind not used for so long
 //     goes, std modules included, each of which a hit marks used -- what
 //     `cache prune --older-than <N>d` removes;
 //   * `max_size` (50 GiB; 0: none): while the cache occupies more, the entry
-//     used least recently goes. An entry of the last day stays, since the next
-//     build would make it again, and so does a std module, which every project
-//     of the machine reads.
+//     used least recently goes. An entry of the last three hours stays, since a
+//     build that goes on may stage it, and so does a std module, which every
+//     project of the machine reads.
+//
+// THREE HOURS, NOT A DAY. A limit that spares what a day used holds nothing on
+// a machine that writes more than the limit in a day: 132 GiB were measured
+// where 50 are the limit, 104 of them unused for three hours and all used
+// within the day (2026-12-29).
 //
 // What a cache occupies counts each content once (mcpp.build.cache_blobs). The
-// entries from before contents were shared are shared here, two seconds a day.
+// entries from before contents were shared are shared here, two seconds each time.
 export void collect_unused_entries();
 
 // `mcpp cache verify` — entry.json against the disk, for every entry.
@@ -677,6 +682,8 @@ std::int64_t now_seconds() {
 }
 
 constexpr std::int64_t kDay = 86400;
+// How often a build collects, and how long an entry's last use spares it.
+constexpr std::int64_t kCollection = 3 * 3600;
 
 } // namespace
 
@@ -986,7 +993,7 @@ void reclaim_runner_cache() {
 
 int cache_gc(const std::string& maxSizeArg, const std::string& olderThanArg, bool dryRun) {
     // Without a limit on the command line, the ones of config.toml: what a build
-    // does once a day, to the end.
+    // does by itself, to the end.
     const bool stated = !maxSizeArg.empty() || !olderThanArg.empty();
     std::optional<std::uintmax_t> maxSize;
     std::optional<std::int64_t> olderThan;
@@ -1040,9 +1047,9 @@ int cache_gc(const std::string& maxSizeArg, const std::string& olderThanArg, boo
         if (!dryRun) remove_entry(e);
         gone(e, bytes);
     }
-    // An entry of the last day is spared by the limit of config.toml, and not by
+    // An entry in use is spared by the limit of config.toml, and not by
     // one the command line states.
-    const auto spared = stated ? std::numeric_limits<std::int64_t>::max() : now - kDay;
+    const auto spared = stated ? std::numeric_limits<std::int64_t>::max() : now - kCollection;
     if (maxSize) collect_by_size(left, census, *maxSize, spared, dryRun, gone);
     if (!dryRun) mcpp::build::cache_blobs::collect(mcpp::home::cache_root());
 
@@ -1057,7 +1064,7 @@ int cache_gc(const std::string& maxSizeArg, const std::string& olderThanArg, boo
         mcpp::diag::warning("cache", std::format(
             "still {} over {}: what is left is std modules{}; `mcpp cache clean --std` removes those",
             human_bytes(census.occupied() - *maxSize), human_bytes(*maxSize),
-            stated ? "" : " and entries used in the last day"));
+            stated ? "" : " and entries used in the last three hours"));
     return 0;
 }
 
@@ -1110,7 +1117,7 @@ void collect_unused_entries() {
     const auto stamp = mcpp::home::cache_root() / ".collected";
     const auto now = now_seconds();
     std::error_code ec;
-    if (std::filesystem::exists(stamp, ec) && now - dir_mtime_seconds(stamp) < kDay) return;
+    if (std::filesystem::exists(stamp, ec) && now - dir_mtime_seconds(stamp) < kCollection) return;
     std::filesystem::create_directories(stamp.parent_path(), ec);
     std::ofstream(stamp, std::ios::trunc) << now << '\n';
     const auto limit = limits();
@@ -1144,12 +1151,12 @@ void collect_unused_entries() {
     if (limit.maxSize && bytes > limit.maxSize) {
         Census census;
         for (auto const& e : left) census.add(e);
-        collect_by_size(left, census, limit.maxSize, now - kDay, /*dryRun=*/false,
+        collect_by_size(left, census, limit.maxSize, now - kCollection, /*dryRun=*/false,
                         [&](const Entry&, std::uintmax_t n) { ++removed; freed += n; });
         report(std::format("used least recently, over {}; [cache] max_size in config.toml", human_bytes(limit.maxSize)));
         if (census.occupied() > limit.maxSize)
             mcpp::diag::note("cache", std::format(
-                "the cache occupies {}, over the {} of [cache] max_size: what is left was used in the last day or is a std module",
+                "the cache occupies {}, over the {} of [cache] max_size: what is left was used in the last three hours or is a std module",
                 human_bytes(census.occupied()), human_bytes(limit.maxSize)));
     }
     mcpp::build::cache_blobs::collect(mcpp::home::cache_root());

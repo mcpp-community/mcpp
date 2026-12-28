@@ -28,10 +28,10 @@
   or where the products are (SPEC-004 §9 item 27).
 - `mcpp clean --keep-latest` removes every configuration but the last one of each target and profile.
 - The build cache holds to a size, `[cache] max_size` in config.toml (`50GiB`; 0 for none; `mcpp self config
-  --cache-max-size`): over it, the entries used least recently go, once a day after a build, and those of the last day
-  and the std modules stay. `mcpp cache gc` without an option applies the limits at once; it asked for one before.
-  `mcpp cache stats` states what the cache holds and occupies, and `mcpp cache info` answers for an entry of any kind
-  (SPEC-004 §9 item 28; mcpp#1153, after the proposal and the measurements of mcpp#1155).
+  --cache-max-size`): over it, the entries used least recently go, after a build and at most every three hours; those of
+  the last three hours and the std modules stay. `mcpp cache gc` without an option applies the limits at once; it asked
+  for one before. `mcpp cache stats` states what the cache holds and occupies, and `mcpp cache info` answers for an
+  entry of any kind (SPEC-004 §9 item 28; mcpp#1153, after the proposal and the measurements of mcpp#1155).
 - `mcpp --agent-skill-doc <word>` prints the sheet of a command, of a package, or of a topic no command is about:
   `project`, `plugins`, `openkal`. A new project's `mcpp.toml` names the command in its first line.
 - docs/27, one binary on every system; docs/09, where a build leaves its files; docs/13, the directories of a project.

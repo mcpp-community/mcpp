@@ -137,7 +137,7 @@ key               kind          size       last used  package
 9234eed9ef786c13  std          0.0 B          2d ago  std  (incomplete)
 ```
 
-`mcpp cache gc` collects now what a build collects once a day, by the limits of
+`mcpp cache gc` collects now what a build collects by itself, by the limits of
 config.toml (`[cache] unused_days` and `max_size`,
 [25](25-home-indices-and-store.md)), or by
 `--max-size`, `--older-than` or both (2026.12.29.1+; before, one of the two was
@@ -151,7 +151,7 @@ was keyed by, what it shares with others, and when it is collected. `gc` then as
 cache gc`): an ok image's prepared copies and snapshots for another boot
 (openkal-image 0.4, 2026.11.3.1+).
 
-After a successful build, at most once a day, every entry -- package, host tool
+After a successful build, at most every three hours, every entry -- package, host tool
 or `std` -- that no build has used for `[cache] unused_days` days (config.toml;
 default 30, `0` turns it off) is removed, and then, while the cache occupies more
 than `[cache] max_size` (default 50 GiB, `0` turns it off; 2026.12.29.1+), the

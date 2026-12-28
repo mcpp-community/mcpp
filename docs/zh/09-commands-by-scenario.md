@@ -118,7 +118,7 @@ key               kind          size       last used  package
 缓存（`okrun cache gc`）：ok 映像为其他开机准备的副本与快照（openkal-image 0.4，
 2026.11.3.1+）。
 
-构建成功后，每天至多一次，移除 `[cache] unused_days` 天（config.toml；默认 30，
+构建成功后，每三小时至多一次，移除 `[cache] unused_days` 天（config.toml；默认 30，
 `0` 关闭）内没有构建使用过的条目，包、host 工具与 `std` 均在其列；随后，缓存占用超过 `[cache] max_size`（默认 50 GiB，
 `0` 关闭；2026.12.29.1+）时，移除最久未使用的条目。命中即记为使用。
 `path` host 工具或 `path` 依赖的条目记录使用它的每一棵源树，每棵树是条目 `users/` 下的一个文件（2026.11.27.1+）。

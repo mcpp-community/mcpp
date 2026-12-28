@@ -696,11 +696,11 @@ artifact = { GLOBAL = "https://github.com/xlings-res/mcpp-index", CN = "https://
 # Bounds `mcpp search` and the age shown by `mcpp index status`. It is NOT
 # what decides whether a build refreshes the index — see [index] auto_refresh.
 search_ttl_seconds = 3600
-# After a build, at most once a day, the build cache's entries (packages,
+# After a build, at most every three hours, the build cache's entries (packages,
 # std modules, host tools) unused for this many days are removed. 0 keeps all.
 unused_days = 30
 # While the build cache occupies more than this, the entries used least recently
-# are removed, at the same time; those of the last day stay. 0: no limit.
+# are removed, at the same time; those of the last three hours stay. 0: no limit.
 max_size = "50GiB"
 
 [build]
