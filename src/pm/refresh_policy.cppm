@@ -46,6 +46,11 @@ struct RefreshPolicy {
 
 struct RefreshDecision {
     bool          shouldRefresh = false;
+    // Whether the question is worth asking once more after `apply`: the index was refreshed for
+    // it, or another process refreshed it since this command began. A refresh renames the new
+    // tree into place and removes the old one, so what missed may have read the copy that went,
+    // or the part of it that was left.
+    bool          askAgain      = false;
     RefreshReason reason        = RefreshReason::None;
     std::string   subject;      // "mcpplibs:fmt@^1.3" — for logs and errors
 };
@@ -158,10 +163,13 @@ RefreshDecision decide_for_miss(const RefreshPolicy&     policy,
     if (status.present && status.ageSeconds >= 0
         && status.ageSeconds < policy.debounceSeconds) {
         d.reason = RefreshReason::SuppressedDebounce;
+        const auto running = std::chrono::steady_clock::now() - mcpp::ui::command_start();
+        d.askAgain = !g_refreshed_this_process
+            && std::chrono::seconds{status.ageSeconds} <= std::chrono::ceil<std::chrono::seconds>(running);
         return d;
     }
     d.reason = status.present ? why : RefreshReason::IndexAbsent;
-    d.shouldRefresh = true;
+    d.shouldRefresh = d.askAgain = true;
     return d;
 }
 

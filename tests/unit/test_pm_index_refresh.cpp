@@ -21,6 +21,7 @@ import mcpp.pm.index_refresh;
 import mcpp.pm.index_route;
 import mcpp.pm.index_spec;
 import mcpp.provider.xlings;
+import mcpp.ui;   // when the command began
 
 using namespace mcpplibs::mtest;
 
@@ -156,4 +157,29 @@ UTest decide_for_miss_honours_the_same_opt_outs_and_debounce{"PmIndexRefresh/Dec
     // Two typos in a row must not buy two multi-repo syncs.
     reg.mark_refreshed(std::chrono::seconds{5});
     expect(eq(mcpp::pm::decide_for_miss(allowed, env, "pkg").reason, RefreshReason::SuppressedDebounce));
+}};
+
+// A refresh by another process while this one read: the copy it read was replaced, and what is there now is asked. An
+// index refreshed before this command began was read whole, and its miss stands.
+UTest a_miss_beside_another_process_refresh_is_asked_again{"PmIndexRefresh/AMissBesideAnotherProcessRefreshIsAskedAgain", [] {
+    FakeRegistry reg("beside");
+    auto env = reg.env();
+    const auto running = std::chrono::ceil<std::chrono::seconds>(std::chrono::steady_clock::now() - mcpp::ui::command_start());
+    mcpp::pm::RefreshPolicy policy;
+    policy.debounceSeconds = running.count() + 600;
+
+    reg.mark_refreshed();
+    auto d = mcpp::pm::decide_for_miss(policy, env, "pkg");
+    expect(!d.shouldRefresh && d.askAgain);
+    expect(eq(d.reason, RefreshReason::SuppressedDebounce));
+
+    reg.mark_refreshed(running + std::chrono::seconds{300});
+    d = mcpp::pm::decide_for_miss(policy, env, "pkg");
+    expect(!d.shouldRefresh && !d.askAgain);
+
+    reg.mark_refreshed(running + std::chrono::hours{99});
+    d = mcpp::pm::decide_for_miss(policy, env, "pkg");
+    expect(d.shouldRefresh && d.askAgain);
+    policy.offline = true;
+    expect(!mcpp::pm::decide_for_miss(policy, env, "pkg").askAgain);
 }};

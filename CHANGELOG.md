@@ -86,6 +86,9 @@
   used within `[build] keep_days`; `mcpp clean --report` lists the plans (mcpp#1159).
 - `mcpp clean --stale` keeps the package instances of every plan that stays. It kept those of the plan that wrote the
   configuration's graph last, and another selection's were compiled again once the window had passed (mcpp#1159).
+- A command that finds no entry while another mcpp replaces the package index asks the new index once more. Its reading
+  ended where the old one was being removed, and the refresh that answers a miss was held back as just done: a target an
+  index platform serves was refused as `planned`, in about one of 300 commands beside a refresh.
 - A sweep changes a configuration holding its directory, and leaves one another build holds as it is (SPEC-011 §2).
 - The headers of the target side's layers are searched from the highest layer down, whichever dependency names them.
   Where a C++ library was read by path over a C library of an index, or the C library was the first of two
