@@ -68,8 +68,9 @@
   first were taken for the package's own, and were built whatever was selected.
 - A project on another drive than the home, or in the root of a drive, builds with the mcpp of an ok image on Windows
   (openkal-platform 0.34.4, mcpplibs.os 0.4.26).
-- With GCC, two builds of one source give one object: the debug information of a unit that writes a module interface
-  named a file of the compile's own attempt. A `strict` build gives the same program in every directory.
+- Two builds of one source give one object. With GCC the debug information of a unit that writes a module interface
+  named a file of the compile's own attempt, and with clang on the MSVC ABI an object held the time of its compile. With
+  GCC a `strict` build gives the same program in every directory.
 - A test begins at the `main` its framework offers whichever way the framework is reached. Where GoogleTest came through
   an ordinary dependency, as beneath a library of test support, a test with a `main` of its own did not link: `main` was
   defined twice (mcpp#1157).

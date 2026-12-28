@@ -10,11 +10,12 @@ namespace fs = std::filesystem;
 
 namespace {
 
-// The regular files under `root` named `name` that their owner may execute.
-std::vector<fs::path> executables(const fs::path& root, std::string_view name) {
+// The regular files under `target` named `name` that their owner may execute, the engine's own apart.
+std::vector<fs::path> executables(const fs::path& target, std::string_view name) {
     std::vector<fs::path> out;
-    for (const auto& f : s::find_files(root, ".*"))
-        if (f.filename() == name && (fs::status(f).permissions() & fs::perms::owner_exec) != fs::perms::none)
+    for (const auto& f : s::find_files(target, ".*"))
+        if (f.filename() == name && *f.lexically_relative(target).begin() != ".build"
+            && (fs::status(f).permissions() & fs::perms::owner_exec) != fs::perms::none)
             out.push_back(f);
     return out;
 }

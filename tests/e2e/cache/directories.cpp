@@ -581,13 +581,13 @@ E2E directories{"directories", s::home_fixture, [] {
         const auto triple = config_dir(app.dir()).parent_path();
         auto r = app.mcpp({"clean", "--stale", "--dry-run"}, home);
         build_ok(r, "clean --stale failed");
-        expect(fatal(e2e::contains(s::text(r), "every fingerprint directory is recorded as current"))) << "the plain summary changed\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "every configuration is recorded as current"))) << "the plain summary changed\n" << s::text(r);
         const auto dead = triple / "deadbeefdeadbeef";
         s::project(dead, {{"build.ninja", "rule\n"}});
         r = app.mcpp({"clean", "--stale", "--dry-run"}, home);
         build_ok(r, "clean --stale failed");
         expect(fatal(s::has_line(s::text(r), "kept    .*deadbeefdeadbeef"))) << "the kept directory is not listed\n" << s::text(r);
-        expect(fatal(s::lacks(s::text(r), "every fingerprint directory is recorded as current"))) << "the summary still says every directory is current\n" << s::text(r);
+        expect(fatal(s::lacks(s::text(r), "every configuration is recorded as current"))) << "the summary still says every directory is current\n" << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "1 directory not in use kept, written within the last 3d"))) << "the summary does not say what was kept\n" << s::text(r);
         set_time(dead / "build.ninja", days_ago(2));
         set_time(dead, days_ago(2));
