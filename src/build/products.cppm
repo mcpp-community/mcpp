@@ -270,7 +270,10 @@ std::expected<void, std::string> declare(const BuildPlan& plan, std::string_view
     // What the graph makes, by product directory, a test's files apart.
     std::set<std::string> tests;
     for (auto const& lu : plan.linkUnits)
-        if (lu.kind == LinkUnit::TestBinary) tests.insert(text(lu.output));
+        if (lu.kind == LinkUnit::TestBinary) {
+            tests.insert(text(lu.output));
+            if (!lu.programDatabase.empty()) tests.insert(text(lu.programDatabase));
+        }
     const auto is_test = [&](const std::string& name) {
         return tests.contains(name) || std::ranges::any_of(tests, [&](const std::string& t) {
                    return name.size() > t.size() && name.starts_with(t) && name[t.size()] == '.';

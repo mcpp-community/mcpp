@@ -115,16 +115,22 @@ std::vector<std::string> strip_args(ArtifactShape shape);
 // still has its debug sections, and `--add-gnu-debuglink` has to write into
 // the artifact after they are gone. Doing it the other way round produces a
 // `.debug` file with no debug information in it and no diagnostic.
+//
+// `built` is the file the build wrote, where `artifact` is a staged copy of it.
+// On the MSVC ABI the debug information lies beside that file as its program
+// database (mcpp#1144), which `debugDir` receives; nothing is removed.
 std::expected<StripResult, std::string>
 strip_artifact(const std::filesystem::path& artifact,
                ArtifactShape shape,
                const StripTools& tools,
-               const std::filesystem::path& debugDir);
+               const std::filesystem::path& debugDir,
+               const std::filesystem::path& built = {});
 
 } // namespace mcpp::pack
 
 module :private;
 
+import mcpp.libs.copy;
 import mcpp.pack.binfmt;
 import mcpp.build.command_line;
 import mcpp.run;
@@ -149,6 +155,14 @@ std::vector<std::string> tool_argv(const std::filesystem::path& tool,
     argv.insert(argv.end(), args.begin(), args.end());
     argv.push_back(file.string());
     return argv;
+}
+
+// The program database the plan names for `built` (`state_program_databases`).
+std::filesystem::path program_database_beside(const std::filesystem::path& built) {
+    std::error_code ec;
+    for (auto name : {built.filename().concat(".pdb"), built.stem().concat(".pdb")})
+        if (auto p = built.parent_path() / name; std::filesystem::is_regular_file(p, ec)) return p;
+    return {};
 }
 
 std::uintmax_t size_of(const std::filesystem::path& p) {
@@ -207,7 +221,8 @@ std::expected<StripResult, std::string>
 strip_artifact(const std::filesystem::path& artifact,
                ArtifactShape shape,
                const StripTools& tools,
-               const std::filesystem::path& debugDir)
+               const std::filesystem::path& debugDir,
+               const std::filesystem::path& built)
 {
     StripResult out;
     std::error_code ec;
@@ -217,6 +232,14 @@ strip_artifact(const std::filesystem::path& artifact,
     if (!tools.inBandDebugInfo) {
         // PE/MSVC: the `.pdb` is a separate file and was never inside this one.
         out.outcome = StripOutcome::NotApplicable;
+        const auto pdb = debugDir.empty() || built.empty() || shape == ArtifactShape::StaticArchive
+            ? std::filesystem::path{} : program_database_beside(built);
+        if (pdb.empty()) return out;
+        std::filesystem::create_directories(debugDir, ec);
+        if (!ec) ec = mcpp::libs::copy::file(pdb, debugDir / pdb.filename());
+        if (ec) return std::unexpected(std::format("cannot write '{}': {}",
+                                                   (debugDir / pdb.filename()).string(), ec.message()));
+        out.debugFile = debugDir / pdb.filename();
         return out;
     }
     if (tools.strip.empty())

@@ -1027,6 +1027,23 @@ std::vector<std::string> windows_executable_link_flags(const BuildPlan& plan, bo
     return out;
 }
 
+// THE LINK OF AN IMAGE WITH A PROGRAM DATABASE (mcpp#1144). `/DEBUG` keeps what
+// the objects carry (`/Z7`, `-g`), and the image names the database by its file
+// name alone: a path would state the build's directory in every program.
+// `/DEBUG` turns `/INCREMENTAL` on, whose padding and `.ilk` no profile asks
+// for, and `/OPT:REF,ICF` off, which an optimising profile states again so that
+// its image is the one it had without debug information.
+std::vector<std::string> program_database_link_flags(const BuildPlan& plan, bool sep, const LinkUnit& lu) {
+    if (lu.programDatabase.empty()) return {};
+    std::vector<std::string> words{"/DEBUG", "/PDB:" + escape_ninja_path(lu.programDatabase),
+                                   "/PDBALTPATH:" + escape_ninja_path(lu.programDatabase.filename()),
+                                   "/INCREMENTAL:NO"};
+    if (mcpp::build::realised_opt_level(plan.manifest.buildConfig) != "0") words.push_back("/OPT:REF,ICF");
+    if (!sep)
+        for (auto& w : words) w.insert(0, "-Wl,");
+    return words;
+}
+
 // THE NAMES A HOST ENTERS AN IMAGE BY (mcpp#982). An `exports` entry without a
 // wildcard is an exact name: the host (a Java process, a loader asking for
 // `PyInit_x`, a plugin host) looks it up by that name, and an image that does
@@ -4165,6 +4182,8 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         std::string implicitOut;
         if (!lu.importLibrary.empty())
             implicitOut = " | " + escape_ninja_path(lu.importLibrary);
+        if (!lu.programDatabase.empty())
+            implicitOut += (implicitOut.empty() ? " | " : " ") + escape_ninja_path(lu.programDatabase);
         // THE ROW'S COMPANIONS ARE NOT DECLARED OUTPUTS (design 2026-11-15
         // N33): the `.wasm` Emscripten writes beside the launcher is absent
         // under `-sSINGLE_FILE=1`, and a declared output the link did not
@@ -4354,6 +4373,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
             if (lu.kind == LinkUnit::Binary)
                 tail.dependencies += join_link_flags(windows_executable_link_flags(
                     plan, sepLinker, lu.windowsSubsystem, lu.windowsEntry));
+            tail.dependencies += join_link_flags(program_database_link_flags(plan, sepLinker, lu));
             // Design 2026-10-26 §24.4 item 9: the image's entry symbol, which
             // the plan admits only on a freestanding target (an ELF row).
             if (!lu.start.empty())
