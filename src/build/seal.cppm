@@ -48,9 +48,20 @@ std::expected<void, std::string> apply_seal(const std::vector<std::vector<std::s
                                             const std::filesystem::path& artifact,
                                             std::span<const std::string> needed);
 
+// `linked` at `out`, for a package that strips it and seals what is left, under the name of `published`, the image this
+// build sealed from it. AN IMAGE HAS ONE BUILD-ID. A seal may give the image its own (okld names one by the bytes that
+// are loaded) and leaves a stripped one the id it has, by which its debug file is found. A package kept the linker's,
+// which is over the symbol table as well: clang writes that in another order on another host, and one program had a
+// package for each architecture it was built on (the AUR's source package of 2026.12.27.1, 20 bytes of 24 million).
+std::expected<void, std::string> copy_unsealed(const std::filesystem::path& linked,
+                                               const std::filesystem::path& published,
+                                               const std::filesystem::path& out);
+
 } // namespace mcpp::build
 
 module :private;
+
+import mcpp.runtime.elf;
 
 namespace mcpp::build {
 
@@ -144,6 +155,23 @@ std::expected<void, std::string> apply_seal(const std::vector<std::vector<std::s
     std::filesystem::rename(tmp, artifact, ec);
     if (ec)
         return std::unexpected(std::format("cannot publish {}: {}", artifact.string(), ec.message()));
+    return {};
+}
+
+std::expected<void, std::string> copy_unsealed(const std::filesystem::path& linked,
+                                               const std::filesystem::path& published,
+                                               const std::filesystem::path& out) {
+    std::error_code ec;
+    std::filesystem::create_directories(out.parent_path(), ec);
+    if (ec = mcpp::libs::copy::file(linked, out); ec)
+        return std::unexpected(std::format("cannot copy {} to {}: {}", linked.string(), out.string(), ec.message()));
+    const auto had = mcpp::runtime::elf::build_id(out), given = mcpp::runtime::elf::build_id(published);
+    if (!had || !given || had->bytes.size() != given->bytes.size()) return {};
+    std::fstream file(out, std::ios::binary | std::ios::in | std::ios::out);
+    file.seekp(static_cast<std::streamoff>(had->at));
+    file.write(given->bytes.data(), static_cast<std::streamsize>(given->bytes.size()));
+    file.close();
+    if (!file) return std::unexpected(std::format("cannot write the build-id of {}", out.string()));
     return {};
 }
 

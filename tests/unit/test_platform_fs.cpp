@@ -227,6 +227,51 @@ UTest a_wait_limit_is_read_by_tier{"PlatformFs/AWaitLimitIsReadByTier", [] {
     expect(!mcpp::home::wait_limit().has_value());
 }};
 
+UTest a_lock_whose_directory_goes_meanwhile_is_taken{"PlatformFs/ALockWhoseDirectoryGoesMeanwhileIsTaken", [] {
+    // A collection removes a cache entry between the making of its directory and the open of its lock
+    // file, and two builds make the file at one moment: neither is a file that cannot be locked.
+    // Windows keeps a directory with an open file, so nothing goes there.
+    if constexpr (mcpplibs::os::is_windows) return;
+    TempDir dir;
+    const auto entry = dir.path / "entry";
+    const auto take = [&] {
+        auto r = mcpp::home::FileLock::acquire(entry, ".lock", {.resource = "the test's lock"});
+        return r ? std::string{} : r.error().message();
+    };
+    std::string refused;
+    {
+        // One removal for each taking, so the second try finds nothing in its way: the directory goes
+        // while it is empty, which is between its making and the open.
+        std::atomic<int> round{0};
+        std::jthread collection([&](std::stop_token ends) {
+            std::error_code ec;
+            for (int removed = 0; !ends.stop_requested();) {
+                const int now = round.load();
+                if (now != removed && std::filesystem::remove(entry, ec)) removed = now;
+            }
+        });
+        for (int i = 1; i <= 40 && refused.empty(); ++i) {
+            std::error_code ec;
+            std::filesystem::remove_all(entry, ec);
+            round = i;
+            refused = take();
+        }
+    }
+    expect(refused.empty()) << "beside a collection: " << refused;
+    for (int i = 0; i < 60 && refused.empty(); ++i) {
+        std::error_code ec;
+        std::filesystem::remove_all(entry, ec);
+        std::array<std::string, 2> answers;
+        {
+            std::barrier start(2);
+            std::jthread one([&] { start.arrive_and_wait(); answers[0] = take(); });
+            std::jthread two([&] { start.arrive_and_wait(); answers[1] = take(); });
+        }
+        refused = answers[0] + answers[1];
+    }
+    expect(refused.empty()) << "two at one moment: " << refused;
+}};
+
 UTest a_file_that_cannot_be_locked_is_refused_at_once{"PlatformFs/AFileThatCannotBeLockedIsRefusedAtOnce", [] {
     // Windows grants an administrator what the permissions here would deny; the refusal by the
     // system's own words is the same code on every system.

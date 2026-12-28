@@ -510,6 +510,30 @@ exit 0
         expect(fatal(s::has_line(a, "wire address tried: mcpplibs:laterpkg@1.0.1$"))) << "C: the refusal does not name the one address asked for: " << a;
     };
 
+    "what a refresh brings is read by the command that made it"_test[s::gcc][s::fresh_sandbox] = [] {
+        // The index of the home is of before the version asked for. The refused install refreshes it, and the
+        // same command reads the new entry whole: the prebuilt package it names is taken (mcpp 2026.12.27.2;
+        // before, the entry read first was used on, and the package was compiled).
+        const auto home = s::case_home(s::home::inherited);
+        const auto index = home / "indices/mcpplibs";
+        s::project app(s::case_dir() / "app", {{"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies.compat]\nsqlite3 = { version = \"3.45.3\", try-prebuilt = true }\n"},
+                                               {"src/main.cpp", "#include <sqlite3.h>\nint main() { return sqlite3_libversion_number() == 3045003 ? 0 : 1; }\n"}});
+        auto r = app.mcpp({"index", "update"}, inherited);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto entry = s::glob(index / "pkgs", "*/sqlite3.lua");
+        expect(fatal(eq(entry.size(), 1uz))) << "the index has no compat.sqlite3: " << s::text(r);
+        auto text = s::read_file(entry.front());
+        const auto at = text.find("[\"3.45.3\"]");
+        expect(fatal(at != text.npos)) << text;
+        s::project(entry.front().parent_path(), {{"sqlite3.lua", text.replace(at, 10, "[\"3.45.0\"]")}});
+        s::project(index, {{".xlings-index-version", "abc1234\n"}, {".mcpp-index-updated", ""}});
+        age(index / ".mcpp-index-updated", std::chrono::hours{24 * 30});
+        r = app.mcpp({"run"}, inherited);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::has_line(s::text(r), "Refreshing +package index")) << "the index was not refreshed: " << s::text(r);
+        expect(s::has_line(s::text(r), R"(Prebuilt +sqlite3 3\.45\.3)")) << "the entry of before was used on: " << s::text(r);
+    };
+
     "967 a row the platform column misses is an index miss"_test[s::fresh_sandbox] = [] {
         // A target row the local index's platform column does not list, and that is refused
         // without it, reaches the refresh policy as a dependency's miss does (mcpp#967): inside

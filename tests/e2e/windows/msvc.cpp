@@ -450,15 +450,16 @@ int main() { f(); }
 
     "1017 a system msvc builds the build program of a cross target"_test[s::windows][s::msvc] = [] {
         // With msvc@system the machine's default, a build program of a riscv64-none-elf build is
-        // compiled by the located Visual Studio, not looked up as a package, and its directive
-        // reaches the cross build (2026.11.7.1; design 2026-11-07 §4.1.3).
+        // compiled by the located Visual Studio, not looked up as a package, and its directives
+        // reach the cross build (2026.11.7.1; design 2026-11-07 §4.1.3), spelled for the target's
+        // compiler and linker: a define reached clang as `/D...`, a file it did not find (SPEC-007 R2.1).
         const s::options home{.where = s::home::registry};
         auto r = s::mcpp({"toolchain", "default", "msvc"}, s::case_dir(), home);
         expect(fatal(e2e::succeeded(r))) << "msvc@system not selectable: " << s::text(r);
         s::project p{{"mcpp.toml", "[package]\nname    = \"layout\"\nversion = \"0.1.0\"\n"},
-                     {"build.mcpp", "#include <cstdio>\nint main() {\n    std::puts(\"mcpp:include-dir=inc\");\n    std::puts(\"mcpp:rerun-if-changed=build.mcpp\");\n    return 0;\n}\n"},
+                     {"build.mcpp", "#include <cstdio>\nint main() {\n    std::puts(\"mcpp:include-dir=inc\");\n    std::puts(\"mcpp:cfg=STAMP_AT=8\");\n    std::puts(\"mcpp:link-search=inc\");\n    std::puts(\"mcpp:rerun-if-changed=build.mcpp\");\n    return 0;\n}\n"},
                      {"inc/layout.h", "struct pair_layout { unsigned size; unsigned long long stamp; };\n"},
-                     {"src/main.cpp", "#include \"layout.h\"\nstatic_assert(__builtin_offsetof(pair_layout, stamp) == 8);\nextern \"C\" void _start() { for (;;) {} }\n"}};
+                     {"src/main.cpp", "#include \"layout.h\"\nstatic_assert(__builtin_offsetof(pair_layout, stamp) == STAMP_AT);\nextern \"C\" void _start() { for (;;) {} }\n"}};
         r = p.mcpp({"build", "--target", "riscv64-none-elf"}, home);
         const auto out = s::text(r);
         expect(fatal(e2e::succeeded(r))) << "the cross build with a build program failed: " << out;

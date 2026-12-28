@@ -777,6 +777,8 @@ struct PrepareState {
         std::filesystem::path dir;
         int                   revision = 0;
         bool                  ofToolchain = false;
+        // The digest of what the package's description writes into it (`generated_files`); empty: nothing.
+        std::string           written;
         std::string name() const { return std::format("{}/{}", dir.parent_path().filename().string(), dir.filename().string()); }
         // What an entry of a cache states of it: nothing where it is as first packaged.
         mcpp::libs::entry_payloads::Payloads stated() const;

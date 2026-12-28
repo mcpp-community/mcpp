@@ -205,11 +205,20 @@ versioned_dynamic_imports(const std::filesystem::path& image);
 // (the default one where there are several; empty for none) and whether its visibility is protected,
 // so that the image's own references do not reach another definition.
 struct DynamicExport {
-    std::string version;
-    bool        isProtected = false;
+    std::string              version;
+    bool                     isProtected = false;
+    std::vector<std::string> versions;   // every node it is defined under, the one above among them
 };
 std::expected<std::map<std::string, DynamicExport>, std::string>
 versioned_dynamic_exports(const std::filesystem::path& image);
+
+// The GNU build-id of an image and where it lies in the file: what a debugger finds the image's debug file by. Either
+// class; none for a file that holds none.
+struct BuildId {
+    std::uint64_t at = 0;
+    std::string   bytes;
+};
+std::optional<BuildId> build_id(const std::filesystem::path& image);
 
 // What an ELF object's DYNAMIC symbol table says it provides.
 //
@@ -950,6 +959,37 @@ undefined_object_symbols(const std::filesystem::path& object) {
     return object_symbols(object, false);
 }
 
+std::optional<BuildId> build_id(const std::filesystem::path& image) {
+    detail::Reader r;
+    if (!r.load(image) || !r.range(0, 0x34) || r.bytes[0] != 0x7f || r.bytes[1] != 'E' || r.bytes[2] != 'L'
+        || r.bytes[3] != 'F' || r.bytes[5] != 1)
+        return std::nullopt;
+    constexpr std::uint32_t kPtNote = 4, kNtGnuBuildId = 3;
+    const bool wide = r.bytes[4] == 2;
+    const auto word = [&](std::uint64_t at) { return wide ? r.u64(at).value_or(0) : std::uint64_t{r.u32(at).value_or(0)}; };
+    const auto padded = [](std::uint64_t n) { return (n + 3) & ~std::uint64_t{3}; };
+    const auto table = word(wide ? 0x20 : 0x1c);
+    const std::uint64_t stride = r.u16(wide ? 0x36 : 0x2a).value_or(0), count = r.u16(wide ? 0x38 : 0x2c).value_or(0);
+    for (std::uint64_t i = 0; i < count; ++i) {
+        const auto header = table + i * stride;
+        if (r.u32(header).value_or(0) != kPtNote) continue;
+        const auto begin = word(header + (wide ? 0x08 : 0x04)), size = word(header + (wide ? 0x20 : 0x10));
+        if (!r.range(begin, size)) continue;
+        for (auto at = begin; at + 12 <= begin + size;) {
+            const auto name = *r.u32(at), length = *r.u32(at + 4), type = *r.u32(at + 8);
+            const auto text = at + 12 + padded(name);
+            if (!r.range(text, length)) break;
+            if (type == kNtGnuBuildId && r.cstr(at + 12, name) == "GNU") {
+                BuildId id{text, {}};
+                for (std::uint64_t k = 0; k < length; ++k) id.bytes.push_back(static_cast<char>(r.bytes[text + k]));
+                return id;
+            }
+            at = text + padded(length);
+        }
+    }
+    return std::nullopt;
+}
+
 namespace {
 
 // The dynamic symbol table of an ELF64 image and the sections that version it.
@@ -1092,10 +1132,13 @@ versioned_dynamic_exports(const std::filesystem::path& image) {
         if (!entry || entry->shndx == 0 || entry->bind == detail::kStbLocal) continue;
         const auto it = versionName.find(static_cast<std::uint16_t>(entry->version & 0x7fff));
         const bool isDefault = !(entry->version & 0x8000);
-        const DynamicExport found{it == versionName.end() ? std::string{} : it->second,
-                                  entry->visibility == 3 /* STV_PROTECTED */};
-        auto [at, anew] = out.emplace(std::move(entry->name), found);
-        if (!anew && isDefault) at->second = found;
+        auto version = it == versionName.end() ? std::string{} : it->second;
+        auto [at, anew] = out.try_emplace(std::move(entry->name));
+        auto& found = at->second;
+        found.versions.push_back(version);
+        if (!anew && !isDefault) continue;
+        found.version = std::move(version);
+        found.isProtected = entry->visibility == 3;   // STV_PROTECTED
     }
     return out;
 }
