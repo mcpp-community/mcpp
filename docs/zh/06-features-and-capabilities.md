@@ -106,10 +106,6 @@ mcpp 0.0.95+ —— 列出的 glob 离开默认构建，仅在 feature 激活时
 (`flags`,mcpp 0.0.101+)，以及 capability 的 `requires` / `provides`（见下文
 *`provides` / `requires`*）：
 
-普通依赖在 `mcpp build` 与 `mcpp test` 中都只编译其激活 feature 的源文件。
-测试计划仅为根包、选中的工作区成员与仅经 dev-dependency 到达的包保留完整基础源列表，
-供逐测试入口检测读取（2026.12.27.1+）。
-
 ```toml
 [features]
 default    = []
@@ -131,6 +127,10 @@ simd       = { sources = ["src/simd/**"], flags = [
 - **特性表接受 `[build]` 中值可叠加、且只说包自己的树的键：** `sources`、`defines`、`flags` 与
   `include_dirs`。链接参数与自由的编译参数不在其中，因为启用不同特性的两个使用者共享同一份包的构建；
   链接旗标来自 provider 依赖（见下文 *`provides` / `requires`*），而不是来自 feature。
+- `sources` 在特性激活时编译，`mcpp build` 与 `mcpp test` 相同（mcpp 2026.12.28.1+；此前，未激活特性的源文件若也列在包的
+  `[build] sources` 中，`mcpp test` 仍会编译它）。需要某个特性的测试应请求它：`[test] features`，或 `[dev-dependencies]` 中的
+  条目。只有一种源文件在特性未激活时仍为测试编译：包自己也列出、并且定义了 `main` 的，例如 GoogleTest 的 `gtest_main.cc`。
+  它是没有定义 `main` 的测试的起点，其他程序都不链接它。
 - `defines` 是**裸**宏名（不带 `-D`）;feature 激活时，每个都在该包自己的编译上
   脱糖为 `-D<x>` —— 与 `[targets.*] defines` 完全一致 —— 并到达它的使用者；按约定仅限于包
   **自有**的、带命名空间的宏。

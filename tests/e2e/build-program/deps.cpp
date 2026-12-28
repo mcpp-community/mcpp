@@ -83,7 +83,7 @@ int main() {
         expect(found) << "dep OUT_DIR generated file not in the home's build-program outputs";
     };
 
-    "1153 feature order does not change a build program's output or key"_test[s::gcc] = [] {
+    "1157 feature order does not change a build program's output or key"_test[s::gcc] = [] {
         // The feature closure is a set; its order used to follow whichever edge was visited
         // first. Two feature lists with the same members in another order gave two build
         // program output keys (and two package instances), even though every command line and

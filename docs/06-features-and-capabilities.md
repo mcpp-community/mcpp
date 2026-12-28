@@ -121,12 +121,7 @@ feature carry package-owned preprocessor `defines`, feature-gated source globs
 the feature is active, exactly like an index descriptor's `features.<f>.sources`;
 the highest-frequency shape for vendored libraries: *feature = a source set + a
 define*), feature-gated per-glob compile flags (`flags`, mcpp 0.0.101+), and/or
-capability `requires` / `provides` (see *`provides` / `requires`* below) alongside its implied features.
-
-An ordinary dependency compiles only the sources of its active features in both
-`mcpp build` and `mcpp test`. A test plan keeps the full base source list only for
-the root, the selected workspace members and dev-only packages, where per-test
-main detection reads it (2026.12.27.1+).
+capability `requires` / `provides` (see *`provides` / `requires`* below) alongside its implied features:
 
 ```toml
 [features]
@@ -152,6 +147,13 @@ simd       = { sources = ["src/simd/**"], flags = [
   free-form compile flags are not among them, since two consumers that enable different
   features share one build of the package; link flags come from a provider dependency (see
   *`provides` / `requires`* below), not from a feature.
+- `sources` are compiled while the feature is active, under `mcpp build` and `mcpp test`
+  alike (mcpp 2026.12.28.1+; before, `mcpp test` also compiled the sources of an inactive
+  feature that the package lists in `[build] sources` as well). A test that needs a feature
+  asks for it: `[test] features`, or the entry in `[dev-dependencies]`. One source is
+  compiled for tests with its feature inactive: one the package lists itself and that
+  defines `main`, as `gtest_main.cc` of GoogleTest. It is the beginning of the tests that
+  define no `main`, and no other program links it.
 - `defines` are **bare** macro names (no `-D`); each desugars to `-D<x>` on the
   package's own compile when the feature is active — exactly like `[targets.*]
   defines` — and reaches its consumers, restricted by convention to the package's

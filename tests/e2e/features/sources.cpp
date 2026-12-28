@@ -103,7 +103,7 @@ sources = ["src/lib.cpp", "src/gated_main.cpp"]
 default = []
 main    = { sources = ["src/gated_main.cpp"] }
 )cpp"}, {"src/lib.cpp", R"cpp(int gate_value() { return 11; }
-)cpp"}, {"src/gated_main.cpp", R"cpp(int gated_main_marker() { return 42; }
+)cpp"}, {"src/gated_main.cpp", R"cpp(int main() { return 42; }
 )cpp"}, {"tests/basic.cpp", R"cpp(extern int gate_value();
 int main() { return gate_value() == 11 ? 0 : 1; }
 )cpp"}}};
@@ -114,50 +114,69 @@ int main() { return gate_value() == 11 ? 0 : 1; }
         expect(!s::find_files(gate.at("target"), ".*gated_main.*").empty()) << "gate: a source the package provides unconditionally vanished under `mcpp test`";
     };
 
-    "1153 an ordinary dependency's gated sources stay off in a test graph"_test[s::gcc] = [] {
-        // `mcpp test` keeps the full base source surface for the packages whose tests need it
-        // (the root, selected members, dev-dependencies); an ordinary dependency follows its
-        // active features exactly as in `mcpp build`. Boost's feature-gated modules used to be
-        // compiled and staged by every test graph (118 modules instead of the active subset).
+    "1157 a test compiles the sources a build compiles"_test[s::gcc] = [] {
+        // A source behind an inactive feature stays out of `mcpp test` though the package lists it in
+        // `sources` as well, for a package the program uses and for one only the tests use; with the
+        // feature it is compiled. A library of many gated modules was compiled whole for each test graph.
         const auto tmp = s::case_dir();
-        const auto dep = [&](std::string_view name) {
-            return s::project(tmp / name, {
-                {"mcpp.toml", std::format(
-                    "[package]\nname = \"{}\"\nversion = \"0.1.0\"\n\n"
-                    "[build]\nsources = [\"src/lib.cpp\", \"src/gated.cpp\"]\n\n"
-                    "[features]\ndefault = []\nextra = {{ sources = [\"src/gated.cpp\"] }}\n\n"
-                    "[targets.{}]\nkind = \"lib\"\n", name, name)},
-                {"src/lib.cpp", std::format("extern \"C\" int lib_value_{}() {{ return 1; }}\n", name)},
-                {"src/gated.cpp", std::format("extern \"C\" int gated_value_{}() {{ return 2; }}\n", name)}});
+        for (std::string_view name : {"used", "tested"})
+            s::project(tmp / name, {
+                {"mcpp.toml", std::format("[package]\nname = \"{0}\"\nversion = \"0.1.0\"\n\n"
+                                          "[build]\nsources = [\"src/lib.cpp\", \"src/gated.cpp\"]\n\n"
+                                          "[features]\ndefault = []\nextra = {{ sources = [\"src/gated.cpp\"] }}\n\n"
+                                          "[targets.{0}]\nkind = \"lib\"\n", name)},
+                {"src/lib.cpp", std::format("int {}() {{ return 1; }}\n", name)},
+                {"src/gated.cpp", std::format("int gated_{}() {{ return 2; }}\n", name)}});
+        const auto manifest = [](std::string_view features) {
+            return std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+                               "[dependencies]\nused = {{ path = \"../used\"{0} }}\n"
+                               "[dev-dependencies]\ntested = {{ path = \"../tested\"{0} }}\n", features);
         };
-        dep("ordgate");
-        dep("devgate");
         const auto app = s::project(tmp / "app", {
-            {"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-                            "[dependencies]\nordgate = { path = \"../ordgate\" }\n"
-                            "[dev-dependencies]\ndevgate = { path = \"../devgate\" }\n"},
-            {"tests/t.cpp", "extern \"C\" int lib_value_ordgate();\nint main() { return lib_value_ordgate() == 1 ? 0 : 1; }\n"}});
+            {"mcpp.toml", manifest("")},
+            {"tests/t.cpp", "int used();\nint tested();\nint main() { return used() + tested() - 2; }\n"}});
+        const auto gated = [&] { return s::find_files(app.at("target"), R"(gated\.o)").size(); };
         auto r = app.mcpp({"test"});
         expect(fatal(e2e::succeeded(r))) << "test failed\n" << s::text(r);
-        bool ordinaryOff = false, devCompiled = false;
-        for (const auto& f : s::find_files(app.at("target"), R"(gated\.(o|obj))")) {
-            ordinaryOff = ordinaryOff || f.generic_string().contains("ordgate");
-            devCompiled = devCompiled || f.generic_string().contains("devgate");
-        }
-        expect(fatal(!ordinaryOff))
-            << "an ordinary dependency's inactive gated source was compiled by `mcpp test`";
-        // The dev-dependency keeps the full surface for per-test main detection.
-        expect(fatal(devCompiled)) << "a dev-dependency's gated source vanished from the test graph";
-        app.write("mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
-                               "[dependencies]\nordgate = { path = \"../ordgate\", features = [\"extra\"] }\n"
-                               "[dev-dependencies]\ndevgate = { path = \"../devgate\" }\n");
-        app.remove("target");
+        expect(fatal(gated() == 0u)) << "a source of an inactive feature was compiled for the tests";
+        app.write("mcpp.toml", manifest(", features = [\"extra\"]"));
         r = app.mcpp({"test"});
-        expect(fatal(e2e::succeeded(r))) << "test with feature failed\n" << s::text(r);
-        bool ordinaryCompiled = false;
-        for (const auto& f : s::find_files(app.at("target"), R"(gated\.(o|obj))"))
-            ordinaryCompiled = ordinaryCompiled || f.generic_string().contains("ordgate");
-        expect(fatal(ordinaryCompiled)) << "an active gated source was not compiled under `mcpp test`";
+        expect(fatal(e2e::succeeded(r))) << "test with the feature failed\n" << s::text(r);
+        expect(fatal(gated() == 2u)) << "expected the gated source of both packages, got " << gated();
+    };
+
+    "1157 a test begins at the main a package offers"_test[s::gcc] = [] {
+        // gtest's shape: `main` is a feature over a source the package lists. A test with no main begins
+        // at it and one with a main does not link it, whether the framework is a dev-dependency, comes
+        // through an ordinary library of test support, or both; in a package and in a workspace.
+        const auto tmp = s::case_dir();
+        s::project(tmp / "frame", {
+            {"mcpp.toml", "[package]\nname = \"frame\"\nversion = \"0.1.0\"\n\n[build]\nsources = [\"src/frame.cpp\", \"src/frame_main.cpp\"]\n\n"
+                          "[features]\ndefault = []\nmain = { sources = [\"src/frame_main.cpp\"] }\n\n[targets.frame]\nkind = \"lib\"\n"},
+            {"src/frame.cpp", "int checked(int v) { return v; }\n"},
+            {"src/frame_main.cpp", "int run_all();\nint main() { return run_all(); }\n"}});
+        s::project(tmp / "kit", {
+            {"mcpp.toml", "[package]\nname = \"kit\"\nversion = \"0.1.0\"\n[dependencies]\nframe = { path = \"../frame\" }\n[targets.kit]\nkind = \"lib\"\n"},
+            {"src/kit.cpp", "int checked(int);\nint kit() { return checked(0); }\n"}});
+        constexpr std::string_view frame = "frame = { path = \"../frame\" }\n", kit = "kit = { path = \"../kit\" }\n";
+        const auto tables = std::to_array<std::pair<std::string_view, std::string>>({
+            {"dev", std::format("[dev-dependencies]\n{}{}", frame, kit)},
+            {"through", std::format("[dependencies]\n{}", kit)},
+            {"both", std::format("[dependencies]\n{}[dev-dependencies]\n{}", kit, frame)}});
+        std::string members;
+        for (const auto& [name, table] : tables) {
+            const auto app = s::project(tmp / name, {
+                {"mcpp.toml", std::format("[package]\nname = \"{0}\"\nversion = \"0.1.0\"\n[targets.{0}]\nkind = \"lib\"\n{1}", name, table)},
+                {"src/app.cpp", "int kit();\nint app() { return 0; }\n"},
+                {"tests/begins.cpp", "int kit();\nint run_all() { return kit(); }\n"},
+                {"tests/own.cpp", "int kit();\nint main() { return kit(); }\n"}});
+            const auto r = app.mcpp({"test"});
+            expect(fatal(e2e::succeeded(r))) << name << ": a test did not link or failed\n" << s::text(r);
+            members += std::format("\"{}\", ", name);
+        }
+        const auto ws = s::project(tmp, {{"mcpp.toml", std::format("[workspace]\nmembers = [{}\"kit\", \"frame\"]\n", members)}});
+        const auto r = ws.mcpp({"test", "--workspace"});
+        expect(fatal(e2e::succeeded(r))) << "a member's test did not link or failed\n" << s::text(r);
     };
 
     "146 feature flags"_test[s::gcc] = [] {

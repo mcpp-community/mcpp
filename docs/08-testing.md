@@ -271,9 +271,6 @@ features (or for none of its defaults), configures that package otherwise than
 is compiled once and neither compiles over the other's module interfaces; a test
 plan that asks for nothing shares the build's directory (2026.11.17.1+; before,
 the two shared one directory and compiled each other's files again, mcpp#945).
-An ordinary dependency compiles only the sources of its active features in a
-test plan, as it does under `mcpp build`; the full base source list is kept for
-the root, the selected members and dev-only packages (2026.12.27.1+).
 
 ### Where a test program begins
 
@@ -301,7 +298,9 @@ is the file's: an offer whose package provides modules is this test's when the
 file imports one of them and is set aside when it imports none, so in one
 package a file of mtest's cases begins at mtest's entry and a file of
 GoogleTest's at GoogleTest's. A dependency's source that defines `main`
-(`gtest_main.cc`) begins a test as it always has. Where two beginnings remain
+(`gtest_main.cc`) begins a test as it always has, whichever table names the
+dependency *(2026.12.28.1+; before, a test with a `main` of its own did not link where the
+framework was reached through `[dependencies]`)*. Where two beginnings remain
 for one test, the build is refused, naming them, and `[test] main` chooses.
 
 ## Running them
