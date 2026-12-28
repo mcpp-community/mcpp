@@ -1137,6 +1137,9 @@ struct BuildConfig : BuildInputs {
     // process holds ("30s", "10m", "0" for not at all); empty: no bound
     // (SPEC-011 §2). `--lock-wait` and MCPP_LOCK_WAIT state it for one run.
     std::string lockWait;
+    // `[build] reproducibility`: "strict", "default" or "relaxed", as written;
+    // empty for not stated (mcpp.build.reproducibility).
+    std::string reproducibility;
     // `[build] memory_threshold` -- the memory the system must have available
     // before a compiler starts ("2GiB", "512MiB", or bytes; design 2026-11-20
     // §5.5, mcpp#802). Below it the compiler waits for one already running to
@@ -1223,8 +1226,10 @@ struct BuildConfig : BuildInputs {
     // is every package that has none today.
     std::vector<std::string>            deviceExtensions;
     // The rule modules a synthesised `build.mcpp` imports, in the order the
-    // features were collected. Filled by prepare beside `deviceExtensions`
-    // above and read only when this package has no build program of its own.
+    // features were collected: the module whose `compile()` it calls, or
+    // `<module>::apply` for one that compiles no source of its own. Filled by
+    // prepare beside `deviceExtensions` above and read only when this package
+    // has no build program of its own.
     std::vector<std::string>            ruleModules;
     // [build] accel — which accelerator backends and device architectures this
     // build targets, in the wire form mcpp.pack.abi_tag reads. Empty means the
@@ -1262,6 +1267,11 @@ struct BuildConfig : BuildInputs {
     // assembled from (`mcpp:pack-program=`, protocol 19, design 2026-11-15
     // N30): `mcpp pack --pkg-format <format>` with no program named packs it.
     std::vector<std::string>            packPrograms;
+    // `mcpp::place_products(<dir>)` (protocol 23, design 2026-12-28 §2.9): the
+    // directories this package's products are placed in, relative to the
+    // project's root, beside the engine's own. Read for the packages a build
+    // is asked for; a dependency's program lays out nothing here.
+    std::vector<std::string>            productPlaces;
     // The warnings and degradations the program stated in its last run, in
     // order. A packaging pass whose provider submitted nothing states them as
     // the provider's reasons (N30).
@@ -2901,7 +2911,8 @@ struct Manifest {
     std::map<std::string, std::vector<std::string>> featureDeviceExtensions;
 
     // `[features].<f>.rule_module` — the module a consumer's build program
-    // imports to reach this feature's rule, and whose `compile()` it calls.
+    // imports to reach this feature's rule, and whose `compile()` it calls, or
+    // `apply()` where the feature states no `device_extensions`.
     //
     // DECLARED RATHER THAN DISCOVERED, which is the trade this codebase already
     // makes for `mcpp::action`'s `provides`/`imports` and for

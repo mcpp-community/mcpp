@@ -302,6 +302,8 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             .help("Alias for --locked"))
         .option(cl::Option("managed-only").global().level(cl::Level::more)
             .help("Refuse a tool that does not come from the indices"))
+        .option(cl::Option("reproducibility").takes_value().value_name("level").global().level(cl::Level::more)
+            .help("strict, default or relaxed (MCPP_REPRODUCIBILITY)"))
         .option(cl::Option("lock-wait").takes_value().value_name("duration").global().level(cl::Level::more)
             .help("Wait this long for another mcpp's lock (MCPP_LOCK_WAIT)"))
 
@@ -595,6 +597,7 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
             .option(cl::Option("bmi-cache").help("Also remove the global build cache"))
             .option(cl::Option("stale").help("Remove only what no recorded build uses"))
             .option(cl::Option("dry-run").help("List what --stale would remove; remove nothing"))
+            .option(cl::Option("keep-latest").help("Keep the last build of each target and profile"))
             .option(cl::Option("report").help("Show where target/ holds its bytes; remove nothing"))
             .option(cl::Option("older-than").takes_value().value_name("duration")
                 .help("With --stale, keep what is newer (default 3d)"))
@@ -1582,6 +1585,14 @@ int run(int argc, char** argv) {
         // prepares, and the fast paths that would skip that record.
         else if (a == "--managed-only")
             mcpp::invocation::set("MCPP_MANAGED_ONLY", "1");
+        // `--reproducibility` is `MCPP_REPRODUCIBILITY` for this invocation: the
+        // override tier of `[build] reproducibility`, read by prepare and by
+        // the sweep after a build.
+        else if (a == "--reproducibility") {
+            if (i + 1 < argc) mcpp::invocation::set("MCPP_REPRODUCIBILITY", argv[++i]);
+        }
+        else if (a.starts_with("--reproducibility="))
+            mcpp::invocation::set("MCPP_REPRODUCIBILITY", std::string(a.substr(18)));
         // --toolchain rides the same channel, for the same reason: its consumer
         // is deep inside prepare's resolution and threading a parameter down
         // would touch every caller in between.

@@ -1928,6 +1928,21 @@ int cmd_clean(const mcpplibs::cmdline::ParsedArgs& parsed) {
     const bool dryRun = parsed.is_flag_set("dry-run");
     const auto olderThan = parsed.value("older-than");
     if (parsed.is_flag_set("report")) return mcpp::build::clean_report();
+    if (parsed.is_flag_set("keep-latest")) {
+        // One rule of what stays: `--stale` keeps by age, this by use.
+        for (auto const* other : {"stale", "dry-run", "older-than", "bmi-cache"})
+            if (parsed.is_flag_set(other) || parsed.value(other)) {
+                mcpp::ui::error(std::format("--keep-latest states what is kept, and takes no --{}", other));
+                return 2;
+            }
+        auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
+        if (!root) {
+            mcpp::ui::error("not in an mcpp package\n  help: run it in a directory with mcpp.toml");
+            return 2;
+        }
+        if (auto ws = mcpp::project::find_workspace_root(*root); !ws.empty()) root = ws;
+        return mcpp::build::keep_latest(*root, /*afterBuild=*/false);
+    }
     if (parsed.is_flag_set("stale") || dryRun || olderThan) {
         if (parsed.is_flag_set("bmi-cache")) {
             std::println(libc::stderr(), "error: --stale/--dry-run/--older-than cannot be combined with "

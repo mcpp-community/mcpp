@@ -56,9 +56,12 @@ struct Entry {
 struct Artifact {
     std::string name;
     std::string kind;   // bin | test | shared | static
-    std::filesystem::path path;
+    std::filesystem::path path;      // the file this build made, in its configuration's directory
     std::optional<Launch> launch;
     std::optional<Entry>  entry;
+    // Where it was placed for its target and profile (mcpp.build.products):
+    // the path people and scripts name. Empty when it was not placed.
+    std::filesystem::path productPath;
 };
 
 // A compiler's diagnostic, from the output of a failed step.
@@ -194,6 +197,7 @@ nlohmann::json to_json(const Record& r) {
     nlohmann::json artifacts = nlohmann::json::array();
     for (auto const& a : r.artifacts) {
         nlohmann::json j{{"name", a.name}, {"kind", a.kind}, {"path", a.path.generic_string()}};
+        if (!a.productPath.empty()) j["productPath"] = a.productPath.generic_string();
         if (a.launch) j["launch"] = to_json(*a.launch);
         if (a.entry) {
             nlohmann::json e = nlohmann::json::object();
@@ -268,7 +272,7 @@ std::optional<Record> read(const std::filesystem::path& outputDir) {
     if (d.contains("artifacts") && d["artifacts"].is_array())
         for (auto const& a : d["artifacts"]) {
             Artifact art{a.value("name", ""), a.value("kind", ""), a.value("path", ""),
-                         std::nullopt, std::nullopt};
+                         std::nullopt, std::nullopt, a.value("productPath", "")};
             if (a.contains("entry") && a["entry"].is_object()) {
                 const auto& e = a["entry"];
                 art.entry = Entry{e.value("from", ""), e.value("start", ""), e.value("start_from", ""),

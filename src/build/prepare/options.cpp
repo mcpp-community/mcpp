@@ -108,12 +108,65 @@ CacheMode resolve_cache_mode(const mcpp::manifest::Manifest& m,
     return mode;
 }
 
+namespace {
+// The edits that make one word the other.
+std::size_t edit_distance(std::string_view a, std::string_view b) {
+    std::vector<std::size_t> row(b.size() + 1);
+    std::iota(row.begin(), row.end(), std::size_t{0});
+    for (std::size_t i = 1; i <= a.size(); ++i) {
+        std::size_t diagonal = std::exchange(row[0], i);
+        for (std::size_t j = 1; j <= b.size(); ++j) {
+            const auto above = row[j];
+            row[j] = std::min({above + 1, row[j - 1] + 1, diagonal + (a[i - 1] != b[j - 1])});
+            diagonal = above;
+        }
+    }
+    return row.back();
+}
+} // namespace
+
 std::string resolve_profile_name(const mcpp::manifest::Manifest& m,
                                         std::string_view override_name,
                                         std::string_view fallback) {
-    if (!override_name.empty())                 return std::string(override_name);
-    if (!m.buildConfig.defaultProfile.empty())  return m.buildConfig.defaultProfile;
-    return fallback.empty() ? std::string("dev") : std::string(fallback);
+    std::string name = !override_name.empty()                ? std::string(override_name)
+                     : !m.buildConfig.defaultProfile.empty() ? m.buildConfig.defaultProfile
+                     : fallback.empty()                      ? std::string("dev")
+                                                             : std::string(fallback);
+    // ONE CONCEPT, ONE NAME (design 2026-12-28 §2.8): `debug` is another
+    // spelling of the built-in `dev`, whose products it names; a project that
+    // states a `[profile.debug]` of its own has a profile of that name.
+    if (name == "debug" && !m.profiles.contains(name)) name = "dev";
+    return name;
+}
+
+std::optional<std::string> profile_name_error(const mcpp::manifest::Manifest& m, std::string_view name) {
+    constexpr std::array<std::string_view, 3> kBuiltIn{"dev", "release", "dist"};
+    if (std::ranges::find(kBuiltIn, name) != kBuiltIn.end()) return std::nullopt;
+    if (!m.profiles.contains(std::string(name))) {
+        std::string known;
+        std::string_view near;
+        std::size_t distance = 3;   // of two edits at most: a word further away is another word
+        const auto consider = [&](std::string_view candidate) {
+            known += std::format("{}{}", known.empty() ? "" : ", ", candidate);
+            if (const auto d = edit_distance(name, candidate); d < distance) { distance = d; near = candidate; }
+        };
+        for (auto const b : kBuiltIn) consider(b);
+        for (auto const& [n, _] : m.profiles)
+            if (std::ranges::find(kBuiltIn, n) == kBuiltIn.end()) consider(n);
+        return std::format("no profile is named `{}`{}\n"
+                           "       profiles of this project: {}\n"
+                           "       a profile of its own is stated as [profile.{}] in mcpp.toml",
+                           name, near.empty() ? std::string{} : std::format("; did you mean `{}`?", near), known, name);
+    }
+    // The name is a directory of `target/<target>/` on every system.
+    const bool plain = !name.empty() && name.front() != '.' && name.back() != '.'
+        && std::ranges::all_of(name, [](char c) {
+               return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+                   || c == '-' || c == '_' || c == '.';
+           });
+    if (plain) return std::nullopt;
+    return std::format("[profile.\"{}\"]: a profile's name names the directory of its products, and holds "
+                       "letters, digits, `-`, `_` and `.` only", name);
 }
 
 std::string profile_override_from_flags(std::string_view profileOption,

@@ -33,6 +33,7 @@ import mcpp.pack.stage_tree;   // where `${mcpp.stage_dir}` points, and its mani
 import mcpp.build.build_program;
 import mcpp.build.backend;      // BuildOptions for the tool sub-build
 import mcpp.build.ninja;        // make_ninja_backend — driving that sub-build
+import mcpp.build.reproducibility;
 import mcpp.provider;
 import mcpp.provider.select;
 import mcpp.provider.runtime_selection;
@@ -604,7 +605,28 @@ std::expected<void, std::string> phase0_manifest_and_workspace(PrepareState& sta
             state.root->string(), state.m->package.name, state.root->string()));
     }
 
+    // THE LEVEL OF THE BUILD (`[build] reproducibility`, design 2026-12-28
+    // §2.6). The strict level is the switches that exist, together: the
+    // recorded resolution, the ecosystem's sources, warnings that are errors.
+    // The command line's is applied before the workspace is read, whose
+    // statements it judges; the project's and the machine's with the root.
+    const auto settle_level = [&](const mcpp::manifest::Manifest& root) -> std::expected<void, std::string> {
+        namespace rp = mcpp::build::reproducibility;
+        const auto level = rp::choose(root);
+        if (!level) return std::unexpected(level.error());
+        state.reproducibility = *level;
+        if (*level != rp::Level::Strict) return {};
+        state.overrides.strict = true;
+        mcpp::invocation::set("MCPP_LOCKED", "1");
+        mcpp::invocation::set("MCPP_MANAGED_ONLY", "1");
+        return {};
+    };
+    if (auto r = settle_level({}); !r) return std::unexpected(r.error());
+
     if (auto r = step0_workspace_handling(state); !r) return std::unexpected(r.error());
+
+    if (!state.overrides.preloaded_manifest)
+        if (auto r = settle_level(*state.m); !r) return std::unexpected(r.error());
 
     // The project's tier of the wait limit (`[build] lock_wait`), for every
     // wait from here on. It is the build's root's, as every configuration key

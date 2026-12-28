@@ -79,9 +79,11 @@ void source(std::string_view verb, std::string_view message, std::string_view ta
 // `descriptor` annotates the profile's actual effect (e.g. "optimized",
 // "unoptimized + debuginfo"). Empty = print the profile name alone; callers
 // that never resolved the profile knobs must not invent one. `detail` follows
-// the time: how the time was spent, when the caller knows it.
+// the time: how the time was spent, when the caller knows it. `where` names
+// what was built, by its product path.
 void finished(std::string_view profile, std::chrono::milliseconds elapsed,
-              std::string_view descriptor = {}, std::string_view detail = {});
+              std::string_view descriptor = {}, std::string_view detail = {},
+              std::string_view where = {});
 
 // "warning:" / "error:" prefix lines (yellow / red).
 void warning(std::string_view message);
@@ -844,7 +846,7 @@ void source(std::string_view verb, std::string_view message, std::string_view ta
 }
 
 void finished(std::string_view profile, std::chrono::milliseconds elapsed,
-              std::string_view descriptor, std::string_view detail) {
+              std::string_view descriptor, std::string_view detail, std::string_view where) {
     if (g_quiet) return;
     init();
     // `[optimized]` used to be hardcoded here alongside a hardcoded "release"
@@ -855,6 +857,7 @@ void finished(std::string_view profile, std::chrono::milliseconds elapsed,
     auto msg = descriptor.empty()
         ? std::format("{} in {}", profile, format_duration(elapsed))
         : std::format("{} [{}] in {}", profile, descriptor, format_duration(elapsed));
+    if (!where.empty()) msg += std::format(" → {}", where);
     if (!detail.empty()) msg += std::format(" · {}", detail);
     std::lock_guard line(line_mutex());
     // The summary is separated from the steps above it by one blank line

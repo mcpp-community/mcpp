@@ -52,6 +52,7 @@ import mcpp.pack.stage_tree;   // where `${mcpp.stage_dir}` points, and its mani
 import mcpp.build.build_program;
 import mcpp.build.backend;      // BuildOptions for the tool sub-build
 import mcpp.build.ninja;        // make_ninja_backend — driving that sub-build
+import mcpp.build.reproducibility;
 import mcpp.config;
 import mcpp.provider;
 import mcpp.provider.select;
@@ -327,6 +328,7 @@ static std::expected<void, std::string> step1_define_early_toolchain_closures(Pr
         // [build].default-profile = "release" (mcpp's own mcpp.toml does this,
         // so the released binary stays -O2).
         pname = resolve_profile_name(*state.m, state.overrides.profile, state.overrides.profile_fallback);
+        if (auto why = profile_name_error(*state.m, pname)) return std::unexpected(*why);
         mcpp::manifest::Profile pr;
         if (pname == "dev" || pname == "debug") { pr.optLevel = "0"; pr.debug = true; }
         else if (pname == "dist")               { pr.optLevel = "3"; pr.strip = true; }
@@ -384,7 +386,10 @@ static std::expected<void, std::string> step1_define_early_toolchain_closures(Pr
         // are one configuration, so switching between them compiles nothing
         // again (before 2026.11.8.1 a release test was a configuration of its
         // own, and compiled the whole graph again).
-        state.m->buildConfig.trimPaths = pr.trimPathsDeclared ? pr.trimPaths : shipping;
+        // The strict level trims them under every profile: a product that
+        // carries where it was built is not the same product elsewhere.
+        const bool strict = state.reproducibility == mcpp::build::reproducibility::Level::Strict;
+        state.m->buildConfig.trimPaths = pr.trimPathsDeclared ? pr.trimPaths : shipping || strict;
         // `bmi_cutoff` (mcpp#946 O2, SPEC-018): a GCC BMI whose line maps alone
         // moved is kept, unless the profile or the environment states `exact`.
         // The environment is the override of one run.

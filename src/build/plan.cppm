@@ -670,7 +670,20 @@ struct BuildPlan {
     std::string                     dialectFlags;
 
     std::filesystem::path           projectRoot;      // where mcpp.toml lives
-    std::filesystem::path           outputDir;        // target/<triple>/<lineage>/
+    std::filesystem::path           outputDir;        // target/.build/<key>/ (mcpp.build.target_layout)
+    // WHERE THE PRODUCTS ARE PLACED (mcpp.build.products, design 2026-12-28
+    // §2.4): `target/<target>/<profile>`, relative to the project's root, and
+    // the directories the build programs stated (`mcpp::place_products`), each
+    // for one product directory. Empty for a plan whose products are read
+    // where they are built: a host tool's, the build programs' graph, a plan
+    // in a directory of its own.
+    struct ProductPlace {
+        std::filesystem::path from;   // a product directory, relative to outputDir
+        std::filesystem::path to;     // relative to the project's root
+        std::string           by;     // the package whose build program stated it
+    };
+    std::filesystem::path           productRoot;
+    std::vector<ProductPlace>       productPlaces;
     // The engine the graph's commands run: the directory's link to this
     // engine (mcpp.build.graph_engine); empty, this engine's own path.
     std::filesystem::path           engine;

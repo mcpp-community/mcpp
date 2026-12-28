@@ -376,6 +376,7 @@ import mcpp.build.hermetic;
 import mcpp.build.runtime_validation;
 import mcpp.runtime.elf;
 import mcpp.build.seal;
+import mcpp.build.products;
 import mcpp.build.elf_exports;
 import mcpp.build.compile_commands;
 import mcpp.build.cmdlimits;
@@ -5283,7 +5284,12 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     mcpp::build::progress::Attribution attribution;
     std::vector<std::filesystem::path> placed;
     auto manifest = emit_ninja_string(plan, &placements, &attribution, &placed);
-    if (!opts.dryRun) sweep_stale_placements(plan.outputDir, placed, plan.state_dir());
+    if (!opts.dryRun) {
+        sweep_stale_placements(plan.outputDir, placed, plan.state_dir());
+        // What this graph makes and where its products go (mcpp.build.products).
+        if (auto declared = mcpp::build::products::declare(plan, manifest); !declared)
+            return std::unexpected(BuildError{declared.error(), {}});
+    }
     stage("emit-ninja");
     // The step record, beside build.ninja like the other files the fast path
     // reads (build progress design 2026-09-29, §6.3).

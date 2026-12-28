@@ -50,6 +50,7 @@ import mcpp.build.build_program;
 import mcpp.build.resources;    // #365 Windows resources: synthesise / scan / find rc
 import mcpp.build.backend;      // BuildOptions for the tool sub-build
 import mcpp.build.ninja;        // make_ninja_backend — driving that sub-build
+import mcpp.build.reproducibility;
 import mcpp.lockfile;
 import mcpp.config;
 import mcpp.provider;
@@ -512,16 +513,20 @@ std::expected<void, std::string> step13_lockfile(PrepareState& state, BuildConte
             if (mcpp::invocation::get("MCPP_LOCKED").value_or("") == "1") {
                 // A lock that is not there is not one that differs: read as an
                 // empty lock it named every package as drift (mcpp#891).
+                // What asked for it, and what lifts it for one run.
+                struct { std::string_view stated = "--locked", lifted = "without --locked"; } locked;
+                if (state.reproducibility == mcpp::build::reproducibility::Level::Strict)
+                    locked = {"reproducibility = \"strict\"", "with --reproducibility default"};
                 auto read = mcpp::pm::load_existing(lockPath);
                 if (!read)
                     return std::unexpected(std::format(
-                        "--locked was given and mcpp.lock cannot be read: {}", read.error().message));
+                        "{} was given and mcpp.lock cannot be read: {}", locked.stated, read.error().message));
                 if (!*read)
                     return std::unexpected(std::format(
-                        "--locked was given and there is no mcpp.lock at {}\n"
-                        "       help: run the same command without --locked once to record "
+                        "{} was given and there is no mcpp.lock at {}\n"
+                        "       help: run the same command {} once to record "
                         "this resolution, then commit mcpp.lock",
-                        lockPath.string()));
+                        locked.stated, lockPath.string(), locked.lifted));
                 const auto& prior = *read;
                 auto key = [](const mcpp::lockfile::LockedPackage& p) {
                     const std::string sn = mcpp::pm::short_name(p);
@@ -549,11 +554,11 @@ std::expected<void, std::string> step13_lockfile(PrepareState& state, BuildConte
                     for (auto const& [k, v] : was)
                         if (!now.contains(k)) drift.push_back(k + " " + v + " (no longer resolved)");
                 if (!drift.empty()) {
-                    std::string msg = "--locked was given and this resolution "
-                                      "differs from mcpp.lock:";
+                    std::string msg = std::format("{} was given and this resolution differs from mcpp.lock:",
+                                                  locked.stated);
                     for (auto const& d : drift) msg += "\n         " + d;
-                    msg += "\n       Re-run without --locked to update the lock, "
-                           "or pin the dependency that moved.";
+                    msg += std::format("\n       Re-run {} to update the lock, "
+                                       "or pin the dependency that moved.", locked.lifted);
                     return std::unexpected(msg);
                 }
             }

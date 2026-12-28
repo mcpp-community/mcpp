@@ -279,7 +279,7 @@ build_extra_android_legs(const std::string& targetName,
             return 1;
         }
         mcpp::build::populate_dependency_cache(c);
-        return 0;
+        return mcpp::build::place_products(c) ? 0 : 1;
     });
     if (mcpp::build::legs::first_failure(built) != 0) return std::nullopt;
     for (auto& planned_leg : planned->legs) {
@@ -1845,6 +1845,12 @@ PackOutcome run_pack(PackRun run) {
             continue;
         }
         mcpp::build::populate_dependency_cache(*g.ctx);
+        if (!mcpp::build::place_products(*g.ctx)) {
+            g.rc = 1;
+            everyGroupBuilt = false;
+            if (!run.several) return PackOutcome{1};
+            continue;
+        }
         if (run.reporting)
             mcpp::build::progress::finished(
                 g.ctx->profile, mcpp::build::profile_descriptor(g.ctx->plan.manifest.buildConfig));

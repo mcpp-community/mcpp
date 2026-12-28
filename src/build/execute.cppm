@@ -45,6 +45,9 @@ import mcpplibs.os.process;      // the identity of this invocation (its protoco
 import mcpplibs.os.fs;           // the budget's slot locks (SPEC-017 O11)
 import mcpplibs.os.machine;      // the machine a run records (SPEC-017 P12.4)
 import mcpp.build.record;        // the run's builds (SPEC-017 B4 `builds.ndjson`)
+import mcpp.build.products;    // the products of a build, placed (design 2026-12-28 §2.4)
+import mcpp.build.reproducibility;
+import mcpp.build.target_layout;
 import mcpp.build.result;      // the result record and the event stream (design 2026-10-26 §5)
 import mcpp.wire;              // the mcpp.launch envelope
 import mcpp.build.cxx_runtime; // the island, verified after the link (design 2026-10-26 §6.3)
@@ -2179,6 +2182,38 @@ void finish_record(mcpp::build::result::Record& r, bool ok, std::string_view fai
     }
 }
 
+// THE END OF A BUILD THAT SUCCEEDED: its products are placed under the paths
+// people name (mcpp.build.products), the record says where, and `Finished`
+// names them. A product that cannot be placed -- a program still running on
+// Windows -- fails the build, whose product paths would otherwise show an
+// earlier one.
+bool finish_with_products(mcpp::build::result::Record& r, std::vector<mcpp::build::result::Artifact> artifacts) {
+    const auto state = r.planDir.empty() ? r.outputDir : r.planDir;
+    if (auto placed = mcpp::build::products::publish(r.projectRoot, r.outputDir, state); !placed) {
+        mcpp::ui::error(placed.error());
+        finish_record(r, false, placed.error(), {});
+        return false;
+    }
+    const mcpp::build::products::Paths paths(r.outputDir, state);
+    std::vector<std::filesystem::path> named;
+    for (auto& a : artifacts) {
+        a.productPath = paths.of(a.path);
+        if (!a.productPath.empty() && a.kind != "test") named.push_back(a.productPath);
+    }
+    mcpp::build::progress::note_products(named);
+    finish_record(r, true, {}, std::move(artifacts));
+    return true;
+}
+
+// How a program is named to the reader who asked to run it: its product path,
+// or the file itself where it was not placed.
+std::string shown_program(const std::filesystem::path& project, const std::filesystem::path& outputDir,
+                          const std::filesystem::path& stateDir, const std::filesystem::path& exe,
+                          const mcpp::ui::PathContext& ctx) {
+    const auto placed = mcpp::build::products::Paths(outputDir, stateDir).of(exe);
+    return mcpp::ui::shorten_path(placed.empty() ? exe : (project / placed).make_preferred(), ctx);
+}
+
 // A fast path replays the graph the record's full build planned, so the
 // artifacts are that build's; the record is restated with this run's status.
 struct FastRecord {
@@ -2214,9 +2249,12 @@ FastRecord fast_path_begin(const std::filesystem::path& projectRoot,
         {"target", nlohmann::json::parse(f.record.target, nullptr, false)}}}});
     return f;
 }
-void fast_path_end(FastRecord& f, bool ok) {
-    finish_record(f.record, ok, ok ? std::string_view{} : std::string_view(failed_output()),
-                  ok ? std::move(f.artifacts) : std::vector<mcpp::build::result::Artifact>{});
+// Whether the products were placed; true for a build that failed, whose status
+// the caller has.
+bool fast_path_end(FastRecord& f, bool ok) {
+    if (ok) return finish_with_products(f.record, std::move(f.artifacts));
+    finish_record(f.record, false, failed_output(), {});
+    return true;
 }
 
 // THE C++ ISLAND, VERIFIED ON WHAT THE LINK PRODUCED (design 2026-10-26
@@ -2493,7 +2531,7 @@ export int run_build_plan(BuildContext& ctx, bool no_cache,
         finish_record(record, false, {}, {});
         return 1;
     }
-    finish_record(record, true, {}, result_artifacts(ctx));
+    if (!finish_with_products(record, result_artifacts(ctx))) return 1;
 
     // The descriptor reads the level the compile realised, from the one
     // function `compute_flags` spells it from (#694), and from the plan's
@@ -2995,6 +3033,9 @@ struct FastPathIdentity {
     // tier of the wait limit (SPEC-011 §2), which a replay states before its
     // locks as the full path states it before its own.
     std::string lockWait;
+    // `reproducibility = "strict"`, by whichever tier: an assertion about the
+    // resolution and its sources, which only the full path checks.
+    bool strict = false;
 };
 
 std::optional<FastPathIdentity>
@@ -3025,6 +3066,11 @@ fast_path_identity(const std::filesystem::path& projectRoot,
         !m->testFiles.empty() || std::ranges::any_of(m->conditionalConfigs,
                                                      [](auto const& cc) { return !cc.testFiles.empty(); }),
         m->buildConfig.lockWait,
+        // A word that names no level is refused there too.
+        [&] {
+            const auto level = mcpp::build::reproducibility::choose(*m);
+            return !level || *level == mcpp::build::reproducibility::Level::Strict;
+        }(),
     };
 }
 
@@ -3440,6 +3486,7 @@ export std::optional<int> try_fast_build(const std::filesystem::path& projectRoo
         return fast_path_declined("build", "the caller denied write-project");
     auto want = fast_path_identity(projectRoot);
     if (!want) return fast_path_declined("build", "the manifest or the request could not be read");
+    if (want->strict) return fast_path_declined("build", "reproducibility = \"strict\" asks for the inputs to be checked");
 
     // #496. A project with build hooks always takes the full path. The fast
     // path is defined as "skip preparation", and `build_start` is specified to
@@ -3520,7 +3567,7 @@ export std::optional<int> try_fast_build(const std::filesystem::path& projectRoo
     if (!mcpp::build::runtime_validation::artifact_snapshot_unchanged(
             validatedBefore))
         return fast_path_declined("build", "ninja relinked an artifact, whose closure the full path validates"); // relinked: full path reconstructs + validates closure
-    fast_path_end(record, true);
+    if (!fast_path_end(record, true)) return 1;
     if (programs)
         for (auto const& [name, exe] : match->runTargets)
             programs->emplace_back(name, (std::filesystem::path(outputDir) / exe).lexically_normal().string());
@@ -3577,6 +3624,8 @@ export std::optional<int> try_fast_workspace_build(
     for (auto const& g : groups) {
         auto want = fast_path_identity(wsRoot / g.front());
         if (!want) return fast_path_declined("workspace", "a member's manifest could not be read");
+        if (want->strict)
+            return fast_path_declined("workspace", "reproducibility = \"strict\" asks for the inputs to be checked");
         for (auto const& mp : g) {
             auto w = mp == g.front() ? want : fast_path_identity(wsRoot / mp);
             if (!w) return fast_path_declined("workspace", "a member's manifest could not be read");
@@ -3639,7 +3688,7 @@ export std::optional<int> try_fast_workspace_build(
         }
         if (!mcpp::build::runtime_validation::artifact_snapshot_unchanged(r.validated))
             return fast_path_declined("workspace", "ninja relinked an artifact, whose closure the full path validates");
-        fast_path_end(record, true);
+        if (!fast_path_end(record, true)) return 1;
         mcpp::build::progress::note_sources(r.stateDir);
     }
     // The groups share the profile, and so its descriptor.
@@ -3788,6 +3837,7 @@ std::optional<int> try_fast_run(const std::filesystem::path& projectRoot,
         return fast_path_declined("run", "the caller denied write-project");
     auto want = fast_path_identity(projectRoot);
     if (!want) return fast_path_declined("run", "the manifest or the request could not be read");
+    if (want->strict) return fast_path_declined("run", "reproducibility = \"strict\" asks for the inputs to be checked");
 
     // THE precondition of this whole function: it exec's the cached
     // artifact itself, so it is only ever valid when that artifact is for THIS
@@ -3895,7 +3945,7 @@ std::optional<int> try_fast_run(const std::filesystem::path& projectRoot,
     if (!mcpp::build::runtime_validation::artifact_snapshot_unchanged(
             validatedBefore))
         return fast_path_declined("run", "ninja relinked an artifact, whose closure the full path validates"); // never execute an artifact not validated for this binding
-    fast_path_end(record, true);
+    if (!fast_path_end(record, true)) return 1;
     buildLock->clear();
 
     // The cache records the program's path with `/`; the full path spells it
@@ -3932,7 +3982,7 @@ std::optional<int> try_fast_run(const std::filesystem::path& projectRoot,
         if (!described) return fast_path_declined("run", described.error());
         yield_terminal();
         mcpp::ui::status("Running",
-            std::format("`{}`", mcpp::ui::shorten_path(exe, pathCtx)));
+            std::format("`{}`", shown_program(projectRoot, outputDir, admitted->stateDir, exe, pathCtx)));
         run_separator();
         mcpp::wire::Envelope env{.kind = "mcpp.launch",
                                  .effects = {mcpp::wire::Effect::ReadProject,
@@ -3946,7 +3996,7 @@ std::optional<int> try_fast_run(const std::filesystem::path& projectRoot,
 
     yield_terminal();
     mcpp::ui::status("Running",
-        std::format("`{}`", mcpp::ui::shorten_path(exe, pathCtx)));
+        std::format("`{}`", shown_program(projectRoot, outputDir, admitted->stateDir, exe, pathCtx)));
     run_separator();
     std::vector<std::string> argv;
     argv.push_back(exe.string());
@@ -4178,13 +4228,13 @@ int run_artifact_via_runner(mcpp::build::BuildContext& ctx,
             verb[0] = static_cast<char>(std::toupper(verb[0]));
         yield_terminal();
         mcpp::ui::status(verb, std::format("`{} … {}`", choice.tmpl.front(),
-                                           mcpp::ui::shorten_path(exe, pathCtx)));
+            shown_program(ctx.projectRoot, ctx.outputDir, ctx.plan.state_dir(), exe, pathCtx)));
     } else {
         argv.push_back(exe.string());
         for (auto& a : passthrough) argv.push_back(a);
         yield_terminal();
-        mcpp::ui::status("Running",
-            std::format("`{}`", mcpp::ui::shorten_path(exe, pathCtx)));
+        mcpp::ui::status("Running", std::format("`{}`",
+            shown_program(ctx.projectRoot, ctx.outputDir, ctx.plan.state_dir(), exe, pathCtx)));
     }
     std::optional<std::filesystem::path> runClosure;
     if (!host.prefix.empty()) {
@@ -5640,6 +5690,10 @@ static void test_bulk(TestBuild& tb, const TestOptions& testOpts, Keep&& keep) {
         auto built = backend->build(ctx->plan, bulk);
         tb.bulkBuiltEverything = built.has_value();
         if (built) {
+            if (auto placed = mcpp::build::products::publish(ctx->projectRoot, ctx->outputDir, ctx->plan.state_dir());
+                !placed)
+                mcpp::diag::degraded("build/products", placed.error(),
+                                     "the product paths show an earlier build; the tests run the files of this one");
             tb.ninjaProgram = built->ninjaProgram;
             tb.ninjaEnvKey = built->runtimeEnvKey;
             tb.ninjaEnvValue = built->runtimeEnvValue;
@@ -8694,19 +8748,6 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
 }
 
 // `mcpp clean` driver.
-// The configuration directories below `target/`: `<triple>/<fingerprint>/`.
-std::vector<std::filesystem::path> configuration_dirs(const std::filesystem::path& target) {
-    std::vector<std::filesystem::path> out;
-    std::error_code ec;
-    for (std::filesystem::directory_iterator t(target, ec), end; !ec && t != end; t.increment(ec)) {
-        std::error_code fec;
-        if (t->path().filename().string().starts_with(".") || !t->is_directory(fec)) continue;
-        for (std::filesystem::directory_iterator f(t->path(), fec), fend; !fec && f != fend; f.increment(fec))
-            if (std::error_code dec; f->is_directory(dec)) out.push_back(f->path());
-    }
-    return out;
-}
-
 // A tree removed, its files' bytes summed by the same walk that removes them
 // (design 2026-12-06 §4.4): no second pass to say how much was freed. A link
 // is removed, never followed. The first failure stops the walk.
@@ -8745,12 +8786,20 @@ export int clean_project(bool wipe_bmi) {
     } else {
         // Each configuration's compiler runs are retired first (§10.3 D); one a
         // build holds keeps target/ as it is.
-        const auto configurations = configuration_dirs(target);
+        const auto configurations = mcpp::build::target_layout::configurations(target);
         for (const auto& dir : configurations)
             if (auto retired = mcpp::build::schedule::detach::retire_compiler_runs(dir); !retired) {
                 mcpp::ui::error(retired.error());
                 return 1;
             }
+        // What a build program's `place_products` placed outside target/; the
+        // record of it lies inside.
+        const auto outside = mcpp::build::products::remove_placed(*root);
+        for (auto const& file : outside.kept)
+            mcpp::ui::note(std::format("{} was changed since it was placed, and is kept", file.generic_string()));
+        if (outside.files)
+            mcpp::ui::status("Removed", std::format("{} product{} placed outside target/", outside.files,
+                                                    outside.files == 1 ? "" : "s"));
         auto removed = remove_counted(target);
         if (!removed) {
             mcpp::ui::error(removed.error());
@@ -8775,30 +8824,27 @@ export int clean_project(bool wipe_bmi) {
 
 // `mcpp clean --stale` driver (#565).
 //
-// Every build lands in target/<triple>/<fingerprint>/, and a changed
-// fingerprint opens a fresh directory while the old one is never touched
-// again. "Current" is what target/.build_cache records: one entry per
-// (target, profile) built recently, which is the set the fast paths and
-// `mcpp run` still resolve to. Every other directory under a recorded
-// target/<triple>/ is a leftover from a configuration that no longer exists
-// and can go without forcing a rebuild of anything that does.
+// Every configuration builds in `target/.build/<key>/`, and a changed key opens
+// a fresh directory while the old one is never touched again. "Current" is what
+// target/.build_cache records: one entry per (target, profile) built recently,
+// which is the set the fast paths and `mcpp run` still resolve to. Every other
+// configuration's directory is a leftover from a configuration that no longer
+// exists and can go without forcing a rebuild of anything that does. The
+// products placed under `target/<target>/<profile>/` stay.
 //
 // Three deliberate limits, each erring toward deleting a directory that a
 // rebuild can recreate rather than one that cannot:
-//   * Entries are matched by (triple directory, fingerprint), not by the
-//     absolute path the record stores, so a moved checkout is not read as
-//     "everything is stale".
-//   * Only triple directories named by the record are visited. Anything else
-//     under target/ (`dist/` from `mcpp pack`, whatever a later release adds)
-//     is not a fingerprint directory and is left alone — as is a triple whose
-//     entry has been evicted from the record; that one stays until it is
-//     built again. Eviction *within* a live triple is not covered by that,
-//     though: the record is an 8-entry LRU (`kBuildCacheMaxEntries`), so a
-//     project built across more (target, profile) pairs than that loses its
-//     oldest entries while their triple stays current through a sibling. Such
-//     a directory reads as unrecorded, and the age guard below is what decides
-//     it — which is the intended answer, one rebuild of a configuration that
-//     has not been built inside the window.
+//   * Entries are matched by the configuration's key, not by the absolute path
+//     the record stores, so a moved checkout is not read as "everything is
+//     stale".
+//   * Only configurations' directories are visited
+//     (mcpp.build.target_layout), those an earlier mcpp kept at
+//     `target/<target>/<key>` included. The record is an 8-entry LRU
+//     (`kBuildCacheMaxEntries`), so a project built across more (target,
+//     profile) pairs than that loses its oldest entries. Such a directory reads
+//     as unrecorded, and the age guard below is what decides it — which is the
+//     intended answer, one rebuild of a configuration that has not been built
+//     inside the window.
 //   * The record keys on (target, profile) while the fingerprint also folds in
 //     features; a `--no-cache` build writes no entry at all; and `mcpp test`
 //     builds through run_tests, which never writes one. So an unrecorded
@@ -8838,8 +8884,8 @@ std::set<std::string> instances_named(std::span<const std::filesystem::path> lis
 }
 
 // A PLAN WITH A DIRECTORY OF ITS OWN: `plans/<key>` of a configuration, and
-// whether a recorded build names it. The configuration is told by the last two
-// names of the recorded path, so a checkout that was moved keeps its plans.
+// whether a recorded build names it. The configuration is told by its key, the
+// last name of the recorded path, so a checkout that was moved keeps its plans.
 struct PlanDir {
     std::filesystem::path dir;
     std::string           name;      // `plans/<key>`
@@ -8848,7 +8894,6 @@ struct PlanDir {
 };
 std::vector<PlanDir> plan_dirs(const std::filesystem::path& fpDir, const std::vector<BuildCacheEntry>& records) {
     namespace fs = std::filesystem;
-    const auto configuration = [](const fs::path& dir) { return dir.parent_path().filename() / dir.filename(); };
     std::vector<PlanDir> out;
     std::error_code ec;
     for (fs::directory_iterator p(fpDir / "plans", ec), end; p != end; p.increment(ec)) {
@@ -8859,7 +8904,7 @@ std::vector<PlanDir> plan_dirs(const std::filesystem::path& fpDir, const std::ve
         if (pec) used = fs::last_write_time(plan.dir, pec);
         if (!pec) plan.age = std::chrono::duration_cast<std::chrono::seconds>(fs::file_time_type::clock::now() - used).count();
         plan.recorded = std::ranges::any_of(records, [&](const BuildCacheEntry& e) {
-            return e.planState == plan.name && configuration(e.outputDir) == configuration(fpDir);
+            return e.planState == plan.name && fs::path(e.outputDir).filename() == fpDir.filename();
         });
         out.push_back(std::move(plan));
     }
@@ -8918,23 +8963,19 @@ export int clean_report() {
                  "total");
     const auto records = read_build_cache(*root);
     std::error_code ec;
-    for (fs::directory_iterator t(target, ec), end; t != end; t.increment(ec)) {
-        const auto triple = t->path().filename().string();
-        std::error_code fec;
-        if (triple.starts_with(".") || !t->is_directory(fec)) continue;
-        for (fs::directory_iterator f(t->path(), fec), fend; f != fend; f.increment(fec)) {
-            if (!f->is_directory()) continue;
-            const auto debug = split_debug(f->path() / "obj");
-            const auto obj = dir_size(f->path() / "obj") - debug;
-            const auto bmi = dir_size(f->path() / "gcm.cache") + dir_size(f->path() / "pcm.cache");
-            const auto bin = dir_size(f->path() / "bin");
-            const auto all = dir_size(f->path());
-            total += all;
-            std::println("{:<44} {:>10} {:>10} {:>10} {:>10} {:>10}",
-                         triple + "/" + f->path().filename().string(), human_bytes(obj),
-                         human_bytes(debug), human_bytes(bmi), human_bytes(bin), human_bytes(all));
-            report_instances(f->path(), records);
-        }
+    for (auto const& dir : mcpp::build::target_layout::configurations(target)) {
+        const auto debug = split_debug(dir / "obj");
+        const auto obj = dir_size(dir / "obj") - debug;
+        const auto bmi = dir_size(dir / "gcm.cache") + dir_size(dir / "pcm.cache");
+        const auto bin = dir_size(dir / "bin");
+        const auto all = dir_size(dir);
+        total += all;
+        // What it was last built for, and the key that names it.
+        const auto of = mcpp::build::products::built_for(dir);
+        std::println("{:<44} {:>10} {:>10} {:>10} {:>10} {:>10}",
+                     (of.empty() ? std::string{} : of + " ") + dir.filename().string(), human_bytes(obj),
+                     human_bytes(debug), human_bytes(bmi), human_bytes(bin), human_bytes(all));
+        report_instances(dir, records);
     }
     const auto bm = target / ".build-mcpp";
     std::println("");
@@ -9009,13 +9050,8 @@ void keep_target_budget(const std::filesystem::path& root) {
     const auto now = tree_bytes(root / "target");
     if (now <= *budget) return;
     std::vector<std::pair<std::uintmax_t, std::string>> dirs;
-    for (fs::directory_iterator t(root / "target", ec), end; t != end; t.increment(ec)) {
-        if (!t->is_directory() || t->path().filename().string().starts_with(".")) continue;
-        std::error_code fec;
-        for (fs::directory_iterator f(t->path(), fec), fend; f != fend; f.increment(fec))
-            if (f->is_directory())
-                dirs.emplace_back(tree_bytes(f->path()), f->path().lexically_relative(root).generic_string());
-    }
+    for (auto const& dir : mcpp::build::target_layout::configurations(root / "target"))
+        dirs.emplace_back(tree_bytes(dir), dir.lexically_relative(root).generic_string());
     std::ranges::sort(dirs, std::greater{});
     std::string largest;
     for (std::size_t i = 0; i < dirs.size() && i < 3; ++i)
@@ -9025,6 +9061,56 @@ void keep_target_budget(const std::filesystem::path& root) {
         mcpp::bmi_cache::human_bytes(now), mcpp::bmi_cache::human_bytes(*budget), largest));
 }
 
+// ONE CONFIGURATION FOR EACH TARGET AND PROFILE (design 2026-12-28 §2.7): the
+// configurations the product paths show stay, those the last build of each
+// target and profile used, and every other one goes. `mcpp clean
+// --keep-latest` applies it once; the relaxed level applies it after each
+// build, to the directories a build declared for a target and profile. One a
+// build holds is left as it is, and said.
+export int keep_latest(const std::filesystem::path& root, bool afterBuild) {
+    namespace fs = std::filesystem;
+    const auto shown = mcpp::build::products::shown(root);
+    if (shown.empty()) {
+        if (!afterBuild) mcpp::ui::status("Removed", "nothing: no build of this project has placed its products");
+        return 0;
+    }
+    std::size_t removed = 0, held = 0;
+    std::uintmax_t bytes = 0;
+    for (auto const& dir : mcpp::build::target_layout::configurations(root / "target")) {
+        if (shown.contains(dir.filename().string())) continue;
+        if (afterBuild && mcpp::build::products::built_for(dir).empty()) continue;
+        const auto name = dir.lexically_relative(root).generic_string();
+        auto alone = mcpp::home::FileLock::try_acquire(dir, dirlock::kLockName);
+        if (!alone) {
+            ++held;
+            mcpp::ui::note(std::format("{} is kept: a build holds it", name));
+            continue;
+        }
+        if (auto retired = mcpp::build::schedule::detach::retire_compiler_runs(dir); !retired) {
+            mcpp::ui::error(retired.error());
+            return 1;
+        }
+        const auto size = mcpp::bmi_cache::dir_size(dir);
+        alone.reset();   // Windows removes no file that is open
+        std::error_code ec;
+        fs::remove_all(dir, ec);
+        if (ec) {
+            mcpp::ui::error(std::format("cannot remove {}: {}", name, ec.message()));
+            return 1;
+        }
+        bytes += size;
+        ++removed;
+    }
+    if (removed)
+        mcpp::ui::status(afterBuild ? "Swept" : "Removed", std::format(
+            "{} build director{} ({}); the last build of each target and profile is kept{}", removed,
+            removed == 1 ? "y" : "ies", mcpp::bmi_cache::human_bytes(bytes),
+            afterBuild ? " (reproducibility = \"relaxed\")" : ""));
+    else if (!afterBuild && !held)
+        mcpp::ui::status("Removed", "nothing: only the last build of each target and profile is there");
+    return 0;
+}
+
 export void sweep_after_build() {
     namespace fs = std::filesystem;
     const std::int64_t days = configured_keep_days();
@@ -9032,6 +9118,10 @@ export void sweep_after_build() {
     auto root = mcpp::project::find_manifest_root(fs::current_path());
     if (!root) return;
     if (auto ws = mcpp::project::find_workspace_root(*root); !ws.empty()) root = ws;
+    if (auto effective = mcpp::project::load_effective_manifest(*root);
+        effective && mcpp::build::reproducibility::choose(effective->manifest)
+                         == mcpp::build::reproducibility::Level::Relaxed)
+        (void)keep_latest(*root, /*afterBuild=*/true);
     keep_target_budget(*root);
     if (days <= 0) return;
     const auto stamp = *root / "target" / ".mcpp-swept";
@@ -9048,11 +9138,8 @@ export void sweep_after_build() {
     auto mark = [](const fs::path& list) {
         for (auto const& record : mcpp::build::uses_of(list, "cache")) mcpp::home::mark_used(record);
     };
-    for (fs::recursive_directory_iterator it(*root / "target", ec), end; it != end; it.increment(ec)) {
-        if (it.depth() >= 1) it.disable_recursion_pending();
-        if (it.depth() != 1 || !it->is_directory(ec)) continue;
-        for (auto const& list : uses_lists(it->path())) mark(list);
-    }
+    for (auto const& dir : mcpp::build::target_layout::configurations(*root / "target"))
+        for (auto const& list : uses_lists(dir)) mark(list);
 }
 
 struct SweepCount {
@@ -9151,22 +9238,17 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
     }
     const fs::path target = *root / "target";
 
-    // Triple directory -> the fingerprints recorded under it. One container
-    // answers both questions the walk asks: whether to descend into a triple at
-    // all, and whether a directory inside it is current.
-    std::map<std::string, std::set<std::string>> current;
+    // The keys of the configurations a recorded build names.
+    std::set<std::string> current;
     const auto records = read_build_cache(*root);
     for (const auto& e : records) {
-        const fs::path out(e.outputDir);
-        const std::string triple = out.parent_path().filename().string();
-        if (triple.empty()) continue;
         // BOTH NAMES WHEN THEY DISAGREE. try_fast_build refuses an entry whose
         // `fingerprint` is not its outputDir's basename (its P1 check). Here the
         // safe reading of the same disagreement is to protect whichever
         // directory either name points at: only one of them can exist, and the
         // other costs nothing to name.
-        for (const std::string& fp : {e.fingerprint, out.filename().string()})
-            if (!fp.empty()) current[triple].insert(fp);
+        for (const std::string& fp : {e.fingerprint, fs::path(e.outputDir).filename().string()})
+            if (!fp.empty()) current.insert(fp);
     }
     if (current.empty()) {
         if (quiet) return 0;
@@ -9188,96 +9270,71 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
         std::erase_if(lists, [&](const fs::path& list) { return swept.contains(list.parent_path()); });
         return lists;
     };
-    std::error_code ec;
-    for (fs::directory_iterator tripleIt(target, ec), end; tripleIt != end; tripleIt.increment(ec)) {
-        std::error_code tec;
-        const std::string triple = tripleIt->path().filename().string();
-        const auto recorded = current.find(triple);
-        if (!tripleIt->is_directory(tec) || tec || recorded == current.end()) continue;
-        std::error_code iec;
-        for (fs::directory_iterator fpIt(tripleIt->path(), iec), fend; fpIt != fend; fpIt.increment(iec)) {
-            std::error_code fec;
-            if (!fpIt->is_directory(fec) || fec) continue;
-            const fs::path dir = fpIt->path();
-            const std::string fp = dir.filename().string();
-            if (recorded->second.contains(fp)) {
-                // A current configuration keeps its directory; the plans and
-                // package instances no build uses go. It is changed holding it
-                // alone (SPEC-011 §2 clause 9): one a build holds is left as it
-                // is, and the next sweep asks again.
-                const auto shown = std::format("target/{}/{}", triple, fp);
-                std::optional<mcpp::home::FileLock> alone;
-                if (!dryRun && !(alone = mcpp::home::FileLock::try_acquire(dir, dirlock::kLockName))) {
-                    line(std::format("kept    {}  (a build holds it)", shown));
-                    continue;
-                }
-                const auto plans = sweep_plans(dir, shown, dryRun, keepWithinSecs, records, swept, line);
-                const auto instances = sweep_instances(dir, shown, dryRun, keepWithinSecs,
-                                                       instances_named(live_lists(dir)), line);
-                for (auto const& count : {plans, instances}) {
-                    bytes += count.bytes;
-                    removed += count.removed;
-                    failed += count.failed;
-                }
+    for (auto const& dir : mcpp::build::target_layout::configurations(target)) {
+        std::error_code fec;
+        const auto shown = dir.lexically_relative(*root).generic_string();
+        if (current.contains(dir.filename().string())) {
+            // A current configuration keeps its directory; the plans and
+            // package instances no build uses go. It is changed holding it
+            // alone (SPEC-011 §2 clause 9): one a build holds is left as it
+            // is, and the next sweep asks again.
+            std::optional<mcpp::home::FileLock> alone;
+            if (!dryRun && !(alone = mcpp::home::FileLock::try_acquire(dir, dirlock::kLockName))) {
+                line(std::format("kept    {}  (a build holds it)", shown));
                 continue;
             }
-            const std::string shown = std::format("target/{}/{}", triple, fp);
-            // build.ninja is rewritten by every build; the directory's own
-            // mtime only moves when an entry is added or removed.
-            const auto stamp = dir / "build.ninja";
-            const auto written = fs::last_write_time(fs::exists(stamp, fec) ? stamp : dir, fec);
-            if (!fec) {
-                const auto age = std::chrono::duration_cast<std::chrono::seconds>(
-                    fs::file_time_type::clock::now() - written).count();
-                if (age < keepWithinSecs) {
-                    const std::string ago = age < 3600 ? std::format("{}m", std::max<std::int64_t>(age / 60, 1))
-                                          : age < 86400 ? std::format("{}h", age / 3600)
-                                                        : std::format("{}d", age / 86400);
-                    line(std::format("kept    {}  (not in the record, but written {} ago; see --older-than)", shown, ago));
-                    ++kept;
-                    continue;
-                }
+            const auto plans = sweep_plans(dir, shown, dryRun, keepWithinSecs, records, swept, line);
+            const auto instances = sweep_instances(dir, shown, dryRun, keepWithinSecs,
+                                                   instances_named(live_lists(dir)), line);
+            for (auto const& count : {plans, instances}) {
+                bytes += count.bytes;
+                removed += count.removed;
+                failed += count.failed;
             }
-            const auto size = mcpp::bmi_cache::dir_size(dir);
-            if (!dryRun)
-                if (auto retired = mcpp::build::schedule::detach::retire_compiler_runs(dir); !retired) {
-                    std::println(libc::stderr(), "error: {}", retired.error());
-                    ++failed;
-                    continue;
-                }
-            swept.insert(dir);
-            if (dryRun) {
-                line(std::format("would remove {}  ({})", shown, mcpp::bmi_cache::human_bytes(size)));
-            } else {
-                std::error_code rec;
-                fs::remove_all(dir, rec);
-                if (rec) {
-                    std::println(libc::stderr(), "error: cannot remove {}: {}", shown, rec.message());
-                    ++failed;
-                    continue;
-                }
-                line(std::format("removed {}  ({})", shown, mcpp::bmi_cache::human_bytes(size)));
+            continue;
+        }
+        // build.ninja is rewritten by every build; the directory's own
+        // mtime only moves when an entry is added or removed.
+        const auto stamp = dir / "build.ninja";
+        const auto written = fs::last_write_time(fs::exists(stamp, fec) ? stamp : dir, fec);
+        if (!fec) {
+            const auto age = std::chrono::duration_cast<std::chrono::seconds>(
+                fs::file_time_type::clock::now() - written).count();
+            if (age < keepWithinSecs) {
+                const std::string ago = age < 3600 ? std::format("{}m", std::max<std::int64_t>(age / 60, 1))
+                                      : age < 86400 ? std::format("{}h", age / 3600)
+                                                    : std::format("{}d", age / 86400);
+                line(std::format("kept    {}  (not in the record, but written {} ago; see --older-than)", shown, ago));
+                ++kept;
+                continue;
             }
-            bytes += size;
-            ++removed;
         }
-        if (iec) {
-            std::println(libc::stderr(), "error: cannot read {}: {}", tripleIt->path().string(), iec.message());
-            ++failed;
+        const auto size = mcpp::bmi_cache::dir_size(dir);
+        if (!dryRun)
+            if (auto retired = mcpp::build::schedule::detach::retire_compiler_runs(dir); !retired) {
+                std::println(libc::stderr(), "error: {}", retired.error());
+                ++failed;
+                continue;
+            }
+        swept.insert(dir);
+        if (dryRun) {
+            line(std::format("would remove {}  ({})", shown, mcpp::bmi_cache::human_bytes(size)));
+        } else {
+            std::error_code rec;
+            fs::remove_all(dir, rec);
+            if (rec) {
+                std::println(libc::stderr(), "error: cannot remove {}: {}", shown, rec.message());
+                ++failed;
+                continue;
+            }
+            line(std::format("removed {}  ({})", shown, mcpp::bmi_cache::human_bytes(size)));
         }
-    }
-    if (ec) {
-        std::println(libc::stderr(), "error: cannot read {}: {}", target.string(), ec.message());
-        return 1;
+        bytes += size;
+        ++removed;
     }
 
     // The members' own build directories from before the workspace was the
-    // unit of build: `<member>/target/<triple>/<16 hex digits>/`.
-    auto isFingerprint = [](const std::string& name) {
-        return name.size() == 16 && std::ranges::all_of(name, [](char c) {
-            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-        });
-    };
+    // unit of build: `<member>/target/<triple>/<key>/`.
     // Not the sweep after a build, which collects only by age; and never the
     // workspace's own directory, which a rooted workspace lists as `"."`.
     for (auto const& memberDir : memberDirs) {
@@ -9286,36 +9343,25 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
         if (fs::equivalent(memberDir, *root, mec)) continue;
         const auto memberTarget = memberDir / "target";
         if (!fs::is_directory(memberTarget, mec)) continue;
-        for (fs::directory_iterator tripleIt(memberTarget, mec), end; tripleIt != end;
-             tripleIt.increment(mec)) {
-            std::error_code tec;
-            if (!tripleIt->is_directory(tec) || tec) continue;
-            if (tripleIt->path().filename().string().starts_with(".")) continue;
-            for (fs::directory_iterator fpIt(tripleIt->path(), tec), fend; fpIt != fend;
-                 fpIt.increment(tec)) {
-                std::error_code fec;
-                if (!fpIt->is_directory(fec) || fec) continue;
-                if (!isFingerprint(fpIt->path().filename().string())) continue;
-                const auto dir = fpIt->path();
-                const std::string shown = dir.lexically_relative(*root).generic_string();
-                const auto size = mcpp::bmi_cache::dir_size(dir);
-                if (dryRun) {
-                    line(std::format("would remove {}  ({}; the workspace builds in {})", shown,
-                                 mcpp::bmi_cache::human_bytes(size), target.string()));
-                } else {
-                    std::error_code rec;
-                    fs::remove_all(dir, rec);
-                    if (rec) {
-                        std::println(libc::stderr(), "error: cannot remove {}: {}", shown, rec.message());
-                        ++failed;
-                        continue;
-                    }
-                    line(std::format("removed {}  ({}; the workspace builds in {})", shown,
-                                 mcpp::bmi_cache::human_bytes(size), target.string()));
+        for (auto const& dir : mcpp::build::target_layout::configurations(memberTarget)) {
+            const std::string shown = dir.lexically_relative(*root).generic_string();
+            const auto size = mcpp::bmi_cache::dir_size(dir);
+            if (dryRun) {
+                line(std::format("would remove {}  ({}; the workspace builds in {})", shown,
+                             mcpp::bmi_cache::human_bytes(size), target.string()));
+            } else {
+                std::error_code rec;
+                fs::remove_all(dir, rec);
+                if (rec) {
+                    std::println(libc::stderr(), "error: cannot remove {}: {}", shown, rec.message());
+                    ++failed;
+                    continue;
                 }
-                bytes += size;
-                ++removed;
+                line(std::format("removed {}  ({}; the workspace builds in {})", shown,
+                             mcpp::bmi_cache::human_bytes(size), target.string()));
             }
+            bytes += size;
+            ++removed;
         }
     }
 
@@ -9339,15 +9385,7 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
         if (swept.contains(fpDir)) return;
         for (auto const& list : live_lists(fpDir)) readList(list);
     };
-    {
-        std::error_code uec;
-        for (fs::directory_iterator t(target, uec), end; t != end; t.increment(uec)) {
-            std::error_code fec;
-            if (!t->is_directory(fec) || fec) continue;
-            for (fs::directory_iterator f(t->path(), fec), fend; f != fend; f.increment(fec))
-                readUses(f->path());
-        }
-    }
+    for (auto const& dir : mcpp::build::target_layout::configurations(target)) readUses(dir);
     auto collect = [&](const fs::path& dir, const std::string& shown) {
         std::error_code aec;
         const auto age = std::chrono::duration_cast<std::chrono::seconds>(
@@ -9403,7 +9441,7 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
                                            : std::format("{}s", keepWithinSecs);
     };
     if (removed == 0 && failed == 0 && kept == 0) {
-        line(std::format("Nothing stale under {}: every fingerprint directory is recorded as current{}",
+        line(std::format("Nothing stale under {}: every configuration is recorded as current{}",
                      target.string(), usesKnown
                          ? ", and every generated-source and build-program directory is in use" : ""));
     } else if (removed == 0 && failed == 0) {
