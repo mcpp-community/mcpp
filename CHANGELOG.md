@@ -28,6 +28,9 @@
 - `mcpp clean --stale` keeps the package instances of every plan that stays. It kept those of the plan that wrote the
   configuration's graph last, and another selection's were compiled again once the window had passed (mcpp#1159).
 - A sweep changes a configuration holding its directory, and leaves one another build holds as it is (SPEC-011 §2).
+- The headers of the target side's layers are searched from the highest layer down, whichever dependency names them.
+  Where a C++ library was read by path over a C library of an index, or the C library was the first of two
+  dependencies, the C library's `<stdlib.h>` stood before libc++'s and no unit compiled.
 
 ## [2026.12.27.3] - 2026-12-27
 

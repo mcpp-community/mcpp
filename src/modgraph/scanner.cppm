@@ -167,12 +167,15 @@ struct UsageRequirements {
 };
 
 // A unit's system include directories: the dependencies' then the layers',
-// each once, in that order.
+// each once. A directory of a layer stands at the layer's place whoever else
+// publishes it: the layers have an order of their own (the C++ library's
+// headers precede the C library's), which the order of the edges does not have.
 inline std::vector<std::filesystem::path> system_include_dirs(const UsageRequirements& u) {
     std::vector<std::filesystem::path> out;
-    for (auto const* dirs : {&u.includeDirsSystem, &u.includeDirsLayer})
-        for (auto const& d : *dirs)
-            if (std::ranges::find(out, d) == out.end()) out.push_back(d);
+    for (auto const& d : u.includeDirsSystem)
+        if (!std::ranges::contains(u.includeDirsLayer, d) && !std::ranges::contains(out, d)) out.push_back(d);
+    for (auto const& d : u.includeDirsLayer)
+        if (!std::ranges::contains(out, d)) out.push_back(d);
     return out;
 }
 

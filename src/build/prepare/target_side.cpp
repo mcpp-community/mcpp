@@ -812,29 +812,30 @@ step9_target_side_include_broadcast(PrepareState& state, TargetSideGather& gathe
         // through `mcpp.toolchain.hostflags`, and emitting it twice would put
         // the ordering of one decision in two places.
         {
-            std::set<std::size_t> layerProviderIndices;
+            // FROM THE HIGHEST LAYER DOWN, which is the order their headers are
+            // searched in: libc++'s wrapper of `<stdlib.h>` includes the next one.
+            state.layerProviderIndices.clear();
             auto note_layer = [&](tsd::CapLayer which, const tsd::Layer& resolved) {
                 if (!resolved.fromGraph()) return;
                 auto it = gather.byLayer.find(static_cast<int>(which));
                 if (it != gather.byLayer.end() && !it->second.empty()) {
-                    layerProviderIndices.insert(it->second.front().index);
-                    if (which == tsd::CapLayer::CxxAbi)
-                        state.cxxLayerProviderIndex = it->second.front().index;
-                    if (which == tsd::CapLayer::CAbi)
-                        state.cLayerProviderIndex = it->second.front().index;
+                    const auto provider = it->second.front().index;
+                    if (!std::ranges::contains(state.layerProviderIndices, provider))
+                        state.layerProviderIndices.push_back(provider);
+                    if (which == tsd::CapLayer::CxxAbi) state.cxxLayerProviderIndex = provider;
+                    if (which == tsd::CapLayer::CAbi)   state.cLayerProviderIndex = provider;
                 }
             };
+            note_layer(tsd::CapLayer::CxxAbi,          state.resolvedTargetSide.cxx);
             note_layer(tsd::CapLayer::CompilerRuntime, state.resolvedTargetSide.compilerRuntime);
+            note_layer(tsd::CapLayer::CAbi,            state.resolvedTargetSide.cAbi);
             if (!state.kernelAbiForTestsOnly)
                 note_layer(tsd::CapLayer::KernelAbi, state.resolvedTargetSide.kernelAbi);
             else if (auto it = gather.byLayer.find(static_cast<int>(tsd::CapLayer::KernelAbi));
                      it != gather.byLayer.end() && !it->second.empty())
                 for_tests(state, state.packages[it->second.front().index].publicUsage);
-            note_layer(tsd::CapLayer::CAbi,            state.resolvedTargetSide.cAbi);
-            note_layer(tsd::CapLayer::CxxAbi,          state.resolvedTargetSide.cxx);
-            state.layerProviderIndices.assign(layerProviderIndices.begin(), layerProviderIndices.end());
 
-            for (auto idx : layerProviderIndices) {
+            for (auto idx : state.layerProviderIndices) {
                 if (idx >= state.packages.size()) continue;
                 auto const& provider = state.packages[idx];
                 state.appendUniquePaths(state.targetSideUsage.includeDirs,

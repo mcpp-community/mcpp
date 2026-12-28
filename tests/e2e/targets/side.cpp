@@ -1,6 +1,7 @@
 // The target side: which layer comes from where and how the report shows it, the rules a layer's
 // supplier is held to, the environment a declaration puts in front, a package that names a layer
-// keeps the target's compiler, a graph-supplied layer reaches every unit, the C ABI environment a C
+// keeps the target's compiler, a graph-supplied layer reaches every unit, the layers' headers are
+// read from the highest layer down, the C ABI environment a C
 // library declares, a declared absence explains a link, host-only layers do not select the target
 // ABI, and suppliers that require one another are refused (formerly tests/e2e/268, 280, 281, 290,
 // 292, 304, 741, 744, 1014, 1055).
@@ -246,6 +247,30 @@ int main() {
         expect(fatal(leaked.empty())) << "FAIL: a non-layer package's directory reached a sibling — the fix is too wide: " << nlohmann::json(leaked).dump();
         expect(fatal(private_leak.empty())) << "FAIL: the layer's PRIVATE directory reached units outside the package: " << nlohmann::json(private_leak).dump();
         expect(fatal(own_private >= 1u)) << "FAIL: the provider lost its own private directory — the check above proves nothing";
+    };
+
+    "the headers of the layers are read from the highest layer down"_test[s::unix_shell] = [] {
+        // SPEC-004 clause 25. The C++ library's header includes the next one of its name, as
+        // libc++'s <stdlib.h> includes the C library's. The dependencies name the lower layer
+        // first, and it is immutable (a commit), so its directories are system headers by its edge
+        // as well; the higher one is read by path.
+        const auto git = s::on_path("git");
+        if (!git) skip("git is not installed");
+        s::project kernel(s::case_dir() / "kernel", {{"mcpp.toml", "[package]\nname     = \"toykernel\"\nversion  = \"0.1.0\"\nprovides = [\"mcpp:kernel-abi=toykernel\"]\n\n[build]\nsources      = []\ninclude_dirs = [\"inc\"]\n"},
+                                                     {"inc/layer_order.h", "#ifndef ORDER_ABOVE\n#error the header of the lower layer was read first\n#endif\n#define ORDER_BENEATH 1\n"}});
+        std::string commit;
+        for (std::vector<std::string> args : {std::vector<std::string>{"init", "-q"}, {"add", "-A"}, {"commit", "-qm", "fixture"}, {"rev-parse", "HEAD"}}) {
+            args.insert(args.begin(), {"-C", kernel.dir().string(), "-c", "user.name=test", "-c", "user.email=test@local"});
+            const auto r = s::run(*git, args);
+            expect(fatal(e2e::succeeded(r))) << "git failed";
+            commit = s::last_line(r.out);
+        }
+        s::project p(s::case_dir() / "app", {{"mcpp.toml", std::format("[package]\nname    = \"orderprobe\"\nversion = \"0.1.0\"\n\n[dependencies]\ntoykernel = {{ git = \"file://{}\", rev = \"{}\" }}\ntoycxx    = {{ path = \"cxx\" }}\n", kernel.dir().generic_string(), commit)},
+                                             {"src/main.cpp", "#include <layer_order.h>\nint main() { return ORDER_ABOVE + ORDER_BENEATH - 2; }\n"},
+                                             {"cxx/mcpp.toml", "[package]\nname     = \"toycxx\"\nversion  = \"0.1.0\"\nprovides = [\"mcpp:c++-abi=libc++\"]\n\n[build]\nsources      = []\ninclude_dirs = [\"inc\"]\n"},
+                                             {"cxx/inc/layer_order.h", "#define ORDER_ABOVE 1\n#include_next <layer_order.h>\n"}});
+        auto r = p.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "FAIL: the layers' headers are not read from the highest layer down: " << s::text(r);
     };
 
     "741 c abi environment declared by the c library"_test[s::llvm][s::unix_shell] = [] {
