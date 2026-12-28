@@ -222,8 +222,9 @@ std::string untrusted_because(const std::filesystem::path& dir);
 // now, at most once in ten minutes, so a use costs one `stat`. `mcpp cache` and
 // the collection after a build read this time. At most once in 12 hours, a
 // collection to a size took what a running build had just been given: its
-// entries were no newer than those of the morning (2026-12-23).
-void mark_used(const std::filesystem::path& recordFile);
+// entries were no newer than those of the morning (2026-12-23). Whether the use
+// was stated now.
+bool mark_used(const std::filesystem::path& recordFile);
 
 } // namespace mcpp::home
 
@@ -720,13 +721,14 @@ std::string untrusted_because(const std::filesystem::path& dir) {
     return {};
 }
 
-void mark_used(const std::filesystem::path& recordFile) {
+bool mark_used(const std::filesystem::path& recordFile) {
     namespace fs = std::filesystem;
     std::error_code ec;
     const auto now = fs::file_time_type::clock::now();
     const auto was = fs::last_write_time(recordFile, ec);
-    if (ec || now - was < std::chrono::minutes(10)) return;
+    if (ec || now - was < std::chrono::minutes(10)) return false;
     fs::last_write_time(recordFile, now, ec);
+    return !ec;
 }
 
 }  // namespace mcpp::home

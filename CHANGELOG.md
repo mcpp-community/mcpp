@@ -4,6 +4,18 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [Unreleased]
+
+### Fixed
+
+- The plan of a selection has an end. `target/<triple>/<configuration>/plans/<key>/` was removed only with its
+  configuration, and its `uses.list` counted the build-cache entries, generated sources and build programs it named as
+  used for as long. `mcpp clean --stale` and the sweep after a build remove a plan no recorded build names and no build
+  used within `[build] keep_days`; `mcpp clean --report` lists the plans (mcpp#1159).
+- `mcpp clean --stale` keeps the package instances of every plan that stays. It kept those of the plan that wrote the
+  configuration's graph last, and another selection's were compiled again once the window had passed (mcpp#1159).
+- A sweep changes a configuration holding its directory, and leaves one another build holds as it is (SPEC-011 §2).
+
 ## [2026.12.27.3] - 2026-12-27
 
 ### Fixed

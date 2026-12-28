@@ -2288,7 +2288,7 @@ std::expected<BuildContext, std::string> phase13_finish(PrepareState& state) {
         return std::unexpected(r.error());
     timed("report packages", [&] { step13_report_packages(state, ctx); return 0; });
     // Last: what the plan used is known only now (the dependency cache's hits).
-    if (!state.overrides.describes()) record_build_dir(state, ctx.outputDir, ctx.planStateDir);
+    if (!state.overrides.describes()) record_build_dir(state, ctx.plan, ctx.outputDir, ctx.planStateDir);
 
     ctx.suppliedLibraries = supplied_libraries(state, ctx.plan);
     ctx.planNotes = std::move(state.planNotes);

@@ -1670,7 +1670,7 @@ void adopt_predecessor_dir(const PrepareState& state, const std::filesystem::pat
 // made this one.
 std::filesystem::path renew_build_dir(const PrepareState& state, const std::filesystem::path& outputDir);
 // `uses.list`, `lineage` and `toolchain` in the directory.
-void record_build_dir(const PrepareState& state, const std::filesystem::path& outputDir,
+void record_build_dir(const PrepareState& state, const BuildPlan& plan, const std::filesystem::path& outputDir,
                       const std::filesystem::path& stateDir = {});
 // Whether a build that shares the directory has to hold it alone first: the
 // directory is new or taken over, of another toolchain or fingerprint, or its
