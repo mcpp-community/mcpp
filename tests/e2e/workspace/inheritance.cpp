@@ -726,10 +726,10 @@ main = "src/main.cpp"
     };
 
     "986 a package keeps its instance when a command adds units"_test[s::gcc][s::elf] = [] {
-        // mcpp#986. `mcpp test` keeps a unit that an inactive feature gates and `mcpp build` drops
-        // it; the features and flags are the same. The instance is a function of the package's
-        // configuration, not of its units, so the test after a build compiles only what it adds:
-        // the gated unit and the test, not `a.cppm` again in a second instance directory.
+        // mcpp#986, mcpp#1157. The instance is a function of the package's configuration,
+        // not of its units: `mcpp test` adds the test unit to the same instance directory and
+        // compiles only what it adds, not `a.cppm` again in a second instance directory. The
+        // feature-gated unit stays out of both commands while its feature is inactive.
         const auto tmp = s::case_dir();
         s::project ws(tmp / "ws", {
             {"mcpp.toml", "[package]\nname = \"lib\"\nversion = \"0.1.0\"\n\n[build]\nsources = [\"src/a.cppm\", \"src/b.cppm\"]\n\n"
@@ -743,12 +743,14 @@ main = "src/main.cpp"
         expect(fatal(e2e::succeeded(ws.mcpp({"build"})))) << "the build failed";
         const auto objects = s::find_files(ws.at("target"), R"(a\.m\.o)");
         expect(fatal(objects.size() == 1u)) << "the build does not have one object of a.cppm: " << objects.size();
+        expect(s::find_files(ws.at("target"), R"(b\.m\.o)").empty()) << "the build compiled an inactive feature's unit";
         const auto stamp = fs::last_write_time(objects.front());
         auto r = ws.mcpp({"test", "--verbose"});
         expect(fatal(e2e::succeeded(r))) << "the test failed: " << s::text(r);
         expect(s::find_files(ws.at("target"), R"(a\.m\.o)").size() == 1u) << "a.cppm has a second instance under the test: " << s::text(r);
         expect(fs::last_write_time(objects.front()) == stamp) << "a.cppm was compiled again under the test: " << s::text(r);
-        expect(s::find_files(ws.at("target"), R"(b\.m\.o)").size() == 1u) << "the gated unit the test keeps was not compiled: " << s::text(r);
+        expect(s::find_files(ws.at("target"), R"(b\.m\.o)").empty()) << "the test compiled an inactive feature's unit: " << s::text(r);
+        expect(s::find_files(ws.at("target"), R"(t\.o)").size() == 1u) << "the test unit was not compiled: " << s::text(r);
     };
 
     "954 the workspace's abi table is the root's statement"_test[s::gcc][s::elf] = [] {
