@@ -12,6 +12,7 @@ and host tools, shared by every project of the home.
 
 ```
 mcpp cache dir
+mcpp cache list
 mcpp cache list --sort size --kind pkg
 mcpp cache info mcpplibs.cmdline
 mcpp cache stats --top 20
