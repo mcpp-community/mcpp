@@ -105,8 +105,8 @@
   dependencies, the C library's `<stdlib.h>` stood before libc++'s and no unit compiled.
 - A program that replaces the global `operator new` and `operator delete`, to use an allocator of its own, was reported
   as displacing the C++ runtime's and failed under `--strict`. The C++ standard makes a program's definitions those of
-  the whole process, so the check counts them and reports none. A `new` without the `delete` of its form is reported as
-  before, and so is another library that defines them (SPEC-002 §7.7; mcpp#1167).
+  the whole process, so the check counts them and reports none. An `operator new` without its `operator delete` is
+  reported as before, and so is another library that defines them (SPEC-002 §7.7; mcpp#1167).
 - A tool a project uses keeps its command when the shell, which had installed it first, removes its own, and a home no
   longer registers a payload its last project removed (libxlings 2026.12.29.1).
 - A tool is built again when a source or a header its manifest names outside the package's directory changes, such as

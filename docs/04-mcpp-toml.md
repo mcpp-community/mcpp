@@ -1153,9 +1153,11 @@ definitions, which are counted and not reported:
 | `one_object` *(2026.9.16.1+)* | what the build links into both images from **one object**, such as the `std` module's initialiser in every C++ image that imports `std`; and that initialiser against the toolchain's own C++ runtime, which exports it from GCC 16 on | both are the same code, attributed by the object and never by the shape of the name |
 | `replaced_allocation` *(2026.12.29.1+)* | the global `operator new` and `operator delete` a program defines, against the C++ runtime it loads | the C++ standard makes a program's replacement that of the whole process |
 
-A replacement of the allocation functions is a whole one: a program that defines a
-`new` without the `delete` of its form, or the reverse, hands the memory of one
-allocator to the other and is reported. So is another library that defines them,
+A replacement of the allocation functions is a whole one, in which the program's
+`delete` frees what its `new` gave. A program that defines `operator new` without
+`operator delete`, or the reverse, hands the memory of one allocator to the other
+and is reported; the forms it leaves out (`new[]`, sized, nothrow) call the ones it
+defines. So is another library that defines them,
 because it brings an allocator of its own.
 
 The verdict is recorded in `target/.build/<key>/resolution.json` under

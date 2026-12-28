@@ -202,21 +202,21 @@ bool allocation_function(std::string_view name) {
         || name.starts_with("_Zdl") || name.starts_with("_Zda");
 }
 
-// Every `new` the program defines beside the `delete` of its form. The other
-// forms, sized and nothrow, are defined by the runtime over these.
-bool replaces_whole_forms(std::span<const Export> exports) {
+// What the program's `new` gives, its `delete` takes. A form it does not define
+// is the runtime's, which calls the one below it: `new[]` calls `new`,
+// `delete[]` calls `delete`, and the sized and nothrow forms call those. The
+// aligned forms are a family of their own.
+bool replaces_whole_families(std::span<const Export> exports) {
     const auto defines = [&](std::string_view name) {
         return std::ranges::contains(exports, name, &Export::name);
     };
-    struct Form { std::string_view make32, make64, free; };
-    static constexpr Form kForms[] = {
-        {"_Znwj", "_Znwm", "_ZdlPv"},
-        {"_Znaj", "_Znam", "_ZdaPv"},
-        {"_ZnwjSt11align_val_t", "_ZnwmSt11align_val_t", "_ZdlPvSt11align_val_t"},
-        {"_ZnajSt11align_val_t", "_ZnamSt11align_val_t", "_ZdaPvSt11align_val_t"},
-    };
-    return std::ranges::all_of(kForms, [&](const Form& form) {
-        return (defines(form.make32) || defines(form.make64)) == defines(form.free);
+    return std::ranges::all_of(std::array<std::string_view, 2>{"", "St11align_val_t"}, [&](std::string_view aligned) {
+        const auto makes = [&](std::string_view form) {   // size_t is `m`, and `j` on a 32-bit system
+            return defines(std::format("{}m{}", form, aligned)) || defines(std::format("{}j{}", form, aligned));
+        };
+        const auto frees = [&](std::string_view form) { return defines(std::format("{}Pv{}", form, aligned)); };
+        const bool one = makes("_Znw"), del = frees("_Zdl");
+        return one == del && (one || makes("_Zna")) == (del || frees("_Zda"));
     });
 }
 
@@ -303,7 +303,7 @@ std::size_t drop_shared_plan_definitions(
 
 std::size_t drop_replaced_allocation(std::vector<Conflict>& conflicts,
                                      std::span<const Export> exports) {
-    if (!replaces_whole_forms(exports)) return 0;
+    if (!replaces_whole_families(exports)) return 0;
     std::size_t replaced = 0;
     for (auto& conflict : conflicts) {
         if (!allocation_function(conflict.name)) continue;

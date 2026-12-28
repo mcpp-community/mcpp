@@ -324,7 +324,11 @@ UTest a_half_replacement_is_still_reported{"SymbolProvision/AHalfReplacementIsSt
     expect(eq(left({{"_Znwm", true}}), 1u));
     expect(eq(left({{"_ZdlPv", true}}), 1u));
     expect(eq(left({{"_ZdlPv", true}, {"_Znwm", true}}), 0u));
-    expect(eq(left({{"_ZdlPv", true}, {"_Znam", true}, {"_Znwm", true}}), 3u));
+    // A form left to the runtime calls the program's: `new[]` its `new`, `delete[]` its `delete`.
+    expect(eq(left({{"_ZdlPv", true}, {"_Znam", true}, {"_Znwm", true}}), 0u));
+    expect(eq(left({{"_ZdaPv", true}, {"_ZdlPv", true}, {"_Znwm", true}}), 0u));
+    expect(eq(left({{"_ZdaPv", true}, {"_Znam", true}}), 0u));
+    expect(eq(left({{"_Znam", true}}), 1u));
     expect(eq(left({{"_ZdlPv", true}, {"_Znwm", true}, {"_ZnwmSt11align_val_t", true}}), 3u));
     // 32-bit spelling of the size.
     expect(eq(left({{"_ZdlPv", true}, {"_Znwj", true}}), 0u));

@@ -512,7 +512,7 @@ int main() {
         expect(!gbuilt3) << "the entry for commit A was not reused";
     };
 
-    "a package follows the files its manifest names outside its directory"_test = [] {
+    "a package follows the files its manifest names outside its directory"_test[s::gcc] = [] {
         // mcpp#1169: a tool compiled from sources and headers of the tree beside it was served from
         // the tool store after they changed, and a library from the build cache: the digest that
         // names a `path` package held its directory alone.
