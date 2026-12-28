@@ -89,6 +89,8 @@
 - A command that finds no entry while another mcpp replaces the package index asks the new index once more. Its reading
   ended where the old one was being removed, and the refresh that answers a miss was held back as just done: a target an
   index platform serves was refused as `planned`, in about one of 300 commands beside a refresh.
+- `mcpp clean` removes a tree in `target/` whose names together are longer than the system takes for one path, as the
+  tests of a file system leave it. It ended with "File name too long".
 - A sweep changes a configuration holding its directory, and leaves one another build holds as it is (SPEC-011 §2).
 - The headers of the target side's layers are searched from the highest layer down, whichever dependency names them.
   Where a C++ library was read by path over a C library of an index, or the C library was the first of two

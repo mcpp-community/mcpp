@@ -292,6 +292,24 @@ E2E products_suite{"products", s::home_fixture, [] {
         build_ok(p.mcpp({"clean", "--stale", "--older-than", "0"}), "clean --stale");
         expect(fs::exists(dev)) << "a sweep of the engine's directories took a product";
     };
+
+    "clean removes names that together are longer than one path"_test[s::elf] = [] {
+        // The tests of a program may leave such a tree in target/; the system takes 4096 bytes for one path.
+        s::project p{{"mcpp.toml", kManifest}, {"src/main.cpp", kMain}};
+        build_ok(p.mcpp({"build"}), "build");
+        const auto half = [&](std::string_view name) {
+            auto deep = p.at("target") / name;
+            for (int i = 0; i < 12; ++i) deep /= std::string(200, 'd');
+            fs::create_directories(deep);
+            return deep;
+        };
+        const auto first = half("first"), second = half("second");
+        p.write((second.lexically_relative(p.dir()) / "file").generic_string(), "x");
+        fs::rename(p.at("target/second"), first / "second");
+        build_ok(p.mcpp({"clean"}), "clean");
+        for (const auto& left : fs::directory_iterator(p.dir()))
+            expect(!left.path().filename().string().starts_with("target")) << left.path() << " is left";
+    };
 }};
 
 }  // namespace

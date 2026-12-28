@@ -8822,25 +8822,45 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
 // A tree removed, its files' bytes summed by the same walk that removes them
 // (design 2026-12-06 §4.4): no second pass to say how much was freed. A link
 // is removed, never followed. The first failure stops the walk.
-std::expected<std::uintmax_t, std::string> remove_counted(const std::filesystem::path& dir) {
-    std::uintmax_t bytes = 0;
+//
+// NAMES THAT TOGETHER ARE LONGER THAN ONE PATH (4096 bytes on Linux, 1024 on
+// macOS; the tests of xfs leave such a tree). A directory whose path has grown
+// long is renamed to a short one beside the root and removed after it, which no
+// system and no C library limits.
+static std::expected<void, std::string> remove_walk(const std::filesystem::path& dir, const std::filesystem::path& root,
+                                                    std::vector<std::filesystem::path>& moved, std::uintmax_t& bytes) {
+    constexpr std::size_t kLong = 512;
     std::error_code ec;
     for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code sec;
         const auto status = it->symlink_status(sec);
         if (std::filesystem::is_directory(status)) {
-            auto below = remove_counted(it->path());
-            if (!below) return below;
-            bytes += *below;
+            auto aside = root;
+            aside += std::format(".gone-{}-{}", mcpp::invocation::process_id(), moved.size());
+            if (it->path().native().size() - root.native().size() > kLong
+                && (std::filesystem::rename(it->path(), aside, sec), !sec)) {
+                moved.push_back(std::move(aside));
+                continue;
+            }
+            if (auto below = remove_walk(it->path(), root, moved, bytes); !below) return below;
             continue;
         }
-        if (std::filesystem::is_regular_file(status)) bytes += it->file_size(sec);
+        const auto size = std::filesystem::is_regular_file(status) ? it->file_size(sec) : 0;
         if (!std::filesystem::remove(it->path(), sec) && sec)
             return std::unexpected(std::format("cannot remove {}: {}", it->path().generic_string(), sec.message()));
+        bytes += size;
     }
     if (ec) return std::unexpected(std::format("cannot read {}: {}", dir.generic_string(), ec.message()));
     if (std::filesystem::remove(dir, ec); ec)
         return std::unexpected(std::format("cannot remove {}: {}", dir.generic_string(), ec.message()));
+    return {};
+}
+std::expected<std::uintmax_t, std::string> remove_counted(const std::filesystem::path& dir) {
+    std::uintmax_t bytes = 0;
+    std::vector<std::filesystem::path> trees{dir};
+    for (std::size_t i = 0; i < trees.size(); ++i)
+        if (auto walked = remove_walk(std::filesystem::path(trees[i]), dir, trees, bytes); !walked)
+            return std::unexpected(walked.error());
     return bytes;
 }
 
