@@ -486,10 +486,10 @@ int update_project_indices(const mcpp::config::GlobalConfig& cfg, const std::fil
     mcpp::config::ensure_project_index_dir(cfg, root, indices);
     if (artifacts.empty()) return failed;
     const auto env = mcpp::config::make_project_xlings_env(cfg, root);
-    const bool fetched = mcpp::provider::open(env)->update_index() == 0;
+    const auto fetched = mcpp::provider::open(env)->update_index();
     for (auto const& name : artifacts) {
         if (fetched) mcpp::ui::status("Updated", std::format("project index `{}`", name));
-        else         mcpp::ui::error(std::format("project index `{}` update failed", name));
+        else         mcpp::ui::error(std::format("project index `{}` was not refreshed: {}", name, fetched.error()));
     }
     return failed | !fetched;
 }
@@ -510,8 +510,10 @@ int index_update(const std::string& filterName) {
     // Update global index repos.
     mcpp::ui::status("Updating", "all index repos");
     auto xlEnv = mcpp::config::make_xlings_env(*cfg);
-    int rc = mcpp::provider::open(xlEnv)->update_index();
-    if (rc != 0) { mcpp::ui::error("index update failed"); return 1; }
+    if (const auto refreshed = mcpp::provider::open(xlEnv)->update_index(); !refreshed) {
+        mcpp::ui::error(std::format("package index not refreshed: {}", refreshed.error()));
+        return 1;
+    }
     report_newer_packagings(*mcpp::provider::open(xlEnv));
 
     // Also update project-level custom indices if present.

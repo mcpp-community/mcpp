@@ -2666,7 +2666,6 @@ bool environment_file_newer_than(const std::filesystem::path& projectRoot,
     return false;
 }
 
-//
 // `named` is what the project's manifest selects as its sources: a file of a
 // directory other than `src/` is one, and a new one there has no edge that
 // would report it.

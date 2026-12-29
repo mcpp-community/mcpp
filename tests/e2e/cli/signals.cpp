@@ -135,10 +135,11 @@ int main() {
             << "A: the program mcpp ran began with SIGPIPE ignored\n" << run.piped() << s::read_file(p.at("run.err"));
         // Each text over 256 bytes leaves in one write: libstdc++ 16's std::print on musl, the
         // release's C library, wrote its buffer again after the refused write and ended in
-        // std::terminate (2026.12.6.1, mcpp#1027).
+        // std::terminate (2026.12.6.1, mcpp#1027). libc++'s throws `ferror`'s value as the code, and the
+        // release form, built with it, answered `cache list` with an internal error (2026.12.29.1).
         for (const std::vector<std::string> args : {std::vector<std::string>{"--help"}, {"--agent-skill-doc"},
                                                     {"build", "--agent-skill-doc"}, {"self", "env", "--format", "json"},
-                                                    {"--protocol-version"}}) {
+                                                    {"--protocol-version"}, {"cache", "list"}}) {
             auto closed = start(args, p.dir(), {.out = s::stream::closed, .err = s::stream::file, .err_file = p.at("pipe.err")});
             (void)closed.wait();
             const auto err = s::read_file(p.at("pipe.err"));

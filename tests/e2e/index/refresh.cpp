@@ -253,6 +253,40 @@ exit 0
         expect(fatal(!outlived)) << "B: the stub outlived mcpp after SIGTERM";
     };
 
+    "a refresh names each index that was not refreshed"_test[s::unix_shell] = [] {
+        // mcpp#1172: with mcpp-index refreshed and no source for xim, `mcpp index update` said "refresh complete" and
+        // ended with 0 where the library ran in mcpp's process, and no failure named the index or the reason.
+        // A: the library in the process, no source answering: both indexes are named, and no row says `done`.
+        // B: a reused xlings: what its `index_synced` states, indexes of one reason together.
+        const auto tmp = s::case_dir();
+        const auto home = s::case_home(s::home::inherited);
+        const std::string nowhere = "http://127.0.0.1:9";
+        s::options o = inherited;
+        o.timeout = std::chrono::seconds{120};
+        for (const char* name : {"https_proxy", "http_proxy", "HTTPS_PROXY", "HTTP_PROXY"}) o.env.emplace_back(name, nowhere);
+        auto r = s::mcpp({"index", "update"}, tmp, o);
+        expect(r.status != 0) << "A: " << s::text(r);
+        expect(e2e::contains(s::text(r), "package index not refreshed:") && e2e::contains(s::text(r), "mcpplibs: ")
+               && s::has_line(s::text(r), "[; ]xim[,:]")) << "A: " << s::text(r);
+        expect(s::lacks(s::text(r), " done in ")) << "A: a row says done of a refresh that failed: " << s::text(r);
+
+        fs::remove_all(home / "indices/mcpplibs");
+        s::stand_in_xlings(tmp / "xlings-home", R"SH(case "${1:-}:${2:-}" in
+  interface:update_packages)
+    echo '{"kind":"progress","phase":"index_sync","percent":50.0,"message":"syncing index repo 1/3: xim"}'
+    echo '{"kind":"data","dataKind":"index_synced","payload":{"repos":[{"name":"xim","state":"failed","reason":"no source"},{"name":"awesome","state":"failed","reason":"no source"},{"name":"d2x","state":"unchanged"}]}}'
+    echo '{"kind":"result","exitCode":1}'
+    exit 1 ;;
+esac
+exit 0
+)SH");
+        reuse_stub(home, tmp / "xlings-home", "");
+        r = s::mcpp({"index", "update"}, tmp, reused);
+        expect(r.status != 0) << "B: " << s::text(r);
+        expect(e2e::contains(s::text(r), "xim, awesome: no source")) << "B: " << s::text(r);
+        expect(s::lacks(s::text(r), "d2x")) << "B: an index that is current is named: " << s::text(r);
+    };
+
     "733 envelope reports observed network access"_test[s::unix_shell][s::python3] = [] {
         // A: a plan that refreshed the index (the stub saw the update) reports a network effect.
         // B: offline, no network effect, and a plan with no index is MCPP_OFFLINE_DOWNLOAD_REQUIRED.

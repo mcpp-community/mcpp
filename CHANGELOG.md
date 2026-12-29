@@ -6,6 +6,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `mcpp index update` fails where an index was not refreshed, and names each such index with the reason. With libxlings
+  in mcpp's process, a refresh in which no source answered for the xim index ended as `refresh complete`; every other
+  failure said `index update failed` and no more, below a row that said `done` (SPEC-010 §5; mcpp#1172).
+- `mcpp cache list | head` ends quietly. The released program answered a command that prints on its own, when the reader
+  of its output had ended, with `internal: unhandled exception` and 70 (SPEC-003 §3.8).
+
 ## [2026.12.29.1] - 2026-12-29
 
 ### Added

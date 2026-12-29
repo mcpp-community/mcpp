@@ -127,9 +127,8 @@ provide_artifact_indices(const PrepareState& state, const mcpp::config::GlobalCo
     if (!policy.autoRefresh) return std::unexpected(fetch_forbidden(absent->first));
     mcpp::ui::status("Fetching", std::format("index `{}` ({})", absent->first, absent->second.artifact));
     auto projEnv = mcpp::config::make_project_xlings_env(cfg, state.projectIndexRoot());
-    if (mcpp::provider::open(projEnv)->update_index(/*quiet=*/true) != 0)
-        return std::unexpected(std::format("project index `{}` could not be fetched; `mcpp index update` "
-                                           "reports why", absent->first));
+    if (const auto fetched = mcpp::provider::open(projEnv)->update_index(/*quiet=*/true); !fetched)
+        return std::unexpected(std::format("project index `{}` could not be fetched: {}", absent->first, fetched.error()));
     return {};
 }
 
