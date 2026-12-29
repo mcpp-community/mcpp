@@ -3,7 +3,8 @@ name: ci-again
 # A JOB NO MACHINE TOOK IS STARTED AGAIN. GitHub cancels a job that gets no hosted machine within 15
 # minutes ("The job was not acquired by Runner"), and says that macOS on ARM64 has too few: each of
 # the four full sets of 2026-12-22 lost one to three jobs so, in either repository. Such a job tested
-# nothing, so the failed jobs of its run start again, three times at most. The mirror's part is
+# nothing, so the failed jobs of its run start again, once: a run that waits longer holds back a merge
+# that no code of it stops (2026-12-29: three more rounds, 40 minutes each, for one job). The mirror's part is
 # followed through it (.github/actions/repo-mirror, `follow`).
 #
 # ONLY A RUN THAT ENDED BY ITSELF. Its `verdict` fails for a job no machine took, so it ends as
@@ -28,7 +29,7 @@ jobs:
     name: the jobs no machine took
     if: >-
       contains(fromJSON('["mcpp-community/mcpp", "speak-agent/mcpp-mirror"]'), github.repository)
-      && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 4
+      && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 2
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
