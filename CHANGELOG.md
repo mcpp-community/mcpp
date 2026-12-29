@@ -6,7 +6,7 @@
 
 ## [Unreleased]
 
-## [2026.12.28.1] - 2026-12-28
+## [2026.12.29.1] - 2026-12-29
 
 ### Added
 
@@ -28,10 +28,10 @@
   or where the products are (SPEC-004 §9 item 27).
 - `mcpp clean --keep-latest` removes every configuration but the last one of each target and profile.
 - The build cache holds to a size, `[cache] max_size` in config.toml (`50GiB`; 0 for none; `mcpp self config
-  --cache-max-size`): over it, the entries used least recently go, once a day after a build, and those of the last day
-  and the std modules stay. `mcpp cache gc` without an option applies the limits at once; it asked for one before.
-  `mcpp cache stats` states what the cache holds and occupies, and `mcpp cache info` answers for an entry of any kind
-  (SPEC-004 §9 item 28; mcpp#1153, after the proposal and the measurements of mcpp#1155).
+  --cache-max-size`): over it, the entries used least recently go, after a build and at most every three hours; those of
+  the last three hours and the std modules stay. `mcpp cache gc` without an option applies the limits at once; it asked
+  for one before. `mcpp cache stats` states what the cache holds and occupies, and `mcpp cache info` answers for an
+  entry of any kind (SPEC-004 §9 item 28; mcpp#1153, after the proposal and the measurements of mcpp#1155).
 - `mcpp --agent-skill-doc <word>` prints the sheet of a command, of a package, or of a topic no command is about:
   `project`, `plugins`, `openkal`. A new project's `mcpp.toml` names the command in its first line.
 - docs/27, one binary on every system; docs/09, where a build leaves its files; docs/13, the directories of a project.
@@ -59,6 +59,9 @@
   inactive feature that the package lists in `sources` as well: a library of a hundred gated modules was compiled whole
   for the tests of a program that uses twenty. A test that needs a feature asks for it, in `[test] features` or in its
   `[dev-dependencies]` entry (mcpp#1157).
+- The specification and the guide state whose `cxx_runtime` a build reads, its root's: a program's statement is that of
+  every shared library it is built with, and a dependency's own statement acts in the builds it is the root of
+  (SPEC-002 §7.6; mcpp#1168).
 
 ### Fixed
 
@@ -100,6 +103,22 @@
 - The headers of the target side's layers are searched from the highest layer down, whichever dependency names them.
   Where a C++ library was read by path over a C library of an index, or the C library was the first of two
   dependencies, the C library's `<stdlib.h>` stood before libc++'s and no unit compiled.
+- A program that replaces the global `operator new` and `operator delete`, to use an allocator of its own, was reported
+  as displacing the C++ runtime's and failed under `--strict`. The C++ standard makes a program's definitions those of
+  the whole process, so the check counts them and reports none. An `operator new` without its `operator delete` is
+  reported as before, and so is another library that defines them (SPEC-002 §7.7; mcpp#1167).
+- A tool a project uses keeps its command when the shell, which had installed it first, removes its own, and a home no
+  longer registers a payload its last project removed (libxlings 2026.12.29.1).
+- A tool is built again when a source or a header its manifest names outside the package's directory changes, such as
+  `../../shared/*.cpp`, and a library compiled from such files is not taken from the build cache. The digest that names a
+  `path` package held its directory alone, so the tool store and the cache went on serving what was built before the
+  edit, `mcpp clean` and `--cache off` or not (SPEC-001 §10.4; mcpp#1169).
+- A new source in a directory other than `src/` that the manifest selects is compiled by the next build. The check of
+  the last build's record walked `src/` whatever `sources` said, and the build ended as finished without the file
+  (SPEC-001 §10.4 item 10).
+- A compiler slot whose record names an attempt cut short is free, as one that names nothing is (mcpp#1169).
+- `runtime.symbol_provision` of `resolution.json` holds under `not_reported` what the check counted and did not report.
+  The counts appeared in the text of a finding alone, and a build that linked nothing lost them.
 
 ## [2026.12.27.3] - 2026-12-27
 

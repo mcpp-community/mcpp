@@ -604,7 +604,9 @@ std::expected<bool,std::string> reservation_available(const fs::path& reservatio
         return true;
     }
     if(!*previous||(**previous).size()!=1)return true;
-    if(const auto prepared=read(named((**previous)[0])/"prepared","mcpp-attempt-v1");prepared&&!*prepared)return true;
+    // The attempt's own record is read by the same rule: absent, or incomplete, it names no compiler that runs.
+    if(const auto prepared=read(named((**previous)[0])/"prepared","mcpp-attempt-v1");
+        prepared ? !*prepared : prepared.error()!=kRecordUnreadable)return true;
     auto attempt=Attempt::load(named((**previous)[0]));if(!attempt)return std::unexpected(attempt.error());
     const auto state=observed(*attempt);if(!state)return std::unexpected(state.error());
     return *state==Observation::empty;

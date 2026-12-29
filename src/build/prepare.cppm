@@ -854,9 +854,11 @@ export struct BuildContext {
     struct CacheTask {
         mcpp::bmi_cache::CacheKey       key;
         mcpp::bmi_cache::DepArtifacts   artifacts;
-        // A `path` dependency's tree, the file of its stat rows and the digest
-        // its key holds (mcpp#974): read again before the entry is written.
+        // A `path` dependency's tree, the file of its stat rows, what its
+        // manifest names beside it and the digest its key holds (mcpp#974):
+        // read again before the entry is written.
         std::filesystem::path           treeRoot, treeRows;
+        std::vector<std::filesystem::path> treeNamed;
         std::string                     treeDigest;
         // The entries of the module interfaces it imports, read after they
         // are filled: `key.imports` records each one's digest (SPEC-001 §10.4

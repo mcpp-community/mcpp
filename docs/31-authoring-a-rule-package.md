@@ -130,7 +130,7 @@ A rule that generates or checks rather than compiling a language declares no
 package in `[build-dependencies]`. With a `rule_module`, such a feature needs no
 `build.mcpp` in the project: the engine calls the module's `apply()` in every
 build that requests the feature, where it calls `compile()` of one that states
-extensions and finds sources with them (2026.12.28.1+). The official layouts
+extensions and finds sources with them (2026.12.29.1+). The official layouts
 (`layout-cargo`, `layout-xmake`) are of this kind.
 
 | the feature states | the engine calls | when |

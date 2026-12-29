@@ -118,7 +118,7 @@ device_extensions = [".toy"]
 只做生成或检查、不编译某种语言的规则不声明 `device_extensions`;
 `08-build-rules` 就是这个形状，它的消费方把这个包写在 `[build-dependencies]` 中。写有 `rule_module` 时，这样的特性不需要
 工程有 `build.mcpp`：引擎在请求该特性的每次构建中调用模块的 `apply()`；写明扩展名的模块则在工程含有这些源文件时以
-`compile()` 调用（2026.12.28.1+）。官方的布局（`layout-cargo`、`layout-xmake`）属于这一类。
+`compile()` 调用（2026.12.29.1+）。官方的布局（`layout-cargo`、`layout-xmake`）属于这一类。
 
 | 特性写明 | 引擎调用 | 条件 |
 |---|---|---|

@@ -24,7 +24,10 @@
 // and `.mcpp`, the compile database the engine writes beside a project's
 // manifest (`compile_commands.json`), and a subdirectory holding its own
 // `mcpp.toml`: that is another package (a workspace member), with its own
-// digest where something depends on it (SPEC-004 §10.1).
+// digest where something depends on it (SPEC-004 §10.1). What the package's
+// manifest names is its own wherever it lies: a source or a directory of
+// headers this walk does not reach, outside the root or in another package's
+// directory, is read with the tree (mcpp#1169).
 //
 // ONE IDENTITY FOR A TREE WITHOUT A VERSION (mcpp#974). The build programs'
 // identity, the tool store's key and the dependency cache's key all name a
@@ -39,20 +42,38 @@
 export module mcpp.build.source_digest;
 
 import std;
+import mcpp.manifest;
 
 export namespace mcpp::build {
 
-// The digest of the tree below `root`. `statCache` is where the previous walk's
+// WHAT A PACKAGE'S MANIFEST NAMES, on every target and with every feature:
+// the files its source lists and its programs' `main` select, and its
+// directories of headers. They are inputs of the package wherever they lie.
+// The one answer for the digest below and for the check of a recorded build
+// (mcpp.build.execute). An absolute entry is not of it: a build program's
+// file, or a directory of the machine.
+std::vector<std::filesystem::path> named_sources(const std::filesystem::path& root,
+                                                 const mcpp::manifest::Manifest& manifest);
+std::vector<std::filesystem::path> named_header_directories(const std::filesystem::path& root,
+                                                            const mcpp::manifest::Manifest& manifest);
+// Both.
+std::vector<std::filesystem::path> named_paths(const std::filesystem::path& root,
+                                               const mcpp::manifest::Manifest& manifest);
+
+// The digest of the tree below `root`, and of the files and directories `named`
+// that the tree does not hold. `statCache` is where the previous walk's
 // `(path, size, mtime, hash)` rows are kept; it is read when present and
 // rewritten when anything moved. An unreadable cache is a cold walk.
 std::string source_tree_digest(const std::filesystem::path& root,
-                               const std::filesystem::path& statCache);
+                               const std::filesystem::path& statCache,
+                               std::span<const std::filesystem::path> named = {});
 
 } // namespace mcpp::build
 
 module :private;
 
 import mcpp.toolchain.fingerprint;   // hash_file / hash_string
+import mcpp.modgraph.scanner;        // select_sources, expand_dir_glob
 
 namespace mcpp::build {
 
@@ -97,36 +118,93 @@ std::map<std::string, Row> read_cache(const fs::path& file) {
 
 }  // namespace
 
-std::string source_tree_digest(const fs::path& root, const fs::path& statCache) {
+std::vector<fs::path> named_sources(const fs::path& root, const mcpp::manifest::Manifest& m) {
+    std::vector<fs::path> out;
+    const auto add = [&](const std::vector<std::string>& globs) {
+        out.append_range(mcpp::modgraph::select_sources(root, globs, /*literals=*/false));
+    };
+    add(m.modules.sources);
+    for (auto const& [feature, globs] : m.buildConfig.featureSources) add(globs);
+    for (auto const& row : m.conditionalConfigs) add(row.inputs.sources);
+    for (auto const& target : m.targets)
+        if (!target.main.empty()) add({target.main});
+    return out;
+}
+
+std::vector<fs::path> named_header_directories(const fs::path& root, const mcpp::manifest::Manifest& m) {
+    std::vector<fs::path> out;
+    const auto add = [&](auto const& entries) {
+        for (const fs::path entry : entries)
+            if (entry.is_relative())
+                out.append_range(mcpp::modgraph::expand_dir_glob(root, entry.generic_string()));
+    };
+    add(m.buildConfig.includeDirs);
+    add(m.buildConfig.includeDirsAfter);
+    for (auto const& [feature, entries] : m.buildConfig.featureIncludeDirs) add(entries);
+    for (auto const& row : m.conditionalConfigs) {
+        add(row.inputs.includeDirs);
+        add(row.inputs.includeDirsAfter);
+    }
+    return out;
+}
+
+std::vector<fs::path> named_paths(const fs::path& root, const mcpp::manifest::Manifest& m) {
+    auto out = named_sources(root, m);
+    out.append_range(named_header_directories(root, m));
+    return out;
+}
+
+std::string source_tree_digest(const fs::path& root, const fs::path& statCache,
+                               std::span<const fs::path> named) {
     const auto previous = read_cache(statCache);
+    const auto base = root.lexically_normal();
     std::map<std::string, Row> now;
+    std::set<fs::path> entered;
     bool moved = false;
     std::error_code ec;
-    fs::recursive_directory_iterator it(root, fs::directory_options::skip_permission_denied, ec);
-    for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+
+    const auto read = [&](const fs::directory_entry& file) {
+        const auto at = file.path().lexically_normal();
+        const auto below = at.lexically_relative(base);
+        const auto rel = utf8(below.empty() ? at : below);   // empty: on another drive
+        if (now.contains(rel)) return;
         std::error_code tec;
-        if (it->is_directory(tec)) {
-            const auto name = utf8(it->path().filename());
-            if (name == "target" || name == ".git" || name == ".mcpp"
-                || fs::exists(it->path() / "mcpp.toml", tec))
-                it.disable_recursion_pending();
-            continue;
-        }
-        if (!it->is_regular_file(tec)) continue;
-        if (it->path().filename() == "compile_commands.json") continue;
-        const auto rel = utf8(it->path().lexically_relative(root));
         Row r;
-        r.size = it->file_size(tec);
+        r.size = file.file_size(tec);
         r.mtime = static_cast<long long>(
-            it->last_write_time(tec).time_since_epoch().count());
+            file.last_write_time(tec).time_since_epoch().count());
         if (auto p = previous.find(rel); p != previous.end() && !p->second.hash.empty()
                                          && p->second.size == r.size && p->second.mtime == r.mtime) {
             r.hash = p->second.hash;
         } else {
-            r.hash = mcpp::toolchain::hash_file(it->path());
+            r.hash = mcpp::toolchain::hash_file(file.path());
             moved = true;
         }
         now.emplace(rel, std::move(r));
+    };
+    const auto walk = [&](const fs::path& directory) {
+        entered.insert(directory.lexically_normal());
+        fs::recursive_directory_iterator it(directory, fs::directory_options::skip_permission_denied, ec);
+        for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            std::error_code tec;
+            if (it->is_directory(tec)) {
+                const auto name = utf8(it->path().filename());
+                if (name == "target" || name == ".git" || name == ".mcpp"
+                    || fs::exists(it->path() / "mcpp.toml", tec))
+                    it.disable_recursion_pending();
+                else
+                    entered.insert(it->path().lexically_normal());
+                continue;
+            }
+            if (it->is_regular_file(tec) && it->path().filename() != "compile_commands.json") read(*it);
+        }
+    };
+    walk(root);
+    for (auto const& path : named) {
+        std::error_code tec;
+        const fs::directory_entry entry(path, tec);
+        if (entry.is_regular_file(tec)) read(entry);
+        else if (entry.is_directory(tec) && !entered.contains(path.lexically_normal())) walk(path);
     }
     if (now.size() != previous.size()) moved = true;
 

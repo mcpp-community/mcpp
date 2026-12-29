@@ -7,8 +7,8 @@ description: Use when inspecting or reclaiming the global build cache of mcpp's 
 
 The global build cache holds built dependencies, compiled units, standard
 library modules and host tools, shared by every project of the home. It needs no
-care: once a day a build removes what 30 days did not use and, over 50 GiB, what
-was used least recently (`mcpp self config --cache-max-size 20GiB`, or
+care: a build removes, at most every three hours, what 30 days did not use and, over
+50 GiB, what was used least recently (`mcpp self config --cache-max-size 20GiB`, or
 `--cache-unused-days`; 0 is no limit).
 
 ## Examples

@@ -430,7 +430,7 @@ mcpp self config --format json
 提供者不能服务这个 mcpp 时出现 `unmet`，写明原因：mcpp 自带的那一个由下一次构建替换，配置指名的那一个让位于 mcpp 自带的。`installed` 为
 真时才有 `version` 与 `protocol`。`archivesFrom` 指明归档目录来自哪一层。`state` 是提供者自己记录的路径，其内容不属于
 这份文档。命令不写入任何内容；`--format` 不与 `--mirror`、`--cache-unused-days`、`--cache-max-size`、`--keep-days`、`--update-notice` 同用。
-`cacheMaxSize` 是 `[cache] max_size` 的字节数，`0` 表示没有上限 *(2026.12.28.1+)*。
+`cacheMaxSize` 是 `[cache] max_size` 的字节数，`0` 表示没有上限 *(2026.12.29.1+)*。
 `notices.update` 是 `[notices] update` *（2026.12.20.1+）*。
 
 ### `mcpp.self.update` —— 经 xlings 更新 mcpp *（2026.12.20.1+）*
@@ -477,7 +477,7 @@ mcpp cache list --format json
 
 `data` 是 `{root, entries[]}`，与 `--json` 裸打印出来的一致。
 
-### `mcpp.cache.stats` —— 构建缓存的内容与占用 *(2026.12.28.1+)*
+### `mcpp.cache.stats` —— 构建缓存的内容与占用 *(2026.12.29.1+)*
 
 ```
 mcpp cache stats --format json
@@ -1107,7 +1107,7 @@ mcpp build [target] [-p <member>] [--release] --message-format json
 | `status` | `running`、`ok`、`failed` 或 `cancelled` |
 | `configuration` | `triple`、`profile`、`fingerprint`、`outputDir`、`platform`、`hostPlatform`（2026.10.27.1+） |
 | `compileDatabase` | 该配置的 `compile_commands.json`，或 `null` |
-| `artifacts` | `name`、`kind`（`bin`、`test`、`shared`、`static`）、`path`（位于引擎的该配置的目录中）、`productPath`（产物在其目标与 profile 之下的位置，`target/<目标>/<profile>/bin/…`；测试没有此项，2026.12.28.1+）；可运行的产物另有 `launch`；陈述了程序起点或入口符号时另有 `entry` |
+| `artifacts` | `name`、`kind`（`bin`、`test`、`shared`、`static`）、`path`（位于引擎的该配置的目录中）、`productPath`（产物在其目标与 profile 之下的位置，`target/<目标>/<profile>/bin/…`；测试没有此项，2026.12.29.1+）；可运行的产物另有 `launch`；陈述了程序起点或入口符号时另有 `entry` |
 | `diagnostics` | 失败构建的编译器诊断：`severity`、`message`、`path`、`range` |
 
 **文本** *（2026.11.19.1+）*。结果记录、事件流与每个信封都是 UTF-8。编译器的文本在 mcpp 读入它的地方按其工具链

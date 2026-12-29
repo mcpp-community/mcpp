@@ -1144,16 +1144,26 @@ diagnostic exists for this.
 The check is a measurement, not a declaration: it reads the produced image's
 dynamic symbol table, removes the entries that are copy relocations, and
 reports only those a library in the artifact's own closure **also** defines.
-An arrangement with one copy in the process is silent. Three kinds of shared
-definition are counted and not reported *(2026.9.16.1+ for the last two)*:
-vague linkage, which the loader unifies by design (`STB_WEAK`, and
-`STB_GNU_UNIQUE`, which GCC uses for the static data of inline entities); a
-definition the build links into both images from **one object**, such as the
-`std` module's initialiser in every C++ image that imports `std`; and that same
-initialiser against the toolchain's own C++ runtime, which exports it from
-GCC 16 on. A name of the same shape defined anywhere else is still a finding. The verdict is recorded
-in `target/.build/<key>/resolution.json` under `runtime.symbol_provision`,
-with the count and its denominator, so CI can read it without `readelf`.
+An arrangement with one copy in the process is silent, and so are these shared
+definitions, which are counted and not reported:
+
+| `not_reported` | the definitions | the reason |
+|---|---|---|
+| `vague_linkage` | template instantiations, inline functions, vtables (`STB_WEAK`, and `STB_GNU_UNIQUE`, which GCC uses for the static data of inline entities) | the C++ ABI emits one per image and the loader keeps one |
+| `one_object` *(2026.9.16.1+)* | what the build links into both images from **one object**, such as the `std` module's initialiser in every C++ image that imports `std`; and that initialiser against the toolchain's own C++ runtime, which exports it from GCC 16 on | both are the same code, attributed by the object and never by the shape of the name |
+| `replaced_allocation` *(2026.12.29.1+)* | the global `operator new` and `operator delete` a program defines, against the C++ runtime it loads | the C++ standard makes a program's replacement that of the whole process |
+
+A replacement of the allocation functions is a whole one, in which the program's
+`delete` frees what its `new` gave. A program that defines `operator new` without
+`operator delete`, or the reverse, hands the memory of one allocator to the other
+and is reported; the forms it leaves out (`new[]`, sized, nothrow) call the ones it
+defines. So is another library that defines them,
+because it brings an allocator of its own.
+
+The verdict is recorded in `target/.build/<key>/resolution.json` under
+`runtime.symbol_provision`, with the count, its denominator and, where they are
+not zero, the counts of `not_reported` *(2026.12.29.1+)*, so CI can read it
+without `readelf`.
 
 It is a warning by default and an error under `--strict`. The ways out are
 ordered, and the order matters:
@@ -1569,7 +1579,7 @@ project path or home failed that way, including names the system's code page
 could spell (mcpp#693). The skip of names outside the Windows ANSI code page
 dates from mcpp#516.
 
-### `reproducibility` — how fixed the inputs of a build are (mcpp 2026.12.28.1+)
+### `reproducibility` — how fixed the inputs of a build are (mcpp 2026.12.29.1+)
 
 ```toml
 [build]
@@ -2071,7 +2081,7 @@ anything compiles.
 
 On the MSVC ABI, with cl.exe and with clang alike, the linker writes the debug
 information of a program or a shared library into its program database,
-`<name>.pdb` beside it, when the profile has debug information (2026.12.28.1+;
+`<name>.pdb` beside it, when the profile has debug information (2026.12.29.1+;
 before, the link kept none and a debugger named no function). The program names
 the file without a directory. An optimising profile states `/OPT:REF,ICF`, which
 `/DEBUG` turns off, and no profile links incrementally. A project whose own
@@ -2093,7 +2103,7 @@ database out; `--debug-symbols <dir>` keeps it there.
   built-in definition wholesale. `debug` is another spelling of `dev`: one
   directory, unless the project states a `[profile.debug]` of its own. A name that
   is neither built in nor stated by the project is refused with the closest one
-  (2026.12.28.1+; before, `--profile relase` built with the knobs of `release`).
+  (2026.12.29.1+; before, `--profile relase` built with the knobs of `release`).
 - **The order of the flag lists.** Each of `cflags`, `cxxflags` and `ldflags`
   reaches a command as `[build]`'s, then the profile's, then
   `[target.<selector>.build]`'s: where a compiler or a linker takes the last of
@@ -2170,7 +2180,7 @@ database out; `--debug-symbols <dir>` keeps it there.
   string is refused.
 - **Each profile owns its own directories.** Its products are under
   `target/<target>/<profile>/bin/`, which its name and the target's decide and its
-  knobs do not (2026.12.28.1+). The engine's own directory of a configuration,
+  knobs do not (2026.12.29.1+). The engine's own directory of a configuration,
   `target/.build/<key>/`, is one for each set of knobs, so switching between
   profiles is incremental instead of a full rebuild; the disk cost scales with the
   number of profiles in use.
@@ -2193,7 +2203,7 @@ database out; `--debug-symbols <dir>` keeps it there.
   at most once a day, the directories no configuration used for `[build]
   keep_days` days (config.toml; default 3, `0` keeps all) are removed. The same
   window removes, in the directories that stay, the plans of selections no
-  recorded build names and the package instances no plan uses (2026.12.28.1+).
+  recorded build names and the package instances no plan uses (2026.12.29.1+).
 - **`[build] target_budget` bounds `target/` (2026.11.8.1+).** A size such as
   `target_budget = "20GiB"` in `mcpp.toml` (or config.toml): after every build
   or test run whose `target/` holds more, the directories no configuration
@@ -2237,7 +2247,9 @@ package by its `name@version`, a `git` dependency by its resolved commit, and a
 `<version>+path.<digest>` in `mcpp cache list`. The digest covers every file's
 relative path and content below the dependency's root, except `target/`,
 `.git/`, `.mcpp/`, `compile_commands.json` and a subdirectory with its own
-`mcpp.toml`. Two projects that reach one library through `path`, a clean build,
+`mcpp.toml`. The sources and the header directories the dependency's manifest
+names are covered wherever they lie, `../shared/*.cpp` as well *(2026.12.29.1+)*.
+Two projects that reach one library through `path`, a clean build,
 and a CI run that restores `$MCPP_HOME/build-cache` reuse one entry while the
 library's sources are the same, wherever its tree is checked out; an edit is a
 new key. An entry records the trees that use it *(2026.11.27.1+)*: a tree that

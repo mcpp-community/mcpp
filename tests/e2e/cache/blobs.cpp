@@ -2,7 +2,7 @@
 // SPEC-004 §9 item 28): A entries whose files hold the same bytes share one copy, those a build writes and
 // those written before; B a file that differs is never replaced; C `cache stats` states what the
 // entries hold and what they occupy, and `cache info` what one shares; D over `[cache] max_size`
-// the entry used least recently goes, one of the last day and a std module stay, and the build
+// the entry used least recently goes, one of the last three hours and a std module stay, and the build
 // that collects says so; E a size that is none is reported and the default holds.
 import std;
 import mcpplibs.mtest;
@@ -17,13 +17,13 @@ using nlohmann::json;
 namespace {
 
 // A package entry with one object of `size` bytes of `content`, last used `days` ago.
-fs::path seed(const fs::path& cache, std::string_view name, char content, std::size_t size, int days) {
+fs::path seed(const fs::path& cache, std::string_view name, char content, std::size_t size, int hours) {
     const auto entry = cache / "pkg/seeded" / std::format("{}@1.0.0", name) / "0123456789abcdef";
     fs::create_directories(entry / "obj");
     std::ofstream(entry / "obj/x.o", std::ios::binary) << std::string(size, content);
     std::ofstream(entry / "entry.json", std::ios::binary)
         << std::format(R"({{"schema":1,"package":"seeded/{}@1.0.0","obj":["x.o"],"inputs":{{"features":["{}"]}}}})", name, name);
-    fs::last_write_time(entry / "entry.json", fs::file_time_type::clock::now() - std::chrono::hours{24 * days});
+    fs::last_write_time(entry / "entry.json", fs::file_time_type::clock::now() - std::chrono::hours{hours});
     return entry;
 }
 
@@ -45,7 +45,7 @@ E2E blobs{"cache-blobs", s::home_fixture, [] {
         auto d = stats(nowhere, home);
         expect(eq(d["entries"].get<std::size_t>(), std::size_t{3})) << d.dump(2);
         const auto before = d["occupied"].get<std::uintmax_t>();
-        // A: with no limit on the command line `cache gc` does what a build does once a day.
+        // A: with no limit on the command line `cache gc` does what a build does by itself.
         auto r = s::mcpp({"cache", "gc"}, nowhere, home);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(fs::equivalent(one / "obj/x.o", two / "obj/x.o")) << "A: the same bytes are kept twice";
@@ -105,12 +105,12 @@ E2E blobs{"cache-blobs", s::home_fixture, [] {
         s::project p{{"mcpp.toml", "[package]\nname = \"hello\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "int main() { return 0; }\n"}};
         r = p.mcpp({"build"}, home);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        const auto oldest = seed(cache, "oldest", 'a', kSize, 9), older = seed(cache, "older", 'b', kSize, 5);
+        const auto oldest = seed(cache, "oldest", 'a', kSize, 9 * 24), older = seed(cache, "older", 'b', kSize, 5 * 24);
         const auto newest = seed(cache, "newest", 'c', kSize, 0);
         const auto held = stats(nowhere, home)["occupied"].get<std::uintmax_t>();
         r = s::mcpp({"self", "config", "--cache-max-size", std::to_string(held - kSize / 2)}, nowhere, home);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        // D: a build that did something collects, once a day.
+        // D: a build that did something collects, at most every three hours.
         std::error_code ec;
         fs::remove(cache / ".collected", ec);
         p.write("src/main.cpp", "int main() { return 1 - 1; }\n");
@@ -119,13 +119,26 @@ E2E blobs{"cache-blobs", s::home_fixture, [] {
         expect(!fs::exists(oldest)) << "D: over the limit, and the oldest entry stayed\n" << s::text(r);
         expect(fs::exists(older) && fs::exists(newest)) << "D: more went than the limit asks\n" << s::text(r);
         expect(e2e::contains(s::text(r), "used least recently")) << "D: collected in silence\n" << s::text(r);
-        // An entry of the last day stays, and that the limit does not hold is said.
+        // The record of a collection two hours old spares the next build one, and that of four hours does not.
+        const auto again = [&](int hours) {
+            fs::last_write_time(cache / ".collected", fs::file_time_type::clock::now() - std::chrono::hours(hours));
+            p.write("src/main.cpp", std::format("int main() {{ return {} - {}; }}\n", hours, hours));
+            r = p.mcpp({"build"}, home);
+            expect(fatal(e2e::succeeded(r))) << s::text(r);
+        };
+        const auto four = seed(cache, "four-hours", 'd', kSize, 4);
+        s::mcpp({"self", "config", "--cache-max-size", std::to_string(held - kSize / 2)}, nowhere, home);
+        again(2);
+        expect(fs::exists(older) && fs::exists(four)) << s::text(r);
+        again(4);
+        expect(!fs::exists(older) && fs::exists(newest)) << s::text(r);
+        // An entry of the last three hours stays, and that the limit does not hold is said.
         s::mcpp({"self", "config", "--cache-max-size", "1KiB"}, nowhere, home);
         fs::remove(cache / ".collected", ec);
         e2e::expect_diagnostic("over 1.0 KiB");
         r = s::mcpp({"cache", "gc"}, nowhere, home);
-        expect(!fs::exists(older) && fs::exists(newest)) << s::text(r);
-        expect(e2e::contains(s::text(r), "used in the last day")) << s::text(r);
+        expect(!fs::exists(four) && fs::exists(newest)) << s::text(r);
+        expect(e2e::contains(s::text(r), "used in the last three hours")) << s::text(r);
         // E
         const auto config = root / "config.toml";
         auto text = s::read_file(config);

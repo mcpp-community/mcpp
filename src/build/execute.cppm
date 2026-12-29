@@ -23,6 +23,7 @@ import mcpp.build.test_select;     // the patterns that select tests (SPEC-017 P
 import mcpp.diag;
 import mcpp.build.plan;
 import mcpp.toolchain.triple;
+import mcpp.build.source_digest;   // named_sources, named_header_directories
 import mcpp.build.refusal;         // a set member its platform does not serve; the circle of a joint plan
 import mcpp.libs.path_identity;
 import mcpp.freestanding.runner;
@@ -2665,9 +2666,14 @@ bool environment_file_newer_than(const std::filesystem::path& projectRoot,
     return false;
 }
 
+//
+// `named` is what the project's manifest selects as its sources: a file of a
+// directory other than `src/` is one, and a new one there has no edge that
+// would report it.
 bool sources_newer_than(const std::filesystem::path& projectRoot,
                         std::filesystem::file_time_type ninjaTime,
                         const std::vector<std::filesystem::path>& resourceScripts,
+                        const std::vector<std::filesystem::path>& named,
                         const mcpp::ExtensionTable& extTable) {
     std::error_code ec;
     if (patches_newer_than(projectRoot / "mcpp.toml", ninjaTime)) return true;
@@ -2723,11 +2729,52 @@ bool sources_newer_than(const std::filesystem::path& projectRoot,
     // old list meant a new `import` inside one never invalidated the fast
     // path: ninja recompiled the object, the dyndep edges stayed stale, and
     // nothing reported anything.
-    for (auto& f : mcpp::modgraph::expand_glob(projectRoot, "src/**/*")) {
-        if (!mcpp::affects_graph_shape(mcpp::classify(f, extTable))) continue;
+    const auto newer = [&](const std::filesystem::path& f) {
+        if (!mcpp::affects_graph_shape(mcpp::classify(f, extTable))) return false;
         auto ft = std::filesystem::last_write_time(f, ec);
-        if (ec || ft > ninjaTime) return true;
+        return ec || ft > ninjaTime;
+    };
+    return std::ranges::any_of(mcpp::modgraph::expand_glob(projectRoot, "src/**/*"), newer)
+        || std::ranges::any_of(named, newer);
+}
+
+// What a dependency's manifest names and the walk of its tree does not reach,
+// because it lies outside the tree or in another package's directory
+// (mcpp#1169). Its library's edges read such a file and its tool's do not: the
+// tool is built apart, under the digest that holds the file
+// (mcpp.build.source_digest). A package that holds no other (`nested`) and
+// whose manifest writes no `..` names nothing beyond its tree, and costs a read
+// of that text.
+bool named_beyond_newer_than(const std::filesystem::path& root, bool nested,
+                             std::filesystem::file_time_type ninjaTime, const mcpp::ExtensionTable& extTable) {
+    namespace fs = std::filesystem;
+    if (!nested) {
+        std::ifstream in(root / "mcpp.toml", std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), {});
+        if (!text.contains("..")) return false;
     }
+    const auto m = mcpp::manifest::load(root / "mcpp.toml", {.insideWorkspace = true});
+    if (!m) return true;   // prepare_build reports it
+    const auto base = root.lexically_normal();
+    const auto reached = [&](const fs::path& path) {
+        const auto below = path.lexically_normal().lexically_relative(base);
+        if (below.empty() || *below.begin() == "..") return false;
+        std::error_code ec;
+        auto directory = base;
+        for (auto const& part : below.parent_path())
+            if (directory /= part; fs::exists(directory / "mcpp.toml", ec)) return false;
+        return true;
+    };
+    const auto newer = [&](const fs::path& f) {
+        std::error_code ec;
+        if (!mcpp::affects_graph_shape(mcpp::classify(f, extTable))) return false;
+        const auto at = fs::last_write_time(f, ec);
+        return ec || at > ninjaTime;
+    };
+    for (auto const& f : mcpp::build::named_sources(root, *m))
+        if (!reached(f) && newer(f)) return true;
+    for (auto const& directory : mcpp::build::named_header_directories(root, *m))
+        if (!reached(directory) && std::ranges::any_of(mcpp::modgraph::expand_glob(directory, "**/*"), newer)) return true;
     return false;
 }
 
@@ -2786,13 +2833,15 @@ export bool dep_sources_newer_than(const std::vector<DepSourceRoot>& depSourceRo
         auto it = std::filesystem::recursive_directory_iterator(
             depRoot, std::filesystem::directory_options::skip_permission_denied, ec);
         if (ec) { ec.clear(); return true; }
+        bool nested = false;
         for (; it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
             if (ec) { ec.clear(); return true; }
             const auto& path = it->path();
             if (it->is_directory(ec)) {
                 const auto name = path.filename().string();
-                if (name.starts_with(".") || name == "target"
-                    || std::filesystem::exists(path / "mcpp.toml", ec))
+                const bool package = std::filesystem::exists(path / "mcpp.toml", ec);
+                nested = nested || package;
+                if (name.starts_with(".") || name == "target" || package)
                     it.disable_recursion_pending();
                 ec.clear();
                 continue;
@@ -2801,6 +2850,7 @@ export bool dep_sources_newer_than(const std::vector<DepSourceRoot>& depSourceRo
             auto ft = std::filesystem::last_write_time(path, ec);
             if (ec || ft > ninjaTime) return true;
         }
+        if (named_beyond_newer_than(depRoot, nested, ninjaTime, extTable)) return true;
     }
     return false;
 }
@@ -3013,6 +3063,8 @@ struct FastPathIdentity {
     // already parses the manifest — re-reading it to answer a second question
     // would be a second derivation of the same fact.
     std::vector<std::filesystem::path> resourceScripts;
+    // What it selects as sources (`named_sources`), for the same sweep.
+    std::vector<std::filesystem::path> sources;
     // Same argument one field down: the freshness sweep has to know which
     // extensions are module interfaces in THIS project, and this is already
     // the only manifest read on the fast path.
@@ -3059,6 +3111,7 @@ fast_path_identity(const std::filesystem::path& projectRoot,
         std::string(mcpp::build::cache_mode_name(
             mcpp::build::resolve_cache_mode(*m, ""))),
         m->resources.files,
+        mcpp::build::named_sources(projectRoot, *m),
         mcpp::extension_table_for(m->buildConfig.moduleExtensions,
                                   m->buildConfig.deviceExtensions),
         m->buildConfig.target,
@@ -3546,7 +3599,7 @@ export std::optional<int> try_fast_build(const std::filesystem::path& projectRoo
         .manifest = projectRoot / "mcpp.toml",
         .projectSourcesNewer = [&](std::filesystem::file_time_type ninjaTime) {
             return sources_newer_than(projectRoot, ninjaTime, want->resourceScripts,
-                                      want->extTable);
+                                      want->sources, want->extTable);
         },
     });
     if (!admitted) return fast_path_declined("build", admitted.error());
@@ -3930,7 +3983,7 @@ std::optional<int> try_fast_run(const std::filesystem::path& projectRoot,
         .manifest = projectRoot / "mcpp.toml",
         .projectSourcesNewer = [&](std::filesystem::file_time_type ninjaTime) {
             return sources_newer_than(projectRoot, ninjaTime, want->resourceScripts,
-                                      want->extTable);
+                                      want->sources, want->extTable);
         },
     });
     if (!admitted) return fast_path_declined("run", admitted.error());
@@ -7759,7 +7812,8 @@ fast_test_plan(const std::filesystem::path& projectRoot, const TestOptions& test
         .request = mcpp::build::request_tag(record.value("group", ""), testRequest),
         .manifest = projectRoot / "mcpp.toml",
         .projectSourcesNewer = [&](fs::file_time_type graphTime) {
-            if (sources_newer_than(projectRoot, graphTime, want->resourceScripts, want->extTable)) return true;
+            if (sources_newer_than(projectRoot, graphTime, want->resourceScripts, want->sources, want->extTable))
+                return true;
             std::error_code ec;
             for (auto& f : mcpp::modgraph::expand_glob(projectRoot, "tests/**/*")) {
                 auto ft = fs::last_write_time(f, ec);

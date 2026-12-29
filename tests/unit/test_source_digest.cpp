@@ -89,3 +89,36 @@ UTest an_added_or_removed_file_changes_it{"SourceDigest/AnAddedOrRemovedFileChan
     std::filesystem::remove(t.root / "src/b.cppm");
     expect(eq(t.digest(), a));
 }};
+
+// WHAT THE MANIFEST NAMES IS THE PACKAGE'S, WHEREVER IT LIES (mcpp#1169): a source outside the package's directory, one
+// in a directory that is another package's, and a directory of headers beside it.
+UTest what_the_manifest_names_beyond_the_tree_is_part_of_it{"SourceDigest/WhatTheManifestNamesBeyondTheTreeIsPartOfIt", [] {
+    Tree t;
+    const auto package = t.root / "tools/gen";
+    const auto cache = t.root / "rows.tsv";
+    t.write("tools/gen/main.cpp", "int main() {}\n");
+    t.write("tools/gen/inner/mcpp.toml", "[package]\n");
+    t.write("tools/gen/inner/part.cpp", "int part() { return 1; }\n");
+    t.write("shared/value.cpp", "int value() { return 1; }\n");
+    t.write("include/value.h", "#define V 1\n");
+    const std::vector<std::filesystem::path> named{package / "main.cpp", package / "inner/part.cpp",
+                                                   package / "../../shared/value.cpp", package / "../../include"};
+    const auto digest = [&] { return mcpp::build::source_tree_digest(package, cache, named); };
+    const auto alone = mcpp::build::source_tree_digest(package, cache);
+    const auto a = digest();
+    expect(ne(a, alone));
+    expect(eq(digest(), a)) << "nothing changed";
+    // A name inside the tree is the tree's file, read once.
+    expect(eq(mcpp::build::source_tree_digest(package, cache, std::array{package / "main.cpp", package}), alone));
+    for (const auto& [file, text, first] : std::vector<std::array<std::string_view, 3>>{
+             {"shared/value.cpp", "int value() { return 2; }\n", "int value() { return 1; }\n"},
+             {"tools/gen/inner/part.cpp", "int part() { return 2; }\n", "int part() { return 1; }\n"},
+             {"include/value.h", "#define V 2\n", "#define V 1\n"}}) {
+        t.write(file, text);
+        expect(ne(digest(), a)) << file;
+        t.write(file, first);
+        expect(eq(digest(), a)) << file << " is as it was";
+    }
+    t.write("include/more.h", "");
+    expect(ne(digest(), a)) << "a header added to the directory";
+}};

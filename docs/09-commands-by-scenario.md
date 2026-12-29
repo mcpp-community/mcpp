@@ -25,7 +25,7 @@ everyday build/test loop, [20 — Toolchain Management](20-toolchains.md),
 
 Every output below was produced by the version of mcpp this chapter ships with.
 
-## Where a build leaves its files (2026.12.28.1+)
+## Where a build leaves its files (2026.12.29.1+)
 
 | path | holds | changes with |
 |---|---|---|
@@ -74,7 +74,7 @@ them. Confusing them costs a full rebuild.
 `mcpp clean` removes `target/` entirely, with the products placed elsewhere in the
 project, and the next build recompiles everything. `mcpp clean --keep-latest`
 keeps of each target and profile the configuration its last build used and
-removes the others (2026.12.28.1+); `[build] reproducibility = "relaxed"` does so
+removes the others (2026.12.29.1+); `[build] reproducibility = "relaxed"` does so
 after every build ([04](04-mcpp-toml.md)). `mcpp clean --stale` removes only the fingerprint directories that
 no recorded build still uses, so the configurations in use survive. Each
 configuration directory names in `uses.list` the generated-source directories
@@ -91,7 +91,7 @@ build has used within the window. A plan's `uses.list` states what it uses: its
 instances, the generated sources and build programs above and its entries of the
 build cache, which no longer count as used once the plan is gone; the time of
 the file is the plan's last use, and a build that runs the graph without
-planning renews it (2026.12.28.1+; before, a plan stayed as long as its
+planning renews it (2026.12.29.1+; before, a plan stayed as long as its
 configuration, and of the instances those of the plan that wrote the graph last
 were kept whatever the window). A configuration another build holds is left as
 it is. `mcpp clean --report` gives the size of each configuration's objects,
@@ -137,10 +137,10 @@ key               kind          size       last used  package
 9234eed9ef786c13  std          0.0 B          2d ago  std  (incomplete)
 ```
 
-`mcpp cache gc` collects now what a build collects once a day, by the limits of
+`mcpp cache gc` collects now what a build collects by itself, by the limits of
 config.toml (`[cache] unused_days` and `max_size`,
 [25](25-home-indices-and-store.md)), or by
-`--max-size`, `--older-than` or both (2026.12.28.1+; before, one of the two was
+`--max-size`, `--older-than` or both (2026.12.29.1+; before, one of the two was
 required). By size the entries used least recently go first. A `std` BMI is
 shared by every project on the machine and is excluded from it: rebuilding one
 trades a lot of time for a little disk. `mcpp cache clean --std` is the explicit
@@ -151,10 +151,10 @@ was keyed by, what it shares with others, and when it is collected. `gc` then as
 cache gc`): an ok image's prepared copies and snapshots for another boot
 (openkal-image 0.4, 2026.11.3.1+).
 
-After a successful build, at most once a day, every entry -- package, host tool
+After a successful build, at most every three hours, every entry -- package, host tool
 or `std` -- that no build has used for `[cache] unused_days` days (config.toml;
 default 30, `0` turns it off) is removed, and then, while the cache occupies more
-than `[cache] max_size` (default 50 GiB, `0` turns it off; 2026.12.28.1+), the
+than `[cache] max_size` (default 50 GiB, `0` turns it off; 2026.12.29.1+), the
 entries used least recently. A hit marks an entry used. A `path`
 host tool's or `path` dependency's entry records the trees that use it, one
 file per tree in the entry's `users/` (2026.11.27.1+). When a tree changes, the
@@ -483,7 +483,7 @@ $ mcpp build
   running.
 - `Finished` states the profile and the whole command's time, whether the
   build had work to do or not, and after ` → ` where the products are: the file
-  of one, the directory and the count of several (2026.12.28.1+). A command of a minute or more also states how
+  of one, the directory and the count of several (2026.12.29.1+). A command of a minute or more also states how
   the time was spent, and names the step that took at least a quarter of the
   build when there is one: a compile by its source file, relative to its
   package, and an action by its label.

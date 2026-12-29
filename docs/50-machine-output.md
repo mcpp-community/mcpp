@@ -505,7 +505,7 @@ provider's own record, whose contents are not part of the document. The command
 writes nothing; `--format` does not combine with `--mirror`,
 `--cache-unused-days`, `--cache-max-size`, `--keep-days` or `--update-notice`.
 `notices.update` is `[notices] update` *(2026.12.20.1+)*; `cacheMaxSize` is
-`[cache] max_size` in bytes, `0` for none *(2026.12.28.1+)*.
+`[cache] max_size` in bytes, `0` for none *(2026.12.29.1+)*.
 
 ### `mcpp.self.update` — an update of mcpp through xlings *(2026.12.20.1+)*
 
@@ -555,7 +555,7 @@ mcpp cache list --format json
 
 `data` is `{root, entries[]}`, the same document `--json` prints bare.
 
-### `mcpp.cache.stats` — what the build cache holds and occupies *(2026.12.28.1+)*
+### `mcpp.cache.stats` — what the build cache holds and occupies *(2026.12.29.1+)*
 
 ```
 mcpp cache stats --format json
@@ -1243,7 +1243,7 @@ terminal is therefore visible to an IDE that reads the record, and the reverse.
 | `status` | `running`, `ok`, `failed`, or `cancelled` |
 | `configuration` | `triple`, `profile`, `fingerprint`, `outputDir`, `platform`, `hostPlatform` (2026.10.27.1+) |
 | `compileDatabase` | the configuration's `compile_commands.json`, or `null` |
-| `artifacts` | `name`, `kind` (`bin`, `test`, `shared`, `static`), `path` (in the engine's directory of the configuration), `productPath` (where the product stands under its target and profile, `target/<target>/<profile>/bin/…`; absent for a test, 2026.12.28.1+), for a runnable product `launch`, and `entry` when the program's beginning or its entry symbol was stated |
+| `artifacts` | `name`, `kind` (`bin`, `test`, `shared`, `static`), `path` (in the engine's directory of the configuration), `productPath` (where the product stands under its target and profile, `target/<target>/<profile>/bin/…`; absent for a test, 2026.12.29.1+), for a runnable product `launch`, and `entry` when the program's beginning or its entry symbol was stated |
 | `diagnostics` | the compilers' diagnostics of a failed build: `severity`, `message`, `path`, `range` |
 
 **Text** *(2026.11.19.1+)*. The record, the event stream and every envelope are

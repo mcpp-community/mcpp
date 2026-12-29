@@ -201,11 +201,14 @@ E2E products_suite{"products", s::home_fixture, [] {
         build_ok(p.mcpp({"build"}), "build");
         const auto dir = s::glob(p.at("target"), ".build/*").front();
         const auto triple = products(p, "dev").parent_path().parent_path();
-        // As 2026.12.27.3 left it: the configuration beside its target's name, no products placed.
+        // As 2026.12.27.3 left it: the configuration beside its target's name, no products placed. Copied, and
+        // the graph removed: on Windows a process of the compiler may hold a file of the directory a while yet.
         fs::remove_all(triple);
         fs::create_directories(triple);
-        fs::rename(dir, triple / dir.filename());
-        fs::remove_all(p.at("target/.build"));
+        fs::copy(dir, triple / dir.filename(), fs::copy_options::recursive);
+        fs::remove(dir / "build.ninja");
+        std::error_code held;
+        fs::remove_all(p.at("target/.build"), held);
         for (const auto* record : {".products.json", ".build_cache"}) p.remove(std::format("target/{}", record));
         build_ok(p.mcpp({"build"}), "the first build after the upgrade");
         expect(eq(configurations(p), std::size_t{1}));

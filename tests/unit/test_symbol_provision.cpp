@@ -292,3 +292,44 @@ UTest an_initialiser_shaped_name_without_shared_provenance_is_still_reported{"Sy
     expect(eq(sp::drop_shared_plan_definitions(conflicts, {}), 0u));
     expect(eq(conflicts.size(), 1u));
 }};
+
+// mcpp#1167. A program's `operator new` and `operator delete` are those of the whole process by the standard's own
+// words, the C++ runtime included; of another library they are a second provider still.
+UTest a_program_that_replaces_the_allocation_functions_is_no_finding{"SymbolProvision/AProgramThatReplacesTheAllocationFunctionsIsNoFinding", [] {
+    const std::string runtime = "/tc/lib64/libstdc++.so.6", other = "/pkg/lib/libjemalloc.so.2";
+    const std::vector<sp::Export> exports{{"_ZdlPv", true}, {"_ZdlPvm", true}, {"_Znwm", true}, {"inflate", true}};
+    std::vector<sp::Conflict> conflicts{
+        { .name = "_ZdlPv",  .isFunc = true, .alsoProvidedBy = {runtime} },
+        { .name = "_ZdlPvm", .isFunc = true, .alsoProvidedBy = {runtime} },
+        { .name = "_Znwm",   .isFunc = true, .alsoProvidedBy = {runtime, other} },
+        { .name = "inflate", .isFunc = true, .alsoProvidedBy = {runtime} },
+    };
+    expect(eq(sp::drop_replaced_allocation(conflicts, exports), 3u));
+    expect(fatal(eq(conflicts.size(), 2u)));
+    expect(eq(conflicts[0].name, "_Znwm"));
+    expect(eq(conflicts[0].alsoProvidedBy, std::vector<std::string>{other}));
+    // Only the allocation functions are the program's to replace.
+    expect(eq(conflicts[1].name, "inflate"));
+}};
+
+// `new` of one allocator and `delete` of another: the memory of one is handed to the other.
+UTest a_half_replacement_is_still_reported{"SymbolProvision/AHalfReplacementIsStillReported", [] {
+    const auto left = [](std::vector<sp::Export> exports) {
+        std::vector<sp::Conflict> conflicts;
+        for (const auto& one : exports)
+            conflicts.push_back({.name = one.name, .isFunc = true, .alsoProvidedBy = {"/tc/lib/libc++.so.1"}});
+        (void)sp::drop_replaced_allocation(conflicts, exports);
+        return conflicts.size();
+    };
+    expect(eq(left({{"_Znwm", true}}), 1u));
+    expect(eq(left({{"_ZdlPv", true}}), 1u));
+    expect(eq(left({{"_ZdlPv", true}, {"_Znwm", true}}), 0u));
+    // A form left to the runtime calls the program's: `new[]` its `new`, `delete[]` its `delete`.
+    expect(eq(left({{"_ZdlPv", true}, {"_Znam", true}, {"_Znwm", true}}), 0u));
+    expect(eq(left({{"_ZdaPv", true}, {"_ZdlPv", true}, {"_Znwm", true}}), 0u));
+    expect(eq(left({{"_ZdaPv", true}, {"_Znam", true}}), 0u));
+    expect(eq(left({{"_Znam", true}}), 1u));
+    expect(eq(left({{"_ZdlPv", true}, {"_Znwm", true}, {"_ZnwmSt11align_val_t", true}}), 3u));
+    // 32-bit spelling of the size.
+    expect(eq(left({{"_ZdlPv", true}, {"_Znwj", true}}), 0u));
+}};

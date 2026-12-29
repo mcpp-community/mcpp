@@ -512,6 +512,63 @@ int main() {
         expect(!gbuilt3) << "the entry for commit A was not reused";
     };
 
+    "a package follows the files its manifest names outside its directory"_test[s::gcc] = [] {
+        // mcpp#1169: a tool compiled from sources and headers of the tree beside it was served from
+        // the tool store after they changed, and a library from the build cache: the digest that
+        // names a `path` package held its directory alone.
+        const s::options home{.where = s::home::linked};
+        const s::project p{s::case_dir() / "app", {
+            {"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n"
+                          "gen = { path = \"tools/gen\", tools = [\"gen\"] }\npart = { path = \"part\" }\n"},
+            {"tools/gen/mcpp.toml", "[package]\nname    = \"gen\"\nversion = \"0.1.0\"\n\n[build]\nsources = [\"main.cpp\", \"../../shared/tool*.cpp\"]\n"
+                                    "include_dirs = [\"../../include\"]\n\n[targets.gen]\nkind = \"bin\"\nmain = \"main.cpp\"\n"},
+            {"tools/gen/main.cpp", "#include <cstdio>\n#include \"tool.h\"\nint tool_value();\nint main(int, char** argv) {\n    std::FILE* f = std::fopen(argv[1], \"w\");\n"
+                                   "    std::fprintf(f, \"int generated() { return %d; }\\n\", tool_value() + TOOL);\n    std::fclose(f);\n}\n"},
+            {"part/mcpp.toml", "[package]\nname    = \"part\"\nversion = \"0.1.0\"\n\n[build]\nsources = [\"../shared/part.cpp\"]\n\n[targets.part]\nkind = \"lib\"\n"},
+            {"build.mcpp", runner({}, "gen", "gen")},
+            {"src/main.cpp", "#include <cstdio>\nint generated();\nint part();\nint main() { std::printf(\"ANSWER=%d\\n\", generated() + part()); }\n"}}};
+        // `warm`: over the last build's directory, whose record is asked first; otherwise what a
+        // store or a cache holds is all there is. Only a file whose text differs is written.
+        const auto answer = [&](int tool, int header, int part, bool warm = false) {
+            const auto put = [&](std::string_view file, const std::string& text) {
+                if (!p.exists(file) || p.read(file) != text) p.write(file, text);
+            };
+            put("shared/tool.cpp", std::format("int tool_value() {{ return {}; }}\n", tool));
+            put("include/tool.h", std::format("#define TOOL {}\n", header));
+            put("shared/part.cpp", std::format("int part() {{ return {}; }}\n", part));
+            if (!warm) p.remove("target");
+            const auto b = p.mcpp({"build"}, home);
+            expect(fatal(e2e::succeeded(b))) << s::text(b);
+            return s::last_starting(s::text(p.mcpp({"run"}, home)), "ANSWER=");
+        };
+        expect(eq(answer(1, 10, 100), std::string("ANSWER=111")));
+        expect(eq(answer(2, 10, 100), std::string("ANSWER=112"))) << "a source outside the tool's directory";
+        expect(eq(answer(2, 20, 100), std::string("ANSWER=122"))) << "a header outside the tool's directory";
+        expect(eq(answer(2, 20, 200), std::string("ANSWER=222"))) << "a source outside the library's directory";
+        expect(eq(answer(1, 10, 100), std::string("ANSWER=111"))) << "and all of them as they were";
+        expect(eq(answer(3, 10, 100, true), std::string("ANSWER=113"))) << "a source outside the tool's directory, warm";
+        expect(eq(answer(3, 30, 100, true), std::string("ANSWER=133"))) << "a header outside the tool's directory, warm";
+        expect(eq(answer(3, 30, 300, true), std::string("ANSWER=333"))) << "a source outside the library's directory, warm";
+        // A new file one of the patterns selects: the tool's, by a pattern that leaves its directory.
+        p.write("shared/tool_more.cpp", "int more() { return 1; }\n");
+        const auto b = p.mcpp({"build"}, home);
+        expect(fatal(e2e::succeeded(b))) << s::text(b);
+        expect(s::has_line(s::text(b), "Building.*host tool")) << "a new source of the tool was not seen: " << s::text(b);
+    };
+
+    "a new source outside src is compiled by the next build"_test = [] {
+        // The record of the last build was replayed: its check walked `src/` alone, whatever the
+        // manifest selects, and a file that is new has no edge in the graph (mcpp#1169).
+        const s::project p{s::case_dir() / "app", {
+            {"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[build]\nsources = [\"src/*.cpp\", \"lib/*.cpp\"]\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+            {"src/main.cpp", "int main() { return 0; }\n"}, {"lib/a.cpp", "int a() { return 1; }\n"}}};
+        auto b = p.mcpp({"build"});
+        expect(fatal(e2e::succeeded(b))) << s::text(b);
+        p.write("lib/b.cpp", "#error the new source is compiled\n");
+        b = p.mcpp({"build"});
+        expect(!e2e::succeeded(b) && e2e::contains(s::text(b), "the new source is compiled")) << s::text(b);
+    };
+
     "698 a tool source under its dependency has a bounded address"_test = [] {
         // #641 item 3: a source a build program takes from under its dependency's root has the
         // object address obj/<declaring>/__pkg/<owner>/<path inside the owner>, which does not

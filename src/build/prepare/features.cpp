@@ -1550,7 +1550,7 @@ static std::vector<std::string> tool_upstream_keys(PrepareState& state, const st
             const auto at = mcpp::libs::path_identity::given(dir / spec.path);
             auto dm = mcpp::manifest::load(at / "mcpp.toml", {.insideWorkspace = true});
             keys.push_back(std::format("{}@{}+path.{}", name, dm ? dm->package.version : std::string{},
-                                       tree_content_digest(state, at).substr(0, 16)));
+                                       tree_content_digest(state, at, dm ? *dm : mcpp::manifest::Manifest{}).substr(0, 16)));
             if (dm && seen.insert(mcpp::libs::path_identity::resolved(at)).second) work.emplace_back(at, std::move(*dm));
         }
     }

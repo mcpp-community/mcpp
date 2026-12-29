@@ -151,8 +151,11 @@ UTest malformed_certificate_never_releases_capacity{"CompilerTransaction/Malform
 UTest a_reservation_that_names_nothing_holds_no_slot{"CompilerTransaction/AReservationThatNamesNothingHoldsNoSlot", [] {
     // Its attempt went with a retired generation (`mcpp clean`), or the machine ended while the record was written.
     Transaction t;auto a=t.prepare();t.admitted(a);
-    fs::remove_all(t.generation);
+    std::ofstream(a.directory/"prepared").close();
     auto available=tx::reservation_available(t.reservation);
+    expect(fatal(bool(available))) << available.error();expect(*available);
+    fs::remove_all(t.generation);
+    available=tx::reservation_available(t.reservation);
     expect(fatal(bool(available))) << available.error();expect(*available);
     std::ofstream(t.reservation).close();
     available=tx::reservation_available(t.reservation);

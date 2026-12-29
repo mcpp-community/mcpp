@@ -453,7 +453,7 @@ store 或宿主的库不会**（mcpp 2026.9.16.1+）。规则是 dh_strip 的「
 
 Mach-O 与 MSVC 的 PE 把调试信息放在映像之外，因此那里什么都不剥离，`Packing`
 这一行只在确实发生剥离的那一行上写「stripped」。在 MSVC ABI 上，它是带 `debug` 的 profile 留在程序或库旁边的程序数据库
-（`<名>.pdb`）：包不携带它，`--debug-symbols <dir>` 把它复制到该目录（2026.12.28.1+）。`--no-strip` 与
+（`<名>.pdb`）：包不携带它，`--debug-symbols <dir>` 把它复制到该目录（2026.12.29.1+）。`--no-strip` 与
 `--debug-symbols` 管辖每一个被剥离的文件。自己暂存库的构建程序，通过
 `mcpp::pack_strip()` 与 `mcpp::pack_debug_symbols_dir()` 读到同一个决定
 （[30 —— build.mcpp](30-build-mcpp.md)）。

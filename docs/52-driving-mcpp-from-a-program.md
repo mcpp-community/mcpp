@@ -131,7 +131,7 @@ no home and no network, and describes the release that prints it. An
 instruction for a particular agent can be the single line "run
 `mcpp --agent-skill-doc`".
 
-`mcpp --agent-skill-doc <word>` prints one sheet *(2026.12.28.1+)*: of a command
+`mcpp --agent-skill-doc <word>` prints one sheet *(2026.12.29.1+)*: of a command
 (`pack`), of a topic that no command is about, or of a package
 (`mcpplibs.mwrap`). The topics are `project` (how a project is laid out and
 written), `plugins` (build programs and plugins) and `openkal` (building for

@@ -350,7 +350,7 @@ or a `host` other than the two words is refused before anything is applied.
 The token calls keep their meaning; overriding, `enabled` and the one supplier
 per name follow the rules of data.
 
-### `place_products` — the products in a directory of the project's own (2026.12.28.1+, protocol 23)
+### `place_products` — the products in a directory of the project's own (2026.12.29.1+, protocol 23)
 
 ```cpp
 mcpp::place_products("out/bin");
@@ -2165,7 +2165,7 @@ be declared by one of the feature's units. A feature that states
 `device_extensions` too compiles those sources, and the program calls the
 module's `compile()` when the project has some; one that does not has no source to
 wait for, and the program calls its `apply()` in every build of a project that
-requests the feature (2026.12.28.1+; refused before). The features of a collection:
+requests the feature (2026.12.29.1+; refused before). The features of a collection:
 
 ```toml
 # the collection's manifest

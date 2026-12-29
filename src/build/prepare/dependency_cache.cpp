@@ -623,7 +623,8 @@ static void serve_or_fill(PrepareState& state, BuildContext& ctx, std::size_t i,
         task.treeRoot = depIdent->sourceRef.empty() ? pkgRoot.root
                                                     : std::filesystem::path(depIdent->sourceRef);
         task.treeRows = tree_digest_rows(task.treeRoot);
-        task.treeDigest = tree_content_digest(state, task.treeRoot);
+        task.treeNamed = named_paths(task.treeRoot, pkgRoot.manifest);
+        task.treeDigest = tree_content_digest(state, task.treeRoot, pkgRoot.manifest);
     }
     ctx.depsToPopulate.push_back(std::move(task));
 }
@@ -671,7 +672,7 @@ void populate_dependency_cache(BuildContext& ctx) {
     if (ctx.cacheMode != CacheMode::Global) ctx.depsToPopulate.clear();
     for (auto& task : ctx.depsToPopulate) {
         if (!task.treeRoot.empty()) {
-            if (mcpp::build::source_tree_digest(task.treeRoot, task.treeRows) != task.treeDigest) {
+            if (mcpp::build::source_tree_digest(task.treeRoot, task.treeRows, task.treeNamed) != task.treeDigest) {
                 const auto tree = task.treeRoot.lexically_normal().generic_u8string();
                 mcpp::diag::degraded("build/cache", std::format(
                     "the sources of {} changed while it was built ({}), so its build was not stored in the global cache",

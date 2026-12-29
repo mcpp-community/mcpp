@@ -193,7 +193,7 @@ inline void pack_program(const char* name) {
 }
 
 // THE PRODUCTS OF THIS PACKAGE, PLACED IN ONE MORE DIRECTORY (protocol 23, mcpp
-// 2026.12.28.1). When a build of the package has succeeded, its programs and
+// 2026.12.29.1). When a build of the package has succeeded, its programs and
 // libraries, with the files beside them, are placed in `dir`, a path relative
 // to the project's root with `/` separators. The engine's own path,
 // `target/<target>/<profile>/bin/`, stays. The files are replaced by a rename,

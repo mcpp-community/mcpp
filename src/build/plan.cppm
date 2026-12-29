@@ -5697,7 +5697,7 @@ std::map<std::string, std::int64_t> read_instances(const std::filesystem::path& 
     for (std::string line; std::getline(in, line);) {
         const auto tab = line.find('\t');
         if (tab == std::string::npos) continue;
-        // What follows the time, a release before 2026.12.28.1 wrote.
+        // What follows the time, a release before 2026.12.29.1 wrote.
         std::from_chars(line.data() + tab + 1, line.data() + line.size(), out[line.substr(0, tab)]);
     }
     return out;

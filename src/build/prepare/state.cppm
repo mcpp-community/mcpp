@@ -1451,7 +1451,8 @@ std::string payloads_text(const PrepareState& state, std::string_view was);
 // The content digest of a tree that can change in place, once per tree in a
 // preparation; the stat rows that spare reading unchanged files are kept under
 // the home, shared by every project that reaches the tree.
-std::string tree_content_digest(PrepareState& state, const std::filesystem::path& root);
+std::string tree_content_digest(PrepareState& state, const std::filesystem::path& root,
+                                const mcpp::manifest::Manifest& manifest);
 // Where those stat rows are kept for `root`.
 std::filesystem::path tree_digest_rows(const std::filesystem::path& root);
 // Where the build program of package `i` keeps its files: its cache, its

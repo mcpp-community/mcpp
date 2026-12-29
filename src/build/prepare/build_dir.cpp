@@ -100,7 +100,7 @@ bool same_toolchain(std::string_view was, std::string_view base, const mcpp::too
 } // namespace
 
 // A DIRECTORY AN EARLIER MCPP NAMED BY THE WHOLE FINGERPRINT (before
-// 2026.11.13.1) or kept at `target/<target>/<key>` (before 2026.12.28.1), or one
+// 2026.11.13.1) or kept at `target/<target>/<key>` (before 2026.12.29.1), or one
 // this configuration left under another name, is taken over once by the lineage
 // it records; from then on the name holds.
 // What a directory's record says changed: the base when only its line differs
