@@ -28,10 +28,12 @@ struct Graph {
     void write(std::string_view name, std::string_view text) const { std::ofstream(dir / name, std::ios::binary) << text; }
     bool holds(std::string_view name) const { return fs::exists(dir / name); }
     graph_run::Graph of() const { return {.dir = dir, .program = ""}; }
-    graph_run::Outcome run(graph_run::Options options = {}) {
+    graph_run::Outcome run(graph_run::Options options = {}, std::string file = "build.ninja") {
         lines.clear();
         steps = 0;
-        return graph_run::run(of(), options, {.step = [&](const auto&) { ++steps; },
+        auto graph = of();
+        graph.file = std::move(file);
+        return graph_run::run(graph, options, {.step = [&](const auto&) { ++steps; },
                                               .line = [&](std::string_view line) { lines.emplace_back(line); }});
     }
     bool says(std::string_view text) const {
@@ -42,6 +44,8 @@ struct Graph {
 // Commands of the system's interpreter, as text of a rule.
 constexpr bool kWindows = mcpplibs::os::is_windows;
 constexpr std::string_view kCopy  = kWindows ? "cmd /c copy /y $in $out" : "cp $in $out";
+// Leaves a file that is there as it is.
+constexpr std::string_view kKeep  = kWindows ? "cmd /c if not exist $out echo kept> $out" : "test -e $out || echo kept > $out";
 constexpr std::string_view kFail  = kWindows ? "cmd /c echo no such luck& exit 3" : "echo no such luck; exit 3";
 constexpr std::string_view kBegin = kWindows ? "cmd /c echo begun> $out& ping -n 60 127.0.0.1" : "echo begun > $out; tail -f /dev/null";
 // Something left running that holds the command's output open.
@@ -163,4 +167,37 @@ UTest what_a_command_read_is_asked_of_the_log{"GraphRun/WhatACommandReadIsAskedO
     expect(fatal(eq(read.size(), 1uz)));
     expect(eq(read.at("made.txt"), std::vector<std::string>{"a.txt", "b.txt"}));
     expect(graph_run::up_to_date(g.of(), {}));
+}};
+
+// Two plans of one configuration: a graph and logs each, and one file both write.
+UTest what_another_graph_wrote_is_made_again{"GraphRun/WhatAnotherGraphWroteIsMadeAgain", [] {
+    Graph g("");
+    for (const std::string_view plan : {"a", "b"}) {
+        fs::create_directories(g.dir / "plans" / plan);
+        g.write(std::format("{}.txt", plan), plan);
+        g.write(std::format("plans/{}/build.ninja", plan),
+                std::format("builddir = plans/{0}\nrule copy\n  command = {1}\nrule keep\n  command = {2}\n  restat = 1\n"
+                            "build out.txt: copy {0}.txt\nbuild same.txt: keep {0}.txt\n", plan, kCopy, kKeep));
+    }
+    const auto run = [&](std::string_view plan) {
+        const auto r = g.run({}, std::format("plans/{}/build.ninja", plan));
+        expect(eq(r.exit_code, 0)) << g.lines;
+        std::ifstream in(g.dir / "out.txt");
+        std::string text;
+        std::getline(in, text);
+        expect(eq(text, std::string(plan))) << g.lines;
+        return g.steps;
+    };
+    expect(eq(run("a"), 2uz));
+    expect(eq(run("a"), 0uz));
+    expect(eq(run("b"), 2uz));
+    // Only the file the other one wrote: `same.txt` was left alone by it.
+    expect(eq(run("a"), 1uz)) << g.lines;
+    expect(eq(run("a"), 0uz)) << g.lines;
+    expect(eq(run("b"), 1uz)) << g.lines;
+    // Asked without running, the answer is the same.
+    auto a = g.of();
+    a.file = "plans/a/build.ninja";
+    expect(!graph_run::up_to_date(a, {}));
+    expect(graph_run::up_to_date(a, {"same.txt"}));
 }};

@@ -60,6 +60,7 @@ std::map<std::string, std::vector<std::string>> recorded_inputs(const Graph& gra
 module :private;
 
 import ninja;
+import mcpplibs.os.fs;
 import mcpplibs.os.platform;
 import mcpp.build.capacity;
 import mcpp.effects;
@@ -233,6 +234,89 @@ private:
     int                                handle_;
 };
 
+// ─── Graphs that share a directory ───────────────────────────────────────
+
+constexpr std::string_view kLog = ".ninja_log";
+
+// The logs of a graph lie in its `builddir`, which mcpp states before the first rule, else beside the graph.
+std::filesystem::path logs_of(const Graph& graph) {
+    std::ifstream in(graph.dir / graph.file, std::ios::binary);
+    for (std::string line; std::getline(in, line) && !line.starts_with("rule ") && !line.starts_with("build ");)
+        if (constexpr std::string_view key = "builddir = "; line.starts_with(key)) {
+            while (line.ends_with('\r')) line.pop_back();
+            return graph.dir / line.substr(key.size());
+        }
+    return graph.dir;
+}
+
+// The other graphs' logs, each by its place, its size and its time: a line for each.
+std::vector<std::pair<std::filesystem::path, std::string>> logs_beside(const Graph& graph, const std::filesystem::path& own) {
+    std::vector<std::pair<std::filesystem::path, std::string>> logs;
+    const auto add = [&](const std::filesystem::path& dir) {
+        if (dir == own) return;
+        const auto file = dir / kLog;
+        if (const auto stamp = mcpplibs::os::fs::stamp_of(file)) logs.emplace_back(file, std::format("{} {} {}\n", dir.filename().generic_string(), stamp->size, stamp->modified_ns));
+    };
+    add(graph.dir);
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(graph.dir / "plans", ec), end; !ec && it != end; it.increment(ec)) add(it->path());
+    std::ranges::sort(logs);
+    return logs;
+}
+
+// The log's text without the entries of `outputs` (its fourth column).
+std::string without(std::string_view log, const std::set<std::string, std::less<>>& outputs) {
+    std::string kept;
+    for (const auto part : std::views::split(log, '\n')) {
+        const std::string_view line(part);
+        std::size_t from = 0;
+        for (int column = 0; column < 3 && from != std::string_view::npos; ++column)
+            if (from = line.find('\t', from); from != std::string_view::npos) ++from;
+        if (from != std::string_view::npos && outputs.contains(line.substr(from, line.find('\t', from) - from))) continue;
+        if (!line.empty()) kept.append(line) += '\n';
+    }
+    return kept;
+}
+
+// THE FILES ARE ONE, THE LOGS ARE NOT. Each plan of a configuration has a graph and logs of its own and writes the same
+// objects, interfaces and libraries (SPEC-011 §2). Ninja takes a file for made when the log of the graph it runs has the
+// command, whoever wrote the file since. One plan staged a dependency's interface, another plan staged that of another
+// revision over it, and the first found its own command in its log and a file newer than its input: it built with the
+// other revision and said nothing. What another graph wrote after this one, with another command, is taken out of this
+// one's log before ninja reads it, and is made again.
+//
+// An entry's time is that of the file where the command wrote it, and that of the command's start where it left an equal
+// file alone: a file older than the entry is still this graph's.
+void forget_rewritten(const Graph& graph) {
+    const auto own = logs_of(graph);
+    const auto logs = logs_beside(graph, own);
+    const auto mine = mcpplibs::os::fs::read(own / kLog);
+    if (logs.empty() || !mine) return;
+    // What was compared before is not read again: most builds follow one of their own plan.
+    const auto note = own / ".ninja_log.beside";
+    const auto before = mcpplibs::os::fs::read(note).value_or("");
+    const auto now = logs | std::views::values | std::views::join | std::ranges::to<std::string>();
+    if (before == now) return;
+    std::string why;
+    ninja::BuildLog log;
+    if (log.Load((own / kLog).string(), &why) != ninja::LOAD_SUCCESS) return;   // ninja says it
+    const ninja::RootedDisk disk(graph.dir.string());
+    std::set<std::string, std::less<>> rewritten;
+    const auto compare = [&](const ninja::BuildLog::LogEntry& theirs) {
+        const auto* ours = log.LookupByOutput(theirs.output);
+        if (!ours || ours->command_hash == theirs.command_hash || ours->mtime >= theirs.mtime) return;
+        if (disk.Stat(theirs.output, &why) >= theirs.mtime) rewritten.insert(theirs.output);
+    };
+    for (const auto& [file, stated] : logs) {
+        if (before.contains(stated)) continue;
+        ninja::BuildLog other;
+        if (other.Load(file.string(), &why) != ninja::LOAD_SUCCESS) continue;
+        for (const auto& [output, entry] : other.entries()) compare(*entry);
+    }
+    if (!rewritten.empty() && !mcpplibs::os::fs::write_atomic(own / kLog, without(*mine, rewritten))) return;
+    (void)mcpplibs::os::fs::write_atomic(note, now);
+}
+
 Outcome run_carried(const Graph& graph, const Options& options, const Listener& listener) {
     take_debug_topics();
     const EndsBeforeMcpp ends;
@@ -290,10 +374,12 @@ std::string program() {
 }
 
 Outcome run(const Graph& graph, const Options& options, const Listener& listener) {
+    forget_rewritten(graph);
     return graph.program.empty() ? run_carried(graph, options, listener) : run_program(graph, options, listener);
 }
 
 bool up_to_date(const Graph& graph, const std::vector<std::string>& goals) {
+    forget_rewritten(graph);
     if (graph.program.empty()) {
         auto dir = ninja::BuildDir::Open(graph.dir.string(), {.graph = graph.file, .read_only = true});
         return dir && (*dir)->UpToDate(goals).value_or(false);

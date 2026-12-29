@@ -423,6 +423,49 @@ int main() {
         expect(eq(occurrences(updated, "branch=main@" + two), std::size_t{2})) << "B: the update did not advance the branch for both packages\n" << updated;
     };
 
+    "a revision that another selection built over is made again"_test = [] {
+        // SPEC-011 §2 item 13. Two selections of a workspace have a graph and a log each and write one interface of the
+        // dependency. The whole workspace names revision one, member a alone revision two in between; the whole then
+        // found its own command in its log and built with revision two, and said nothing. Twice: the first time the
+        // interface is compiled, and from the second it is placed from the cache.
+        const auto tmp = s::case_dir();
+        s::project lib{tmp / "lib", {{"mcpp.toml", "[package]\nname      = \"answer\"\nnamespace = \"shared\"\nversion   = \"0.1.0\"\n[targets.answer]\nkind = \"lib\"\n"}}};
+        const auto revision = [&](int answer) {
+            lib.write("src/answer.cppm", std::format("export module shared.answer;\nexport inline int answer() {{ return {}; }}\n", answer));
+            git(lib.dir(), {"add", "-A"});
+            git(lib.dir(), {"commit", "--quiet", "-m", std::format("{}", answer)});
+            return git(lib.dir(), {"rev-parse", "HEAD"});
+        };
+        git(lib.dir(), {"init", "--quiet", "-b", "main"});
+        const std::array revisions{revision(1), revision(2)};
+        s::project ws{tmp / "ws", {}};
+        for (const std::string m : {"a", "b"}) {
+            ws.write(m + "/mcpp.toml", std::format("[package]\nname    = \"{0}\"\nversion = \"0.1.0\"\n[targets.{0}]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"
+                                                   "[dependencies]\nshared.answer = {{ workspace = true }}\n", m));
+            ws.write(m + "/src/main.cpp", "import shared.answer;\nint main() { return answer(); }\n");
+        }
+        const auto build = [&](int answer, std::vector<std::string> selection, std::initializer_list<std::string> members) {
+            ws.write("mcpp.toml", std::format("[workspace]\nmembers = [\"a\", \"b\"]\n[workspace.dependencies]\nshared.answer = {{ git = \"file://{}\", rev = \"{}\" }}\n",
+                                              lib.dir().generic_string(), revisions[static_cast<std::size_t>(answer - 1)]));
+            selection.insert(selection.begin(), "build");
+            const auto r = ws.mcpp(selection);
+            expect(fatal(e2e::succeeded(r))) << s::text(r);
+            for (const auto& m : members) {
+                const auto programs = s::glob(ws.at("target"), std::format("*/dev/bin/{0}/{1}", m, s::exe(m)));
+                expect(fatal(eq(programs.size(), 1uz))) << m;
+                expect(eq(s::run(programs.front()).status, answer)) << m << " was built with the other revision\n" << s::text(r);
+            }
+        };
+        for (int round = 0; round != 2; ++round) {
+            build(1, {"--workspace"}, {"a", "b"});
+            build(2, {"-p", "a"}, {"a"});
+        }
+        build(1, {"--workspace"}, {"a", "b"});
+        // Nothing is made twice for it: the next build of the same selection has nothing to do.
+        const auto again = ws.mcpp({"build", "--workspace"});
+        expect(e2e::succeeded(again) && s::lacks(s::text(again), "Compiling")) << s::text(again);
+    };
+
     "1084 a build program's git branch is described at the project's locked commit"_test[s::gcc] = [] {
         // A build program reaching a git branch is planned, when the project is described, in a
         // directory of its own under the cache, which has no lock: the project's lock answers
