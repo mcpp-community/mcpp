@@ -1563,11 +1563,13 @@ std::optional<BootstrapProgress> download_progress_of(const DataEvent& event) {
 
 // The events of one `xlings interface update_packages` run, rendered with the
 // renderer every other acquisition uses (mcpp::ui::ProgressBar and
-// DownloadProgress). A `progress` event carries a phase and a percentage;
-// one bar is drawn per phase (xlings reports `index_sync`, one event per
-// repository, and `index_rebuild`, one event per descriptor file), so a
-// refresh prints a few lines off a terminal rather than one per file. A
-// `download_progress` data event is an index artifact being fetched. A line
+// DownloadProgress). A `progress` event carries a phase and a percentage
+// (`index_sync`, one event per repository, and `index_rebuild`, one per
+// descriptor file); the refresh is one bar, because which repository was not
+// refreshed is known at its end alone: `index_synced` states each one's state
+// and reason (mcpp#1172: a row per repository said `done` of one that no
+// source answered for). A `download_progress` data event is an index artifact
+// being fetched. A line
 // that is not an event is not rendered: an xlings that predates structured
 // index progress printed its own terminal text on this stream, and the bar
 // is what replaces it.
@@ -1579,28 +1581,17 @@ public:
         if (const auto* r = std::get_if<ResultEvent>(&*ev)) {
             resultExit_ = r->exitCode;
         } else if (const auto* e = std::get_if<ProgressEvent>(&*ev)) {
-            const auto& phase = e->phase;
-            if (phase.empty()) return;
-            // A sync step names its repository at the end of its message
-            // (`syncing index repo 2/5: mcpplibs`); each repository is its
-            // own bar, labelled with that name.
-            std::string subject;
-            if (phase == "index_sync")
-                if (auto colon = e->message.rfind(": "); colon != std::string::npos)
-                    subject = e->message.substr(colon + 2);
-            const auto key = subject.empty() ? phase : phase + "/" + subject;
-            if (!bar_ || key != label_) {
-                if (bar_) bar_->finish();
-                shown_ = subject.empty() ? phase_label(phase)
-                                         : std::format("package index {}", subject);
-                bar_.emplace("Updating", shown_);
-                label_ = key;
-            }
+            if (e->phase.empty()) return;
+            if (!bar_) bar_.emplace("Updating", kLabel);
             bar_->update(static_cast<std::size_t>(std::clamp(e->percent, 0, 100)));
+        } else if (const auto* x = std::get_if<ErrorEvent>(&*ev)) {
+            error_ = x->message;
         } else if (const auto* d = std::get_if<DataEvent>(&*ev)) {
+            if (d->dataKind == "index_synced") return synced(d->payloadJson);
             auto prog = download_progress_of(*d);
             if (!prog) return;
-            if (bar_) { bar_->finish(); bar_.reset(); label_.clear(); }
+            // One row at a time: the download's says what the refresh does now.
+            if (bar_) { bar_->dismiss(); bar_.reset(); }
             std::vector<mcpp::ui::DownloadFile> files;
             for (auto const& f : prog->files)
                 files.push_back({f.name,
@@ -1612,24 +1603,40 @@ public:
     }
     // The exit code the result event carried, or -1 when none arrived.
     int result_exit() const { return resultExit_; }
+    // Why a refresh failed: the indexes that were not refreshed, by reason, else what the provider says.
+    std::string reason() const {
+        if (unrefreshed_.empty()) return error_;
+        std::string out;
+        for (auto const& [why, names] : unrefreshed_)
+            out += std::format("{}{}: {}", out.empty() ? "" : "; ", names, why);
+        return out;
+    }
     // The run failed or was stopped: the open bar says the step did not
     // complete rather than reporting it done.
     void fail() { failed_ = true; }
     ~IndexRefreshRenderer() {
-        if (bar_) failed_ ? bar_->finish_failed(shown_) : bar_->finish();
+        if (bar_) failed_ ? bar_->finish_failed(kLabel) : bar_->finish();
         failed_ ? download_.finish_failed() : download_.finish();
     }
 
 private:
-    static std::string phase_label(std::string_view phase) {
-        if (phase == "index_sync")    return "package index (sync)";
-        if (phase == "index_rebuild") return "package index (rebuild)";
-        return std::format("package index ({})", phase);
+    static constexpr std::string_view kLabel = "package index";
+
+    void synced(const std::string& report) {
+        const auto j = nlohmann::json::parse(report, nullptr, false);
+        if (!j.is_object() || !j.contains("repos") || !j["repos"].is_array()) return;
+        for (auto const& row : j["repos"]) {
+            if (!row.is_object() || row.value("state", std::string{}) != "failed") continue;
+            const auto why = row.value("reason", std::string{});
+            auto at = std::ranges::find(unrefreshed_, why, &std::pair<std::string, std::string>::first);
+            if (at == unrefreshed_.end()) at = unrefreshed_.emplace(at, why, std::string{});
+            at->second += (at->second.empty() ? "" : ", ") + row.value("name", std::string{});
+        }
     }
 
     std::optional<mcpp::ui::ProgressBar> bar_;
-    std::string                          label_;   // the phase (and repository) drawn
-    std::string                          shown_;   // the bar's label
+    std::vector<std::pair<std::string, std::string>> unrefreshed_;   // a reason, and the indexes it holds for
+    std::string                          error_;
     bool                                 failed_ = false;
     mcpp::ui::DownloadProgress           download_;
     int                                  resultExit_ = -1;
@@ -2606,7 +2613,7 @@ struct StagedOutcome {
 // One owned index: <dir>.staging-<n> fetched, judged, then exchanged with
 // <dir> (or renamed onto it when there is none yet); the staging directory
 // holds the old copy afterwards and is removed.
-int refresh_owned(const Env& env, const paths::DeclaredIndex& d, StagedOutcome& out) {
+std::expected<void, std::string> refresh_owned(const Env& env, const paths::DeclaredIndex& d, StagedOutcome& out) {
     std::error_code ec;
     auto staging = d.dir;
     staging += std::format(".staging-{:x}", std::random_device{}());
@@ -2615,7 +2622,8 @@ int refresh_owned(const Env& env, const paths::DeclaredIndex& d, StagedOutcome& 
     auto r = call(env, "sync_index", args, nullptr);
     if (!r || r->exitCode != 0 || !std::filesystem::is_directory(staging, ec)) {
         std::filesystem::remove_all(staging, ec);
-        return r ? (r->exitCode != 0 ? r->exitCode : 1) : 1;
+        return std::unexpected(std::format("{}: {}", d.name, !r ? r.error()
+                                                             : r->error ? r->error->message : std::string("no source gave it")));
     }
     const bool present = std::filesystem::exists(d.dir, ec);
     const bool before = present && mcpp::pm::index_usable(d.dir);
@@ -2624,7 +2632,7 @@ int refresh_owned(const Env& env, const paths::DeclaredIndex& d, StagedOutcome& 
         if (before) {
             std::filesystem::remove_all(staging, ec);
             out.kept.push_back(d.dir);
-            return 0;
+            return {};
         }
         out.unusable.push_back(d.dir);
     }
@@ -2632,17 +2640,16 @@ int refresh_owned(const Env& env, const paths::DeclaredIndex& d, StagedOutcome& 
                            : mcpplibs::os::fs::place(staging, d.dir);
     std::filesystem::remove_all(staging, ec);
     if (!swapped) {
-        mcpp::log::warn("index", std::format("the refreshed index `{}` could not replace the one in use: {}",
-                                             d.name, swapped.error().message()));
-        return 1;
+        return std::unexpected(std::format("{}: the refreshed copy could not replace the one in use: {}",
+                                           d.name, swapped.error().message()));
     }
     mark_index_refreshed(d.dir);
-    return 0;
+    return {};
 }
 
 // The raw sync. Everything that makes a refresh SAFE lives in the wrapper
 // below; this function's only job is to run the provider's refresh and report.
-int update_index_unguarded(const Env& env, bool quiet);
+std::expected<void, std::string> update_index_unguarded(const Env& env, bool quiet);
 } // namespace
 
 void set_index_refresh_timeout(std::chrono::seconds timeout) {
@@ -2655,7 +2662,7 @@ std::chrono::seconds index_refresh_timeout() {
     return std::chrono::seconds{g_index_refresh_timeout_s.load(std::memory_order_relaxed)};
 }
 
-int update_index(const Env& env, bool quiet) {
+std::expected<void, std::string> update_index(const Env& env, bool quiet) {
     return update_index_unguarded(env, quiet);
 }
 
@@ -2667,14 +2674,14 @@ bool every_index_present(const Env& env) {
                                [](const auto& d) { return index_present(d.dir); });
 }
 
-int update_index_unguarded(const Env& env, bool quiet) {
+std::expected<void, std::string> update_index_unguarded(const Env& env, bool quiet) {
     // Offline is absolute: no caller gets to reach the network by going around
     // the decision layer. Reported as success so a build that can still resolve
     // everything locally proceeds — the caller that genuinely needed the data
     // fails on its own missing answer, with a message that says so.
     if (mcpp::effects::offline_mode()) {
         mcpp::log::verbose("index", "offline mode: skipping index update");
-        return 0;
+        return {};
     }
 
     // Cross-process mutex. The sync rewrites a tree several concurrent mcpp
@@ -2703,16 +2710,14 @@ int update_index_unguarded(const Env& env, bool quiet) {
         if (every_index_present(env)) {
             mcpp::log::verbose("index",
                 "another process is refreshing the index — skipping this one");
-            return 0;
+            return {};
         }
         auto waited = mcpp::home::FileLock::acquire(
             paths::index_data(env), ".lock",
             {.resource = "the package index another mcpp is refreshing", .doing = "refreshing the package index"});
-        if (!waited) {
-            mcpp::ui::error(waited.error().message() + std::format(" [{}]", waited.error().token()));
-            return 1;
-        }
-        return 0;
+        if (!waited)
+            return std::unexpected(waited.error().message() + std::format(" [{}]", waited.error().token()));
+        return {};
     }
 
     // The indices mcpp owns, each staged and judged before it replaces the
@@ -2720,9 +2725,11 @@ int update_index_unguarded(const Env& env, bool quiet) {
     // mcpp is the program): each case is one closing notice, printed after
     // the command's own output, and only because this run refreshed.
     StagedOutcome staged;
-    int ownedRc = 0;
+    std::string unrefreshed;   // each index that was not refreshed, with its reason
+    const auto note = [&](std::string_view why) { unrefreshed += (unrefreshed.empty() ? "" : "; ") + std::string(why); };
     for (const auto& d : paths::declared_indices(env))
-        if (d.owned) ownedRc = std::max(ownedRc, refresh_owned(env, d, staged));
+        if (!d.owned) continue;
+        else if (const auto made = refresh_owned(env, d, staged); !made) note(made.error());
     auto advice = [&](const std::filesystem::path& dir) {
         auto it = staged.requiredMcpp.find(dir);
         return mcpp::pm::index_floor_upgrade_advice(
@@ -2754,6 +2761,7 @@ int update_index_unguarded(const Env& env, bool quiet) {
     // added latency in steady state; only a genuine failure pays the backoff.
     constexpr int kMaxAttempts = 3;
     int rc = 0;
+    std::string reason;
     const auto refreshBound = index_refresh_timeout();
     for (int attempt = 1; attempt <= kMaxAttempts; ++attempt) {
         bool timedOut = false;
@@ -2765,12 +2773,14 @@ int update_index_unguarded(const Env& env, bool quiet) {
             timedOut = ran.timed_out;
             if (rc == 0 && renderer.result_exit() > 0) rc = renderer.result_exit();
             if (rc != 0 || timedOut) renderer.fail();
+            reason = renderer.reason();
         }
         if (rc == 0 && !timedOut) {
             mark_known_indexes_refreshed(env);
             // What this run fetched is what a newer mcpp is read from at its end (§5.15).
             mcpp::upgrade::note_index_synced();
-            return ownedRc;
+            if (!unrefreshed.empty()) return std::unexpected(unrefreshed);
+            return {};
         }
         // A refresh that exceeded its bound is not retried: the retries exist for
         // a transient failure that ends, and a connection that never answers
@@ -2782,7 +2792,8 @@ int update_index_unguarded(const Env& env, bool quiet) {
                             refreshBound.count()),
                 "the build continues with the local index, which may not have the newest versions",
                 "the bound is [index] refresh_timeout in mcpp's config.toml");
-            return rc != 0 ? rc : 124;
+            note(std::format("not finished within {} seconds", refreshBound.count()));
+            return std::unexpected(unrefreshed);
         }
         if (attempt < kMaxAttempts) {
             int delay = attempt * 2;  // 2s, then 4s
@@ -2797,9 +2808,11 @@ int update_index_unguarded(const Env& env, bool quiet) {
     // `mcpp index update` reports the failure itself.
     if (quiet)
         mcpp::diag::degraded("index/refresh-failed",
-            std::format("the package index refresh failed after {} attempts (exit {})", kMaxAttempts, rc),
+            std::format("the package index refresh failed after {} attempts ({})", kMaxAttempts,
+                        reason.empty() ? std::format("exit {}", rc) : reason),
             "the build continues with the local index, which may not have the newest versions");
-    return rc;
+    note(reason.empty() ? std::format("exit {}", rc) : reason);
+    return std::unexpected(unrefreshed);
 }
 } // namespace
 
@@ -2807,7 +2820,7 @@ void ensure_index_fresh(const Env& env, std::int64_t ttlSeconds, bool quiet) {
     if (is_index_fresh(env, ttlSeconds)) return;
     if (!quiet)
         print_status("Updating", "package index (auto-refresh)");
-    update_index(env, /*quiet=*/true);
+    (void)update_index(env, /*quiet=*/true);   // said there: the caller goes on with the index there is
 }
 
 bool official_package_present(const Env& env, std::string_view packageName) {

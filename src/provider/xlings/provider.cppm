@@ -413,7 +413,7 @@ public:
     bool official_package_present(std::string_view package) const override {
         return xlings::official_package_present(env_, package);
     }
-    int update_index(bool quiet) const override { return xlings::update_index(env_, quiet); }
+    std::expected<void, std::string> update_index(bool quiet) const override { return xlings::update_index(env_, quiet); }
     void ensure_index_fresh(std::int64_t ttlSeconds, bool quiet) const override {
         xlings::ensure_index_fresh(env_, ttlSeconds, quiet);
     }

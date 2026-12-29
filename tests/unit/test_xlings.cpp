@@ -938,9 +938,9 @@ std::filesystem::path home_with_indices() {
 
 // Whether a refresh started while this process holds the home's index lock waited for it: it had
 // not returned after a second and a half. `fill` then completes the home, as the other process's
-// fetch would, and the lock is released; the refresh returns 0 either way.
+// fetch would, and the lock is released; the refresh succeeds either way.
 bool refresh_waited_beside_another(const std::filesystem::path& home, const std::function<void()>& fill) {
-    std::future<int> refresh;  // declared first, so that it ends after the lock is released
+    std::future<std::expected<void, std::string>> refresh;  // declared first, so that it ends after the lock is released
     auto held = mcpp::home::FileLock::try_acquire(home / "data");
     expect(fatal(held.has_value())) << "the index lock could not be taken";
     expect(fatal(!mcpp::home::FileLock::try_acquire(home / "data").has_value()))
@@ -952,7 +952,7 @@ bool refresh_waited_beside_another(const std::filesystem::path& home, const std:
     held.reset();
     expect(fatal(refresh.wait_for(std::chrono::seconds{30}) == std::future_status::ready))
         << "the refresh did not return once the lock was released";
-    expect(eq(refresh.get(), 0));
+    expect(refresh.get().has_value());
     return waited;
 }
 

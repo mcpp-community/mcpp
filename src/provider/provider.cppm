@@ -534,7 +534,9 @@ public:
     virtual bool official_index_fresh(std::int64_t ttlSeconds) const = 0;
     virtual bool official_package_index_fresh(std::string_view package, std::int64_t ttlSeconds) const = 0;
     virtual bool official_package_present(std::string_view package) const = 0;
-    virtual int update_index(bool quiet = false) const = 0;
+    // Refreshes every index of this scope. The error names each index that was not refreshed, with its reason;
+    // the copy of its last refresh stays.
+    virtual std::expected<void, std::string> update_index(bool quiet = false) const = 0;
     virtual void ensure_index_fresh(std::int64_t ttlSeconds, bool quiet = false) const = 0;
 };
 

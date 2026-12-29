@@ -151,6 +151,15 @@ struct Bridge {
     }
 };
 
+// A refresh that did not bring every index it was asked for up to date is a failed call (mcpp#1172): the library
+// answers with a report, where `xlings update` and its interface end with 1. The reasons are in `index_synced`,
+// which the observer hears in either transport.
+CallResult refreshed_(Bridge& b, libxlings::Result<libxlings::index::SyncReport> report) {
+    if (!report || report->complete) return b.finish(report);
+    libxlings::Problem problem{.summary = "not every index was refreshed"};
+    return b.finish(libxlings::Result<libxlings::index::SyncReport>(std::unexpected(std::move(problem))));
+}
+
 std::optional<libxlings::Home>& home_() {
     static std::optional<libxlings::Home> home;
     return home;
@@ -220,11 +229,11 @@ const std::map<std::string, Operation, std::less<>>& operations_() {
              return b.finish(libxlings::resolve::payloads(s, refs_(a), b.call()));
          }},
         {"update_packages", [](const libxlings::Scope& s, const json&, Bridge& b) {
-             return b.finish(libxlings::index::sync(s, b.call()));
+             return refreshed_(b, libxlings::index::sync(s, b.call()));
          }},
         {"sync_index", [](const libxlings::Scope& s, const json& a, Bridge& b) {
              const auto dest = a.value("dest", std::string{});
-             if (dest.empty()) return b.finish(libxlings::index::sync(s, b.call()));
+             if (dest.empty()) return refreshed_(b, libxlings::index::sync(s, b.call()));
              return b.finish(libxlings::index::stage(s, a.value("name", std::string{}), dest, b.call()));
          }},
         {"search_packages", [](const libxlings::Scope& s, const json& a, Bridge& b) {

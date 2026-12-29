@@ -177,9 +177,8 @@ std::expected<void, std::string> run_sync(const mcpp::provider::Location& env,
                                           std::string_view banner) {
     auto before = mcpp::provider::open(env)->default_index_status(0).rev;
     mcpp::ui::status("Refreshing", banner);
-    int rc = mcpp::provider::open(env)->update_index(/*quiet=*/true);
-    if (rc != 0)
-        return std::unexpected(std::format("package index refresh failed (rc {})", rc));
+    if (const auto refreshed = mcpp::provider::open(env)->update_index(/*quiet=*/true); !refreshed)
+        return std::unexpected(std::format("package index refresh failed ({})", refreshed.error()));
     auto after = mcpp::provider::open(env)->default_index_status(0).rev;
     if (before && after && *before != *after)
         mcpp::ui::status("Updated", std::format("package index {} → {}", *before, *after));

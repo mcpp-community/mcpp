@@ -659,7 +659,7 @@ bool is_official_package_index_fresh(const Env& env,
 
 // Run `xlings update` to refresh all index repos. Streams output to stderr.
 // Returns the xlings exit code.
-int update_index(const Env& env, bool quiet = false);
+std::expected<void, std::string> update_index(const Env& env, bool quiet = false);
 
 // Ensure the local index is present and fresh. Runs `xlings update` if
 // the index is missing or older than ttlSeconds. Idempotent and quiet

@@ -344,6 +344,8 @@ public:
     // Finish an item that did not complete: the line says so rather than
     // reporting it done.
     void finish_failed(std::string_view final_message);
+    // End without a line: another row says what goes on now.
+    void dismiss();
 
 private:
     void render_line(std::size_t percent, const std::string& info_text);
@@ -1575,6 +1577,12 @@ void ProgressBar::finish_with(std::string_view final_message) {
     if (g_quiet) return;
     if (!bars_live()) announce(0);
     finish_plain(final_message);
+}
+
+void ProgressBar::dismiss() {
+    if (finished_) return;
+    finished_ = true;
+    drop_bar(this);
 }
 
 void ProgressBar::finish_failed(std::string_view final_message) {
