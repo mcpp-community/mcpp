@@ -124,7 +124,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### engine
 
-- [产物的固定路径、插件优先与贡献规范：下一版本的方案](2026-12-28-build-directories-plugins-first-and-contribution-design.md) — active
+- [产物的固定路径、插件优先与贡献规范：下一版本的方案](2026-12-28-build-directories-plugins-first-and-contribution-design.md) — landed
 
 ### heterogeneous
 
@@ -234,7 +234,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### 2026-12
 
-- [产物的固定路径、插件优先与贡献规范：下一版本的方案](2026-12-28-build-directories-plugins-first-and-contribution-design.md) — active
+- [产物的固定路径、插件优先与贡献规范：下一版本的方案](2026-12-28-build-directories-plugins-first-and-contribution-design.md) — landed
 - [库与插件的分发：预构建包、通用镜像与运行时的生态级方案](2026-12-25-ecosystem-library-distribution-design.md) — active
 - [okrun 与 ok 镜像的跨版本兼容](2026-12-23-okrun-image-compatibility-design.md) — landed
 - [本轮收尾与 CI 架构升级：2026.12.22.2 与两个仓库的完整集合](2026-12-22-round-closing-and-ci-architecture-design.md) — landed

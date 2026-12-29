@@ -1,11 +1,11 @@
 ---
 subject: engine
-status: active
+status: landed
 ---
 
 # 产物的固定路径、插件优先与贡献规范：下一版本的方案
 
-**日期：** 2026-12-28 · **状态：** 已批准，随 mcpp 2026.12.29.1 实现 · **涉及仓库：** mcpp、mcpp-plugins、mcpplibs.cmdline、mtest（各一个 PR） ·
+**日期：** 2026-12-28 · **状态：** 已实现（mcpp 2026.12.29.1、mcpp.plugins 0.33.0、mtest 0.11.8） · **涉及仓库：** mcpp、mcpp-plugins、mcpplibs.cmdline、mtest（各一个 PR） ·
 **规范：** SPEC-004 §9、SPEC-007、SPEC-011、SPEC-012 ·
 **来源：** mcpp#1137、#1144、#1151、#1153、#1155、#1156、#1163、#1164
 
