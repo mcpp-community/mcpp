@@ -48,6 +48,9 @@ export namespace mcpp::compat {
 // may satisfy a bare short-name match — the requested namespace, and the index
 // name for the old index-prefixed layout. A fully-qualified `-x-<ns>.<name>`
 // match carries the namespace in the suffix itself and needs no prefix check.
+// A package of the default namespace has its short name for a qualified one,
+// which carries none: `mcpplibs.mtest` was answered with `xim-x-mtest`, the
+// program of the same name and version (2026-12-29).
 std::optional<std::string>
 scan_legacy_install_dirs(const std::filesystem::path& xpkgsBase,
                          std::string_view qualifiedName,
@@ -80,10 +83,9 @@ scan_legacy_install_dirs(const std::filesystem::path& xpkgsBase,
     for (auto& entry : std::filesystem::directory_iterator(xpkgsBase, ec)) {
         if (!entry.is_directory()) continue;
         auto dirname = entry.path().filename().string();
-        if (dirname.ends_with(suffix1))
+        if (suffix1 != suffix2 && dirname.ends_with(suffix1))
             return dirname;
-        if (suffix2 != suffix1 && dirname.ends_with(suffix2)
-            && prefix_accepted(dirname))
+        if (dirname.ends_with(suffix2) && prefix_accepted(dirname))
             return dirname;
     }
     return std::nullopt;

@@ -13,6 +13,9 @@
   failure said `index update failed` and no more, below a row that said `done` (SPEC-010 §5; mcpp#1172).
 - `mcpp cache list | head` ends quietly. The released program answered a command that prints on its own, when the reader
   of its output had ended, with `internal: unhandled exception` and 70 (SPEC-003 §3.8).
+- `mcpp info mcpplibs.mtest --agent-skill-doc` prints the sheet where the program `xim:mtest` of the same version is
+  installed. A package of the default namespace was looked for by its short name, so the program's directory was taken
+  for the library's, and the command said that the payload was incomplete. Builds were not affected.
 
 ## [2026.12.29.1] - 2026-12-29
 
