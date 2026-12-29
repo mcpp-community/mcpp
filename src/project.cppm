@@ -356,11 +356,13 @@ virtual_workspace_root(const mcpp::manifest::Manifest& workspace,
 // The directory a member's products are placed in, below the configuration's
 // `bin/` (workspace design 2026-09-29 §5.2): the member's package name, or
 // `<namespace>.<name>` when another member of the workspace has the same
-// name. The workspace's own package, `"."`, keeps `bin/` itself (empty).
-// Decided over every member of the workspace, not over one selection, so a
+// name, or the workspace's own package has a program or a test of it, which is
+// a file in `bin/` (mcpp#1176). That package, `"."`, keeps `bin/` itself
+// (empty). Decided over the whole workspace, not over one selection, so a
 // member's directory is the same whichever command built it.
 export std::string product_directory_name(const std::vector<WorkspaceMember>& all,
-                                          std::string_view memberPath);
+                                          std::string_view memberPath,
+                                          const std::set<std::string>& ownPrograms);
 
 } // namespace mcpp::project
 
@@ -375,7 +377,7 @@ import mcpp.pm.dep_spec;   // DefineDisagreement, recorded when workspace and me
 namespace mcpp::project {
 
 std::string no_project_message() {
-    return std::format("{}\n  help: run it in a project's directory, or create a project: mcpp new <name>", kNoProject);
+    return std::format("{}\n  help: run it in a project, or create one: mcpp new <name>", kNoProject);
 }
 
 std::optional<std::filesystem::path> find_manifest_root(std::filesystem::path start) {
@@ -1451,7 +1453,8 @@ virtual_workspace_root(const mcpp::manifest::Manifest& workspace,
 }
 
 std::string product_directory_name(const std::vector<WorkspaceMember>& all,
-                                          std::string_view memberPath) {
+                                   std::string_view memberPath,
+                                   const std::set<std::string>& ownPrograms) {
     if (memberPath == ".") return {};
     auto it = std::ranges::find_if(all, [&](const WorkspaceMember& m) {
         return m.memberPath == memberPath;
@@ -1467,10 +1470,10 @@ std::string product_directory_name(const std::vector<WorkspaceMember>& all,
         for (auto& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return v;
     };
-    const auto shared = std::ranges::count_if(all, [&](const WorkspaceMember& m) {
-        return folded(m.name) == folded(it->name);
-    });
-    return shared > 1 ? qualified_member_name(*it) : it->name;
+    const auto name = folded(it->name);
+    const bool shared = std::ranges::count(all, name, [&](const WorkspaceMember& m) { return folded(m.name); }) > 1
+                     || std::ranges::contains(ownPrograms, name, folded);
+    return shared ? qualified_member_name(*it) : it->name;
 }
 
 } // namespace mcpp::project

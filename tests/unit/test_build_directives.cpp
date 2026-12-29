@@ -136,6 +136,11 @@ UTest transforms_are_applied_once_at_parse_time{"BuildDirectives/TransformsAreAp
     // Relative resolves against the package root; absolute is taken as-is.
     expect(eq(d.at(dirs::Slot::IncludeDirs), (std::vector<std::string>{under_root("inc")})));
     expect(eq(d.at(dirs::Slot::IncludeDirsAfter), (std::vector<std::string>{alreadyAbs.string()})));
+    // A path and a text: the path resolves, and the text is the text, blanks included.
+    d = parse("mcpp:source-cxxflag=vendor/geo.cppm\t-DNAME=\"a b\"\n"
+              "mcpp:prebuilt-interface=vendor/geo.cppm\n");
+    expect(eq(d.at(dirs::Slot::SourceCxxFlags), (std::vector<std::string>{under_root("vendor/geo.cppm") + "\t-DNAME=\"a b\""})));
+    expect(eq(d.at(dirs::Slot::PrebuiltInterfaces), (std::vector<std::string>{under_root("vendor/geo.cppm")})));
 }};
 
 UTest dialect_decides_the_spelling{"BuildDirectives/DialectDecidesTheSpelling", [] {
@@ -230,6 +235,8 @@ UTest serialize_deserialize_round_trip{"BuildDirectives/SerializeDeserializeRoun
                    "mcpp:cfg=HAVE_X\n"
                    "mcpp:generated=src/gen.cpp\n"
                    "mcpp:source=vendor/pick.cpp\n"
+                   "mcpp:prebuilt-interface=vendor/geo.cppm\n"
+                   "mcpp:source-cxxflag=vendor/geo.cppm\t-DGEO=1\n"
                    "mcpp:include-dir=inc\n"
                    "mcpp:include-dir-after=after\n"
                    "mcpp:fact=widget.driver=1.2\n"
@@ -454,6 +461,30 @@ UTest apply_appends_rather_than_replaces{"BuildDirectives/ApplyAppendsRatherThan
     m.buildConfig.cxxflags.push_back("-O2");
     dirs::apply(m, parse("mcpp:cxxflag=-Wall\n"));
     expect(eq(m.buildConfig.cxxflags, (std::vector<std::string>{"-O2", "-Wall"})));
+}};
+
+// The module units of a prebuilt library (design 2026-12-30): sources whose objects join no image,
+// with the words of each one's own command. The program's word makes a file a module unit, whatever
+// another build system calls it.
+UTest a_prebuilt_library_s_units_join_the_sources_in_their_own_role{
+    "BuildDirectives/APrebuiltLibrarysUnitsJoinTheSourcesInTheirOwnRole", [] {
+    mcpp::manifest::Manifest m;
+    dirs::apply(m, parse("mcpp:prebuilt-interface=vendor/geo.cppm\n"
+                         "mcpp:prebuilt-interface=vendor/shape.ixx\n"
+                         "mcpp:prebuilt-interface=vendor/geo.cppm\n"
+                         "mcpp:source-cxxflag=vendor/geo.cppm\t-DGEO=1\n"
+                         "mcpp:source-cxxflag=vendor/shape.ixx\t-DSHAPE\n"
+                         "mcpp:source-cxxflag=vendor/geo.cppm\t-Ivendor/include\n"));
+    auto const& bc = m.buildConfig;
+    expect(eq(bc.prebuiltInterfaces, (std::vector<std::filesystem::path>{under_root("vendor/geo.cppm"),
+                                                                         under_root("vendor/shape.ixx")})));
+    expect(eq(bc.sources, (std::vector<std::string>{under_root("vendor/geo.cppm"), under_root("vendor/shape.ixx")})));
+    expect(eq(m.modules.sources, bc.sources)) << "both lists, as for `generated` and `source`";
+    expect(eq(bc.moduleExtensions, (std::vector<std::string>{".ixx"}))) << "a name mcpp knows is not stated again";
+    expect(fatal(eq(bc.globFlags.size(), std::size_t{2}))) << "one entry a file";
+    expect(eq(bc.globFlags[0].cxxflags, (std::vector<std::string>{"-DGEO=1", "-Ivendor/include"})));
+    expect(eq(bc.globFlags[1].glob, under_root("vendor/shape.ixx")));
+    expect(bc.globFlags[0].embedded) << "an entry the author did not write reports no typo";
 }};
 
 // ── Private-scope fold ─────────────────────────────────────────────────────
@@ -1133,13 +1164,13 @@ UTest deploy_row_is_protocol_eleven_with_link_global_scope_and_a_tag{"BuildDirec
     expect(eq(def->scope, dirs::Scope::LinkGlobal));
     expect(eq(def->sinceProtocol, 11));
     expect(!(def->tag.empty()));
-    expect(eq(dirs::kProtocolVersion, 23));
+    expect(eq(dirs::kProtocolVersion, 24));
 }};
 
-UTest protocol_twenty_three_is_accepted_and_twenty_four_is_not{"BuildDirectives/ProtocolTwentyThreeIsAcceptedAndTwentyFourIsNot", [] {
-    auto ok = parse("mcpp:protocol=23\n");
+UTest protocol_twenty_four_is_accepted_and_twenty_five_is_not{"BuildDirectives/ProtocolTwentyFourIsAcceptedAndTwentyFiveIsNot", [] {
+    auto ok = parse("mcpp:protocol=24\n");
     expect(!(dirs::protocol_error(ok).has_value()));
-    auto no = parse("mcpp:protocol=24\n");
+    auto no = parse("mcpp:protocol=25\n");
     expect(dirs::protocol_error(no).has_value());
 }};
 

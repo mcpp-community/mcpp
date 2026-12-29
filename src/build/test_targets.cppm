@@ -43,6 +43,12 @@ discover_test_targets(const std::filesystem::path& manifestRoot,
                       std::string_view packageFilter,
                       std::string_view targetTriple = {});
 
+// The names `discover_test_targets` gives the test programs of the package at
+// `packageRoot`, without what a test plan needs beside them: no file is read.
+std::set<std::string> test_program_names(const std::filesystem::path& packageRoot,
+                                         const mcpp::manifest::Manifest& m,
+                                         std::string_view targetTriple = {});
+
 } // namespace mcpp::build
 
 module :private;
@@ -55,6 +61,94 @@ import mcpp.diag;
 import mcpp.build.prepare_inputs;
 
 namespace mcpp::build {
+
+// The test files the globs find, each with the fixed directory of the glob that found it.
+using FoundFiles = std::vector<std::pair<std::filesystem::path, std::filesystem::path>>;
+
+static FoundFiles found_files(const std::filesystem::path& packageRoot, const std::vector<std::string>& discover) {
+    // `[test] discover` IN THE VOCABULARY OF `[build] sources` (#634 A5):
+    // every positive glob is expanded, then every `!` glob, and an excluded
+    // file is excluded whichever positive glob found it. A file keeps the
+    // FIRST positive glob that found it, because that glob's fixed prefix is
+    // what its name is relative to -- which is how the default,
+    // `tests/**/*.cpp`, names `tests/unit/test_span.cpp` `unit/test_span`, the
+    // name every earlier release gave it.
+    FoundFiles testFiles;
+    // A DIRECTORY WITH A MANIFEST OF ITS OWN IS ANOTHER PACKAGE. Its files
+    // are that package's sources, built by it and tested by it, whichever
+    // glob reaches them: a suite that needs inputs from outside the build
+    // is a package below `tests/` (`tests/cts/mcpp.toml`), and a fixture
+    // project is one below a test's data directory.
+    std::map<std::filesystem::path, bool> packageDir;
+    auto in_other_package = [&](const std::filesystem::path& file) {
+        const auto root = packageRoot.lexically_normal();
+        for (auto dir = file.parent_path().lexically_normal();
+             dir != root && dir.has_relative_path() && dir != dir.parent_path();
+             dir = dir.parent_path()) {
+            auto [it, fresh] = packageDir.try_emplace(dir, false);
+            if (fresh) {
+                std::error_code ec;
+                it->second = std::filesystem::is_regular_file(dir / "mcpp.toml", ec);
+            }
+            if (it->second) return true;
+        }
+        return false;
+    };
+    std::set<std::filesystem::path> excluded;
+    for (auto const& g : discover) {
+        if (g.starts_with('!'))
+            for (auto& p : mcpp::modgraph::expand_glob(packageRoot, g.substr(1)))
+                excluded.insert(p);
+    }
+    std::set<std::filesystem::path> seenFiles;
+    for (auto const& g : discover) {
+        if (g.starts_with('!')) continue;
+        const auto prefix = mcpp::modgraph::glob_literal_prefix(g);
+        const auto base = prefix.empty() ? packageRoot : packageRoot / prefix;
+        for (auto& p : mcpp::modgraph::expand_glob(packageRoot, g)) {
+            if (excluded.contains(p) || in_other_package(p) || !seenFiles.insert(p).second) continue;
+            testFiles.emplace_back(p, base);
+        }
+    }
+    return testFiles;
+}
+
+// The globs a package's tests are found by: its own or the default, then those
+// of the `[target.<sel>.test]` tables the target matches (mcpp#942), which add
+// to the set as a conditional `[build] sources` adds to the sources; a `!` glob
+// removes what it matches from the whole set.
+static std::expected<std::vector<std::string>, std::string>
+discover_globs(const mcpp::manifest::Manifest& m, std::string_view targetTriple) {
+    auto globs = m.testDiscoverDeclared ? m.testDiscover : std::vector{std::string(kDefaultTestDiscover)};
+    auto conditional = conditional_test_globs(m, targetTriple);
+    if (!conditional) return std::unexpected(conditional.error());
+    globs.append_range(*conditional);
+    return globs;
+}
+
+// The name of the program of all the files a package discovers
+// (`[test] programs = "package"`): that of the first glob's fixed directory.
+static std::string package_program_name(const std::filesystem::path& packageRoot, const std::filesystem::path& base) {
+    auto name = base.lexically_relative(packageRoot).generic_string();
+    return name.empty() || name == "." ? packageRoot.filename().generic_string() : name;
+}
+
+std::set<std::string> test_program_names(const std::filesystem::path& packageRoot,
+                                         const mcpp::manifest::Manifest& m,
+                                         std::string_view targetTriple) {
+    const auto globs = discover_globs(m, targetTriple);
+    if (!globs) return {};
+    const auto files = found_files(packageRoot, *globs);
+    if (files.empty()) return {};
+    if (m.testPrograms == "package") return {package_program_name(packageRoot, files.front().second)};
+    std::set<std::string> names;
+    for (auto const& [file, base] : files) {
+        const auto dir = file.parent_path();
+        const bool ofDirectory = m.testPrograms == "directory" && dir.lexically_normal() != base.lexically_normal();
+        names.insert((ofDirectory ? dir : dir / file.stem()).lexically_relative(base).generic_string());
+    }
+    return names;
+}
 
 std::expected<TestTargetSet, std::string>
 discover_test_targets(const std::filesystem::path& manifestRoot,
@@ -80,68 +174,15 @@ discover_test_targets(const std::filesystem::path& manifestRoot,
     if (packageManifest) globFlags = packageManifest->buildConfig.globFlags;
 
     TestTargetSet result{packageRoot, {}, {}, false};
-    if (packageManifest && packageManifest->testDiscoverDeclared) {
-        result.discover = packageManifest->testDiscover;
-        result.discoverDeclared = true;
+    if (packageManifest) {
+        auto globs = discover_globs(*packageManifest, targetTriple);
+        if (!globs) return std::unexpected(globs.error());
+        result.discover = std::move(*globs);
+        result.discoverDeclared = packageManifest->testDiscoverDeclared;
     } else {
         result.discover = { std::string(kDefaultTestDiscover) };
     }
-    // THE TESTS OF THIS TARGET (mcpp#942). A `[target.<sel>.test] discover`
-    // whose predicate the target matches adds its globs to the set, as a
-    // conditional `[build] sources` adds to the sources; a `!` glob removes
-    // what it matches from the whole set.
-    if (packageManifest) {
-        auto conditional = conditional_test_globs(*packageManifest, targetTriple);
-        if (!conditional) return std::unexpected(conditional.error());
-        result.discover.insert(result.discover.end(), conditional->begin(), conditional->end());
-    }
-
-    // `[test] discover` IN THE VOCABULARY OF `[build] sources` (#634 A5):
-    // every positive glob is expanded, then every `!` glob, and an excluded
-    // file is excluded whichever positive glob found it. A file keeps the
-    // FIRST positive glob that found it, because that glob's fixed prefix is
-    // what its name is relative to -- which is how the default,
-    // `tests/**/*.cpp`, names `tests/unit/test_span.cpp` `unit/test_span`, the
-    // name every earlier release gave it.
-    std::vector<std::pair<std::filesystem::path, std::filesystem::path>> testFiles;
-    {
-        // A DIRECTORY WITH A MANIFEST OF ITS OWN IS ANOTHER PACKAGE. Its files
-        // are that package's sources, built by it and tested by it, whichever
-        // glob reaches them: a suite that needs inputs from outside the build
-        // is a package below `tests/` (`tests/cts/mcpp.toml`), and a fixture
-        // project is one below a test's data directory.
-        std::map<std::filesystem::path, bool> packageDir;
-        auto in_other_package = [&](const std::filesystem::path& file) {
-            const auto root = packageRoot.lexically_normal();
-            for (auto dir = file.parent_path().lexically_normal();
-                 dir != root && dir.has_relative_path() && dir != dir.parent_path();
-                 dir = dir.parent_path()) {
-                auto [it, fresh] = packageDir.try_emplace(dir, false);
-                if (fresh) {
-                    std::error_code ec;
-                    it->second = std::filesystem::is_regular_file(dir / "mcpp.toml", ec);
-                }
-                if (it->second) return true;
-            }
-            return false;
-        };
-        std::set<std::filesystem::path> excluded;
-        for (auto const& g : result.discover) {
-            if (g.starts_with('!'))
-                for (auto& p : mcpp::modgraph::expand_glob(packageRoot, g.substr(1)))
-                    excluded.insert(p);
-        }
-        std::set<std::filesystem::path> seenFiles;
-        for (auto const& g : result.discover) {
-            if (g.starts_with('!')) continue;
-            const auto prefix = mcpp::modgraph::glob_literal_prefix(g);
-            const auto base = prefix.empty() ? packageRoot : packageRoot / prefix;
-            for (auto& p : mcpp::modgraph::expand_glob(packageRoot, g)) {
-                if (excluded.contains(p) || in_other_package(p) || !seenFiles.insert(p).second) continue;
-                testFiles.emplace_back(p, base);
-            }
-        }
-    }
+    auto testFiles = found_files(packageRoot, result.discover);
     std::vector<std::set<std::filesystem::path>> globHits;
     globHits.reserve(globFlags.size());
     for (auto const& gf : globFlags) {
@@ -177,9 +218,7 @@ discover_test_targets(const std::filesystem::path& manifestRoot,
         const auto main = mains.empty() ? testFiles.front().first : mains.front();
         for (auto const& [file, b] : testFiles)
             if (file != main) sourcesOf[main].push_back(file);
-        auto name = base.lexically_relative(packageRoot).generic_string();
-        if (name.empty() || name == ".") name = packageRoot.filename().generic_string();
-        programNameOf[main] = name;
+        programNameOf[main] = package_program_name(packageRoot, base);
         testFiles = {{main, base}};
     }
     if (programs == "directory") {

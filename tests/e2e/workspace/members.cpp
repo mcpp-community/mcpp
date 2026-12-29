@@ -1,7 +1,7 @@
 // Which members a command takes: a workspace built from its root, `run -p` and `build -p` by
 // package and by directory, a selected member that declares as the root, a repeated `-p`, and
 // `run` with one member and `--exclude`; the members a build holds state link forms; a circle
-// that members' dev-dependencies close (formerly tests/e2e/35, 122, 806, 850, 852, 853; 1129, 1201).
+// that members' dev-dependencies close (formerly tests/e2e/35, 122, 806, 850, 852, 853; 1129, 1176, 1201).
 import std;
 import mcpplibs.mtest;
 import mcpp.test.support;
@@ -372,10 +372,97 @@ E2E members{"members", s::home_fixture, [] {
         for (std::string_view edge : {"'a' [dev-dependencies] -> 'b'", "'b' [dev-dependencies] -> 'c'", "'c' -> 'a'"})
             expect(e2e::contains(t, edge)) << "the circle does not state " << edge << "\n" << t;
         expect(e2e::contains(t, "group 1/2") && e2e::contains(t, "group 2/2")) << "the members took another number of plans\n" << t;
+        expect(e2e::contains(t, "planned in 2 groups instead of 1:")) << "the summary does not say it\n" << t;
         for (std::string_view m : {"a", "b", "c", "d"}) {
             r = ws.mcpp({"test", "-p", std::string(m)});
             expect(e2e::succeeded(r) && s::lacks(s::text(r), "do not plan together")) << m << " alone\n" << s::text(r);
         }
+    };
+
+    // A workspace whose own package has the test program `view`, and the members `view` and `n`.
+    static constexpr std::string_view kTest1176 = "import s1176_core;\nint main() { return core_v() == 1 ? 0 : 1; }\n";
+    static const auto beside_a_program = [](s::project& ws, std::string_view of_view) {
+        const auto member = [&](std::string at, std::string_view stated, std::string_view name) {
+            ws.write(at + "/mcpp.toml", std::format("[package]\n{}name = \"{}\"\nversion = \"0.1.0\"\n\n"
+                                                    "[dependencies]\n\"demo.core\" = {{ path = \"..\" }}\n", stated, name));
+            ws.write(std::format("{0}/tests/{0}_test.cpp", at), kTest1176);
+        };
+        ws.write("mcpp.toml", "[workspace]\nmembers = [\"m\", \"n\"]\n\n[package]\nnamespace = \"demo\"\nname = \"core\"\nversion = \"0.1.0\"\n\n"
+                              "[test]\nprograms = \"directory\"\n");
+        ws.write("src/core.cppm", "export module s1176_core;\nexport int core_v() { return 1; }\n");
+        ws.write("tests/view/one_test.cpp", kTest1176);
+        member("m", of_view, "view");
+        member("n", "namespace = \"demo\"\n", "other");
+    };
+
+    "1176 a member named like a program of the workspace's own package is planned with the others"_test[s::gcc] = [] {
+        // The root's test program `view` is the file bin/view, and the member's products were in the
+        // directory bin/view/: every member was planned alone, and the root's test was not run. The
+        // directory is qualified by the member's namespace, whichever command builds it.
+        s::project ws;
+        beside_a_program(ws, "namespace = \"demo.app\"\n");
+        auto r = ws.mcpp({"test", "--workspace"});
+        auto t = s::text(r);
+        expect(fatal(e2e::succeeded(r))) << t;
+        expect(e2e::contains(t, "3 member(s); 3 passed; 0 failed")) << t;
+        expect(s::lacks(t, "group 1/") && s::lacks(t, "do not plan together") && s::lacks(t, "planned in")) << "the members took several plans\n" << t;
+        const auto programs = [&](std::string_view below) {
+            return s::glob(ws.at("target"), std::format("*/*/bin/{}", below)).size(); };
+        expect(eq(programs(std::string("demo.app.view/") + s::exe("m_test")), 1u)) << "the member's directory is not qualified";
+        r = ws.mcpp({"test", "-p", "m"});
+        expect(e2e::succeeded(r)) << s::text(r);
+        expect(eq(s::glob(ws.at("target"), "*/*/bin/view/*").size(), 0u)) << "a plan of the member alone used another directory";
+    };
+
+    "1176 a program that takes the place of a member's directory is built"_test[s::gcc] = [] {
+        // The member had bin/view/ before the workspace's own package had a test of that name: the
+        // linker writes no file over a directory, which an earlier graph left.
+        s::project ws;
+        beside_a_program(ws, "namespace = \"demo.app\"\n");
+        fs::remove_all(ws.at("tests"));
+        auto r = ws.mcpp({"test", "--workspace"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(fatal(!s::glob(ws.at("target"), ".build/*/bin/view/*").empty())) << "the fixture has no directory of the member's name";
+        ws.write("tests/view/one_test.cpp", kTest1176);
+        r = ws.mcpp({"test", "--workspace"});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(e2e::contains(s::text(r), "3 member(s); 3 passed; 0 failed")) << s::text(r);
+    };
+
+    "1176 a member whose directory stays a program's fails alone"_test[s::unix_shell][s::gcc] = [] {
+        // Without a namespace nothing qualifies the directory: that member is refused with the reason
+        // token and the remedy, and the others are planned together and tested.
+        s::project ws;
+        beside_a_program(ws, "");
+        auto r = ws.mcpp({"test", "--workspace"});
+        const auto t = s::text(r);
+        expect(fatal(failed(r))) << t;
+        expect(e2e::contains(t, "[product-directory-collision] 'bin/view' is the program 'view'")) << t;
+        expect(e2e::contains(t, "give the member a namespace")) << t;
+        expect(e2e::contains(t, "failed members: m")) << t;
+        expect(e2e::contains(t, "2 passed") && s::lacks(t, "group 1/")) << "the other members were not tested in one plan\n" << t;
+    };
+
+    "1176 members that no plan holds together are divided, not taken apart one by one"_test[s::gcc] = [] {
+        // `a` and `c` name two packages of one name; `b` and `d` have no part in it. Each member was
+        // planned alone; the two groups that hold them are stated, and the summary says why.
+        s::project ws({{"mcpp.toml", "[workspace]\nmembers = [\"a\", \"b\", \"c\", \"d\"]\n"}});
+        for (std::string at : {"x", "y"}) {
+            ws.write(at + "/dep/mcpp.toml", "[package]\nname = \"dep\"\nversion = \"0.1.0\"\n\n[targets.dep]\nkind = \"lib\"\n");
+            ws.write(at + "/dep/src/dep.cppm", "export module s1176_dep;\nexport int dep_v() { return 1; }\n");
+        }
+        for (const auto& [m, dep] : {std::pair<std::string, std::string>{"a", "x"}, {"b", ""}, {"c", "y"}, {"d", ""}}) {
+            ws.write(m + "/mcpp.toml", std::format("[package]\nname = \"{}\"\nversion = \"0.1.0\"\n{}", m,
+                                                   dep.empty() ? "" : std::format("\n[dependencies]\ndep = {{ path = \"../{}/dep\" }}\n", dep)));
+            ws.write(m + "/tests/" + m + "_test.cpp", dep.empty() ? "int main() { return 0; }\n"
+                                                                  : "import s1176_dep;\nint main() { return dep_v() == 1 ? 0 : 1; }\n");
+        }
+        auto r = ws.mcpp({"test", "--workspace"});
+        const auto t = s::text(r);
+        expect(fatal(e2e::succeeded(r))) << t;
+        expect(e2e::contains(t, "the members do not plan together:")) << t;
+        expect(e2e::contains(t, "group 2/2")) << "the members took another number of plans\n" << t;
+        expect(e2e::contains(t, "planned in 2 groups instead of 1:")) << "the summary does not say it\n" << t;
     };
 
     "853 run keeps one member and exclude removes members"_test[s::unix_shell] = [] {

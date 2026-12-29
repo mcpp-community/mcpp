@@ -231,6 +231,7 @@ std::expected<void, std::string> step9_root_build_program(PrepareState& state) {
         const auto rldN = bcRoot.ldflags.size(), rsrcN = bcRoot.sources.size(),
                    rmodN = state.m->modules.sources.size();
         const auto ractN = bcRoot.actions.size();
+        const auto rflagsN = bcRoot.globFlags.size(), rextN = bcRoot.moduleExtensions.size();
         // #622 A4: how many `[runtime] deploy` entries existed before this
         // program ran — the manifest-sourced ones, already in `packages[0]`'s
         // snapshot. Anything past this index is a `mcpp::deploy()` residue
@@ -344,6 +345,12 @@ std::expected<void, std::string> step9_root_build_program(PrepareState& state) {
             pkg0.manifest.modules.sources.insert(
                 pkg0.manifest.modules.sources.end(),
                 state.m->modules.sources.begin() + rmodN, state.m->modules.sources.end());
+            // What the program said of single files: the units of prebuilt
+            // libraries, the flags of one source, an extension it named.
+            auto& scanned = pkg0.manifest.buildConfig;
+            scanned.prebuiltInterfaces = bcRoot.prebuiltInterfaces;
+            scanned.globFlags.append_range(bcRoot.globFlags | std::views::drop(rflagsN));
+            scanned.moduleExtensions.append_range(bcRoot.moduleExtensions | std::views::drop(rextN));
             // The units its actions generate, as they declared them (D6).
             for (auto const& [path, unit] : state.m->modules.declaredUnits)
                 pkg0.manifest.modules.declaredUnits.insert_or_assign(path, unit);

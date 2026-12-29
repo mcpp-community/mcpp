@@ -328,7 +328,7 @@ import mcpp.build.action_progress;
 import mcpp.build.dirlock;
 import mcpp.invocation;
 import mcpp.ui.terminal;
-import xlings.dots;
+import mcpplibs.cliui.dots;
 
 namespace mcpp::build::progress {
 
@@ -800,7 +800,7 @@ void ensure_record(Build::Impl& b) {
     }
 }
 
-namespace screen = xlings::dots;   // the status row's picture: one line of 24 characters
+namespace screen = mcpplibs::cliui::dots;   // the status row's picture: one line of 24 characters
 
 struct Report {
     std::mutex m;

@@ -46,10 +46,10 @@ bool any_of_words(std::string_view text, std::initializer_list<std::string_view>
 
 void pin_and_unpin(const s::project& p, const s::options& o) {
     auto out = s::text(p.mcpp({"index", "pin", "acme", "abc123def0123456789abcdef0123456789abcdef"}, o));
-    expect(fatal(any_of_words(out, {"Pinned", "pinned", "Pin"}))) << "pin output unexpected: " << out;
+    expect(fatal(e2e::contains(out, "Pinned the index acme to "))) << "pin output unexpected: " << out;
     expect(fatal(e2e::contains(p.read("mcpp.toml"), "rev"))) << "mcpp.toml missing rev after pin";
     out = s::text(p.mcpp({"index", "unpin", "acme"}, o));
-    expect(fatal(any_of_words(out, {"Unpinned", "unpinned", "Unpin", "no rev"}))) << "unpin output unexpected: " << out;
+    expect(fatal(any_of_words(out, {"is not pinned any more", "no rev"}))) << "unpin output unexpected: " << out;
 }
 
 E2E listing{"listing", s::home_fixture, [] {
@@ -96,7 +96,7 @@ E2E listing{"listing", s::home_fixture, [] {
             "local-dev = {{ path = \"{}\" }}\nacme = \"git@gitlab.example.com:platform/mcpp-index.git\"\nacme-stable = {{ url = \"git@gitlab.example.com:stable.git\", tag = \"v2.0\" }}\n",
             index.dir().generic_string())));
         const auto out = s::text(app.mcpp({"index", "list"}, o));
-        for (std::string_view w : {"local-dev", "local path", "acme", "acme-stable", "tag: v2.0"})
+        for (std::string_view w : {"local-dev", "local path", "acme", "acme-stable", "tag v2.0"})
             expect(fatal(e2e::contains(out, w))) << "missing " << w << " in output: " << out;
     };
 
@@ -269,7 +269,7 @@ int f() { return "x]]y"[0]; }
         };
         r = with_block("ldflags = {}, metadata = { interface = { headers = { \"a.h\" } } }");
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        expect(s::has_line(r.out, R"(^parse OK \[openkal\])")) << r.out;
+        expect(s::has_line(r.out, R"(^✓  parse OK \[openkal\])")) << r.out;
         expect(e2e::contains(s::text(r), "the `openkal` block is read in place of `linux` and does not state its cflags;")) << s::text(r);
         r = with_block("cflags = {}, ldflags = {}, bogus_key = \"x\"");
         expect(r.started && r.status != 0) << s::text(r);
@@ -278,7 +278,7 @@ int f() { return "x]]y"[0]; }
 
         r = d.mcpp({"xpkg", "parse", "forma.lua"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        for (std::string_view w : {"form       A", "versions   linux", "1.0.0", "parse OK"})
+        for (std::string_view w : {"form              A", "versions linux ", "1.0.0", "parse OK"})
             expect(fatal(e2e::contains(r.out, w))) << "missing " << w << ": " << r.out;
         r = d.mcpp({"xpkg", "parse", "--json", "forma.lua"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);

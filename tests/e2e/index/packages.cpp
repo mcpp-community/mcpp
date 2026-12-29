@@ -50,12 +50,12 @@ E2E packages{"packages", s::home_fixture, [] {
         auto r = s::mcpp({"search", "cmdline"}, here);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(e2e::contains(r.out, "Libraries (")) << r.out;
-        expect(e2e::contains(r.out, std::format("\n  {} ", kLibrary))) << r.out;
-        expect(e2e::contains(s::text(r), "tip: mcpp info <name> shows a package; mcpp add <name> adds it")) << s::text(r);
+        expect(e2e::contains(r.out, std::format("\n   {} ", kLibrary))) << r.out;
+        expect(e2e::contains(s::text(r), "tip: `mcpp info <name>` shows a package; `mcpp add <name>` adds it")) << s::text(r);
         r = s::mcpp({"search", "fx"}, here);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(e2e::contains(r.out, "Tools and runtimes (")) << r.out;
-        expect(e2e::contains(r.out, std::format("\n  {} ", kTool))) << r.out;
+        expect(e2e::contains(r.out, std::format("\n   {} ", kTool))) << r.out;
         // The envelope carries the same split; `id` keeps its form.
         const auto lib = search_record("cmdline", kLibrary, here);
         expect(lib["kind"] == "package" && lib["id"] == "mcpplibs:cmdline") << lib.dump();
@@ -72,7 +72,7 @@ E2E packages{"packages", s::home_fixture, [] {
         auto r = s::mcpp({"info", std::string(kLibrary)}, here);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(e2e::contains(r.out, "versions") && e2e::contains(r.out, std::format("mcpp add {}@", kLibrary))) << r.out;
-        expect(e2e::contains(r.err, std::format("tip: mcpp info {} --fetch", kLibrary))) << r.err;
+        expect(e2e::contains(r.err, std::format("tip: `mcpp info {} --fetch` adds ", kLibrary))) << r.err;
         const auto before = info_of(kLibrary, here);
         const auto version = before["version"].get<std::string>();
         const auto payload = s::case_home(s::home::inherited) / "xpkgs" / "mcpplibs-x-cmdline" / version;
@@ -94,7 +94,7 @@ E2E packages{"packages", s::home_fixture, [] {
         r = s::mcpp({"info", std::string(kTool)}, here);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(e2e::contains(r.out, "tool or runtime")) << r.out;
-        expect(std::regex_search(r.out, std::regex(R"(\n  index +xim\n)"))) << r.out;
+        expect(std::regex_search(r.out, std::regex(R"(\n   index +xim\n)"))) << r.out;
         r = s::mcpp({"info", std::string(kTool), "--agent-skill-doc"}, here);
         expect(e2e::exited(r, 1) && e2e::contains(r.err, "no sheet")) << s::text(r);
     };
@@ -147,7 +147,7 @@ E2E packages{"packages", s::home_fixture, [] {
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         manifest = s::read_file(p.at("mcpp.toml"));
         expect(e2e::contains(manifest, std::format("{} = \"{}\"", kLibrary, newest))) << manifest;
-        expect(e2e::contains(r.err, std::format("Added {} {} to [dependencies]", kLibrary, newest))) << r.err;
+        expect(e2e::contains(r.err, std::format("✓  Added {}@{} to [dependencies]", kLibrary, newest))) << r.err;
         r = p.mcpp({"remove", std::string(kTool)});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(!e2e::contains(s::read_file(p.at("mcpp.toml")), "xim:fx")) << s::read_file(p.at("mcpp.toml"));

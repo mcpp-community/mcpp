@@ -301,6 +301,19 @@ std::vector<std::string> outputs(std::string_view graph) {
     return out;
 }
 
+// A LINKER WRITES NO FILE OVER A DIRECTORY, and no directory is made over a file.
+// Both are left by an earlier graph of the configuration that gave the name the
+// other form: the member `view` had `bin/view/`, and a test `view` was added.
+static void make_way(const fs::path& configuration, const std::set<std::string>& files) {
+    std::error_code ec;
+    for (auto const& name : files) {
+        const auto file = configuration / path(name);
+        if (fs::is_directory(fs::symlink_status(file, ec))) fs::remove_all(file, ec);
+        for (auto above = file.parent_path(); above != configuration && above.has_relative_path(); above = above.parent_path())
+            if (fs::is_regular_file(fs::symlink_status(above, ec))) fs::remove(above, ec);
+    }
+}
+
 std::expected<void, std::string> declare(const BuildPlan& plan, std::string_view graph) {
     if (plan.productRoot.empty()) return {};
     const auto dirs = product_dirs(plan);
@@ -322,6 +335,9 @@ std::expected<void, std::string> declare(const BuildPlan& plan, std::string_view
         if (dir.empty() || is_mark(name)) continue;
         (is_test(name) ? tested : made)[dir].insert(name.substr(dir.size() + 1));
     }
+
+    make_way(plan.outputDir, linked);
+    make_way(plan.outputDir, tests);
 
     // Two placements of this plan that link one file: the engine's own differ
     // by their product directory, so one of the two is a build program's. What

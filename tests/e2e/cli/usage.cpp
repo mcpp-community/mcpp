@@ -36,11 +36,13 @@ E2E usage{"usage", [] {
         const auto here = empty_dir("help");
         const auto r = s::mcpp({"--help"}, here);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        for (const std::string_view heading : {"\nProject:\n", "\nPackages:\n", "\nInspect:\n", "\nDistribute:\n", "\nMachine:\n"})
+        for (const std::string_view heading : {"\nProject\n", "\nPackages\n", "\nInspect\n", "\nDistribute\n", "\nMachine\n"})
             expect(e2e::contains(r.out, heading)) << "--help has no section " << heading;
+        // The sentence about mcpp above the sections begins with the name of a command.
+        const auto sections = r.out.find("\nProject\n");
         std::size_t last = 0;
         for (const std::string_view command : kVisible) {
-            const auto at = r.out.find(std::format("\n  {} ", command));
+            const auto at = r.out.find(std::format("\n   {} ", command), sections);
             expect(at != std::string::npos) << "--help does not list '" << command << "'";
             if (at != std::string::npos) {
                 expect(at > last) << "'" << command << "' is listed out of the tree's order";
@@ -48,17 +50,17 @@ E2E usage{"usage", [] {
             }
         }
         for (const std::string_view command : kMore)
-            expect(!e2e::contains(r.out, std::format("\n  {} ", command))) << "--help lists '" << command << "', which --all adds";
+            expect(!e2e::contains(r.out, std::format("\n   {} ", command))) << "--help lists '" << command << "', which --all adds";
         for (const std::string_view command : kHidden)
-            expect(!e2e::contains(r.out, std::format("\n  {} ", command))) << "--help lists the internal '" << command << "'";
-        expect(e2e::contains(r.out, "mcpp --agent-skill-doc   how to use mcpp, for agents; every command takes it")) << r.out;
-        expect(e2e::contains(r.out, "3 more commands, 8 more options: mcpp --help --all")) << r.out;
+            expect(!e2e::contains(r.out, std::format("\n   {} ", command))) << "--help lists the internal '" << command << "'";
+        expect(e2e::contains(r.out, "how an agent uses mcpp; every command takes it")) << r.out;
+        expect(e2e::contains(r.out, "3 more commands, 8 more options")) << r.out;
         // A pipe reads the help without escapes, and no line is wrapped for a terminal it does not have.
         expect(!e2e::contains(r.out, "\x1b[")) << "the help in a pipe carries escapes";
         const auto all = s::mcpp({"--help", "--all"}, here);
         expect(fatal(e2e::succeeded(all)));
         for (const std::string_view command : kMore)
-            expect(e2e::contains(all.out, std::format("\n  {} ", command))) << "--help --all does not list '" << command << "'";
+            expect(e2e::contains(all.out, std::format("\n   {} ", command))) << "--help --all does not list '" << command << "'";
         // FORCE_COLOR styles the same text: the escapes removed, the bytes are the plain help's.
         const s::options forced{.env = {{"FORCE_COLOR", "1"}}};
         const auto styled = s::mcpp({"--help"}, here, forced);
@@ -71,9 +73,9 @@ E2E usage{"usage", [] {
         expect(fatal(e2e::succeeded(build)));
         expect(s::mcpp({"help", "build"}, here).out == build.out) << "`mcpp help build` is not `mcpp build --help`";
         const auto pack = s::mcpp({"help", "pack"}, here).out;
-        expect(e2e::contains(pack, "Usage: mcpp pack")) << "`mcpp help pack` is not pack's help\n" << pack;
-        expect(e2e::contains(build.out, "Examples:") && e2e::contains(build.out, "See also:")
-               && e2e::contains(build.out, "Agents:   mcpp build --agent-skill-doc")) << build.out;
+        expect(e2e::contains(pack, "Usage\n   mcpp pack")) << "`mcpp help pack` is not pack's help\n" << pack;
+        expect(e2e::contains(build.out, "\nExamples\n") && e2e::contains(build.out, "▸  mcpp run ")
+               && e2e::contains(build.out, "▸  mcpp build --agent-skill-doc ")) << build.out;
     };
 
     "--agent-skill-doc answers without a project, a home or the network"_test = [] {
@@ -148,7 +150,7 @@ E2E usage{"usage", [] {
             const auto r = s::mcpp(args, here);
             expect(e2e::exited(r, 2) || e2e::exited(r, 1)) << s::text(r);
             expect(e2e::contains(r.err, "no mcpp.toml in the current directory or any parent")) << r.err;
-            expect(e2e::contains(r.err, "help: run it in a project's directory, or create a project: mcpp new <name>")) << r.err;
+            expect(e2e::contains(r.err, "help: run it in a project, or create one: mcpp new <name>")) << r.err;
         }
     };
 

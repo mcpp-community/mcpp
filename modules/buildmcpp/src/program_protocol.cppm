@@ -155,7 +155,14 @@ export namespace mcpp::build::program_protocol {
 // the package's products are placed in, on the wire `mcpp:place-products=<dir>`.
 // Same cost as v5's: a package calling it fails on an older engine at the
 // build.mcpp COMPILE. No directive of v22 changes spelling.
-inline constexpr int kProtocolVersion = 23;
+// v24 (design 2026-12-30, CPS and modules): `mcpp::prebuilt_interface(path)`, a
+// module unit of a prebuilt library, on the wire
+// `mcpp:prebuilt-interface=<path>`, and `mcpp::source_cxxflag(path, word)`, one
+// word of one source's own command, `mcpp:source-cxxflag=<path>\t<word>`. The
+// engine states both for a package read by its CPS description. Same cost as
+// v5's: a package calling them fails on an older engine at the build.mcpp
+// COMPILE. No directive of v23 changes spelling.
+inline constexpr int kProtocolVersion = 24;
 
 // ── Cache-format epoch ─────────────────────────────────────────────────────
 //

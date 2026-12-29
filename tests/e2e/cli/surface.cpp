@@ -31,19 +31,19 @@ E2E surface{"surface", s::home_fixture, [] {
         for (auto args : {std::vector<std::string>{"explain", "E0001"}, std::vector<std::string>{"self", "explain", "E0001"}})
             expect(e2e::contains(run(args), "E0001: dependency name mismatch"));
         // A registry added is listed until it is removed.
-        expect(e2e::contains(run({"index", "add", "acme1125", "https://example.invalid/acme-index.git"}), "Added registry `acme1125`"));
-        expect(s::has_line(run({"index", "list"}), R"(^  acme1125 +https://example\.invalid/acme-index\.git)")) << "an added registry is not listed";
-        expect(e2e::contains(run({"index", "remove", "acme1125"}), "Removed registry `acme1125`"));
+        expect(e2e::contains(run({"index", "add", "acme1125", "https://example.invalid/acme-index.git"}), "Added the index acme1125"));
+        expect(s::has_line(run({"index", "list"}), R"(^ +acme1125 +https://example\.invalid/acme-index\.git)")) << "an added registry is not listed";
+        expect(e2e::contains(run({"index", "remove", "acme1125"}), "Removed the index acme1125"));
         expect(s::lacks(run({"index", "list"}), "acme1125")) << "a removed registry is still listed";
         // A payload this home holds that an upstream also has is listed, and --apply replaces it
         // with a link; then nothing is left to replace. A home that installed every payload by
         // link answers so at once (a host whose provider copies one answers it after --apply).
         const auto listed = run({"self", "store", "dedupe"});
-        expect(e2e::contains(listed, "no payload here is also in an upstream") || e2e::contains(listed, "could be links to an upstream's")) << listed;
+        expect(e2e::contains(listed, "No payload here is also in an upstream") || e2e::contains(listed, "could be links to an upstream's")) << listed;
         (void)run({"self", "store", "dedupe", "--apply"});
-        expect(e2e::contains(run({"self", "store", "dedupe"}), "no payload here is also in an upstream")) << "--apply left a payload that an upstream has";
-        expect(e2e::contains(run({"cache", "clean", "--deps"}), "Cleaned package entries"));
-        expect(e2e::contains(run({"cache", "clean", "--tools"}), "Cleaned host tool entries"));
+        expect(e2e::contains(run({"self", "store", "dedupe"}), "No payload here is also in an upstream")) << "--apply left a payload that an upstream has";
+        expect(e2e::contains(run({"cache", "clean", "--deps"}), "Cleaned the package entries"));
+        expect(e2e::contains(run({"cache", "clean", "--tools"}), "Cleaned the host tool entries"));
         expect(e2e::contains(run({"self", "config", "--cache-unused-days", "30"}), "cache.unused_days = 30 days"));
         expect(e2e::contains(run({"self", "config", "--cache-max-size", "50GiB"}), "cache.max_size = 50.0 GiB"));
     };
@@ -170,12 +170,12 @@ archives = ["{}"]
         out = run({"info", "mcpplibs.mtest"});
         // The newest versions the index lists, whichever they are as it grows.
         expect(e2e::contains(out, "mcpplibs.mtest") && e2e::contains(out, "version")) << out;
-        expect(s::has_line(out, R"(^ *versions +[0-9]+\.[0-9]+\.[0-9]+, [0-9]+\.[0-9]+\.[0-9]+)")) << out;
+        expect(s::has_line(out, R"(^ *versions +[0-9]+\.[0-9]+\.[0-9]+  [0-9]+\.[0-9]+\.[0-9]+)")) << out;
         out = run({"info", "mcpplibs.mtest@0.10.0", "--format", "json"});
         expect(e2e::contains(out, "mcpp.info") && e2e::contains(out, "mcpp add mcpplibs.mtest@0.10.0")) << out;
         expect(e2e::contains(run({"self", "env", "--host", "--host-platform", "none"}), "host conventions"));
         expect(e2e::contains(run({"toolchain", "install", gcc, "--target", triple, "--platform", "none"}), "Installed"));
-        expect(e2e::contains(run({"toolchain", "default", gcc, "--target", triple}), "Default set to"));
+        expect(e2e::contains(run({"toolchain", "default", gcc, "--target", triple}), "The default toolchain is "));
 
         // A workspace member left out of the fetch and of the publication.
         s::project ws(dir / "ws", {{"mcpp.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n"}, {".gitignore", "target/\n"}});

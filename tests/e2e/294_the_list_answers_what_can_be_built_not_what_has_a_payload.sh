@@ -25,14 +25,15 @@ set -e
 
 MCPP="${MCPP:-mcpp}"
 out="$("$MCPP" toolchain list 2>&1 || true)"
-targets="$(printf '%s\n' "$out" | awk '/^Targets:/,0')"
+# Each row with the heading it stands under, which says how the target is served.
+targets="$(printf '%s\n' "$out" | awk '/^[^ ▸]/ { h = /^Targets / ? $0 : "" } /^( |▸)/ && h { print h ":" $0 }')"
 
 if [ -z "$targets" ]; then
-    echo "SKIP: this build printed no Targets section"
+    echo "SKIP: this build printed no target"
     exit 77
 fi
 
-row() { printf '%s\n' "$targets" | grep -E "^\s+\*?\s*$1(\s|$)" | head -1; }
+row() { printf '%s\n' "$targets" | grep -E "^Targets [a-z ]+:( |▸)\s*$1(\s|$)" | head -1; }
 
 # ── Half one: a graph-served target is listed, and says so ────────────────
 #
@@ -69,7 +70,7 @@ esac
 #
 # ASSERTS THE ROW IS ABSENT, so it first establishes that rows are being
 # printed at all — an empty section would pass this trivially.
-n="$(printf '%s\n' "$targets" | grep -cE '^\s+\*?\s*[a-z0-9_]+-' || true)"
+n="$(printf '%s\n' "$targets" | grep -cE ':( |▸)\s*[a-z0-9_]+-' || true)"
 if [ "${n:-0}" -lt 3 ]; then
     echo "SKIP: only ${n:-0} target rows printed — too few to assert an absence"
     exit 77

@@ -135,15 +135,16 @@ E2E requests{"requests", s::home_fixture, [] {
         // `toolchain list` names the targets this host can build for, the ones a dependency
         // graph serves included, and leaves out those that need a host-only toolchain.
         const auto out = s::text(s::mcpp({"toolchain", "list"}, s::case_dir()));
+        // The rows below the headings that name the targets, each with its heading before it.
         std::vector<std::string> targets;
-        bool in = false;
+        std::string heading;
         for (auto& line : lines_of(out)) {
-            if (!in && line.starts_with("Targets:")) in = true;
-            if (in) targets.push_back(line);
+            if (!line.empty() && line.front() != ' ' && !line.starts_with("▸")) heading = line.starts_with("Targets ") ? line : std::string{};
+            else if (!heading.empty()) targets.push_back(heading + ":" + line);
         }
-        if (targets.empty()) skip("this build printed no Targets section");
+        if (targets.empty()) skip("this build printed no target");
         auto row = [&](std::string_view t) -> std::string {
-            const std::regex re{std::format(R"(^\s+\*?\s*{}(\s|$))", t)};
+            const std::regex re{std::format(R"(^Targets [a-z ]+:(▸| )\s*{}(\s|$))", t)};
             for (const auto& l : targets)
                 if (std::regex_search(l, re)) return l;
             return {};
@@ -155,7 +156,7 @@ E2E requests{"requests", s::home_fixture, [] {
         expect(fatal(!wm.empty())) << "FAIL: x86_64-windows-musl is absent, and this host can build it:\n" << all;
         expect(fatal(e2e::contains(wm, "dependency graph") || e2e::contains(wm, "installed") || e2e::contains(wm, "available"))) << "FAIL: listed with a status that says neither: " << wm;
         std::size_t n = 0;
-        static const std::regex any_row{R"(^\s+\*?\s*[a-z0-9_]+-)"};
+        static const std::regex any_row{R"(:(▸| )\s*[a-z0-9_]+-)"};
         for (const auto& l : targets)
             if (std::regex_search(l, any_row)) ++n;
         if (n < 3) skip(std::format("only {} target rows printed — too few to assert an absence", n));

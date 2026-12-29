@@ -100,14 +100,14 @@ E2E images{"images", s::home_fixture, [] {
     "96 msvc unavailable nonwindows"_test[s::unix_shell] = [] {
         // Off Windows, `toolchain default msvc`, `toolchain install msvc` and a build of a
         // manifest that pins msvc@system are refused, saying MSVC is only available on Windows;
-        // the listing has no System section.
+        // the listing has no section of this machine.
         const s::options fresh{.where = s::home::fresh};
         for (std::vector<std::string> args : {std::vector<std::string>{"toolchain", "default", "msvc"}, std::vector<std::string>{"toolchain", "install", "msvc"}}) {
             auto r = s::mcpp(args, s::case_dir(), fresh);
             expect(fatal(failed(r) && e2e::contains(s::text(r), "only available on Windows"))) << args[1] << " msvc: " << s::text(r);
         }
         auto r = s::mcpp({"toolchain", "list"}, s::case_dir(), fresh);
-        expect(fatal(s::lacks(s::text(r), "System:"))) << "a System section off Windows: " << s::text(r);
+        expect(fatal(s::lacks(s::text(r), "Of this machine"))) << "a section of this machine off Windows: " << s::text(r);
         s::project p{{"mcpp.toml", "[package]\nname    = \"msvcpin\"\nversion = \"0.1.0\"\n\n[toolchain]\ndefault = \"msvc@system\"\n"},
                      {"src/main.cpp", "import std;\nint main() { std::println(\"never built\"); return 0; }\n"}};
         r = p.mcpp({"build"}, fresh);

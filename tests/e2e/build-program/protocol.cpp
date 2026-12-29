@@ -336,8 +336,8 @@ int main() {{
     "a CPS declaration that cannot be answered is refused by its reason"_test[s::gcc] = [] {
         // Design 2026-11-27 §3.12.2 two, §10.2: no description in the prefix, none for this
         // build's platform, no component named or defaulted, a component that is not there, and a
-        // file that is not CPS each refuse the configuration with their token; a component that
-        // describes C++ modules or is not a library is used as far as it can be and said once.
+        // file that is not CPS each refuse the configuration with their token; a component that is
+        // not a library is used as far as it can be and said once.
         const auto tmp = s::case_dir();
         const auto prefix = tmp / "prefix";
         write_file(prefix / "cps/Elsewhere.cps", R"({"cps_version": "0.15.0", "name": "Elsewhere",
@@ -349,8 +349,7 @@ int main() {{
         write_file(prefix / "include/hdr/hdr.h", "#pragma once\n#define HDR_VALUE 7\n");
         write_file(prefix / "cps/Hdr.cps", R"({"cps_version": "0.15.0", "name": "Hdr",
  "cps_path": "@prefix@/cps", "default_components": ["hdr", "tool"],
- "components": {"hdr": {"type": "interface", "includes": ["@prefix@/include/hdr"],
-                        "cpp_module_metadata": "@prefix@/modules.json"},
+ "components": {"hdr": {"type": "interface", "includes": ["@prefix@/include/hdr"]},
                 "tool": {"type": "executable", "location": "@prefix@/bin/tool"}}})");
         s::project p{tmp / "app", {
             {"src/main.cpp", "#include <cstdio>\nint main() { std::printf(\"ok\\n\"); }\n"},
@@ -386,7 +385,6 @@ int main() {{
         auto r = p.mcpp({"run"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(s::has_line(s::text(r), "^HDR=7$")) << s::text(r);
-        expect(e2e::contains(s::text(r), "does not import modules through CPS")) << s::text(r);
         expect(e2e::contains(s::text(r), "Hdr:tool (executable) is not a library")) << s::text(r);
     };
 
@@ -824,7 +822,7 @@ int main() {
         expect(fatal(e2e::succeeded(b))) << "build failed";
         std::smatch m;
         const auto env = p.mcpp({"self", "env"}).out;
-        expect(fatal(std::regex_search(env, m, std::regex("(^|\n) *xlings home *= *([^\r\n]*)")))) << "cannot read the registry from mcpp self env";
+        expect(fatal(std::regex_search(env, m, std::regex("(^|\n) *xlings home +([^\r\n]*)")))) << "cannot read the registry from mcpp self env";
         // `self env` prints the native spelling; the accessor joins generic paths with the list
         // separator, which `.` matches.
         auto registry = std::regex_replace(m[2].str(), std::regex(R"(\\)"), "/");

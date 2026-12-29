@@ -83,6 +83,14 @@ void supersede_version(PrepareState& state, const ResolvedKey& key, const Resolv
     state.supersededRequests.insert({key.scope, record_label(key, r)});
 }
 
+// A LATER MERGE CAN RETURN TO A VERSION AN EARLIER ONE LEFT. Its requests are
+// then this resolution's again. Left superseded, everything it asks for was
+// passed over: mcpplibs.os 0.4.26 -> 0.4.27 -> 0.4.26 was built without its
+// openkal ("module 'openkal.types' imported but not provided", measured).
+void resume_version(PrepareState& state, const ResolvedKey& key, const std::string& version) {
+    state.supersededRequests.erase({key.scope, record_label(key, {.version = version, .source = "version"})});
+}
+
 // Only queued requests: a program resolves in the wave after its consumer's,
 // so the version whose consumer left it was never walked for it.
 void withdraw_program(PrepareState& state, const std::string& scope) {

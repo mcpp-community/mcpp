@@ -286,7 +286,13 @@ void print_closing(bool failed) {
     auto onFailure = std::exchange(g_failure, {});
     if (failed) notices.insert(notices.end(), onFailure.begin(), onFailure.end());
     if (mcpp::ui::is_quiet()) return;
-    for (auto const& n : notices) mcpp::ui::tip(n.what);
+    // An answer is short: the advice a warning of it ended with is not given again under it.
+    const auto repeats = [](const Record& notice) {
+        return mcpp::ui::voice() == mcpp::ui::Voice::Blocks
+            && std::ranges::any_of(records(), [&](const Record& r) { return !r.hint.empty() && notice.what.ends_with(r.hint); });
+    };
+    for (auto const& n : notices)
+        if (!repeats(n)) mcpp::ui::tip(n.what);
 }
 
 void set_project_target(const std::filesystem::path& targetDir, bool writes) {

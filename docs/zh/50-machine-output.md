@@ -729,6 +729,7 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `lock-unavailable` | 系统无法为 mcpp 需要的文件加锁：权限、只读或不支持锁的文件系统、描述符耗尽；等待不会结束 *(2026.12.4.1+)* |
 | `vcs-unavailable` | `mcpp new` 被要求建立仓库而 git 无法运行 *(2026.12.4.1+)* |
 | `test-output-collision` | 同一个包的测试程序与可执行目标写同一个文件；消息写出应改名的测试文件或目录 *(2026.12.4.1+)* |
+| `product-directory-collision` | 工作空间自己的包的程序或测试是文件 `bin/<name>`，而一个没有命名空间的被选中成员的产物在同名目录中 *(2026.12.30.1+)* |
 | `toolchain-has-no-archiver` | 以路径点名的工具链在树中与 PATH 上都没有归档器 *(2026.12.4.1+)* |
 | `compiler-without-modules` | 有单元声明或导入模块，而编译器没有 C++ 模块（GCC 14 之前，或拒绝模块单元的树的驱动） *(2026.12.4.1+)* |
 | `not-a-package-of-mcpp-pack` | `mcpp emit xpkg --package` 收到的归档不是 `mcpp pack` 写出的 *(2026.12.4.1+)* |
@@ -739,7 +740,7 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `cps-no-matching-package` | 构建程序的 `mcpp::cps_package` 所指的包在其前缀中没有相符的描述：没有，或没有一个是为这次构建的平台或所要求的版本 *(2026.12.4.1+)* |
 | `cps-components-unstated` | 构建程序的 `mcpp::cps_package` 没有指定组件，包也没有陈述默认组件 *(2026.12.4.1+)* |
 | `cps-component-not-found` | `mcpp::cps_package` 指定的组件或其所需的组件不在它的包中 *(2026.12.4.1+)* |
-| `cps-description-invalid` | `mcpp::cps_package` 读到的文件不是 CPS 描述，或无法由它求得前缀 *(2026.12.4.1+)* |
+| `cps-description-invalid` | `mcpp::cps_package` 读到的文件不是 CPS 描述，无法由它求得前缀，或它所指的模块清单不能使用 *(2026.12.4.1+)* |
 | `define-conflict` | 两条依赖边对同一个可赋值宏请求了不同的值，而根没有决定 *(2026.12.9.1+)* |
 | `define-decision` | 同一个可赋值宏的两个决定不相同 *(2026.12.9.1+)* |
 | `define-unknown` | 依赖边点名了包没有声明的可赋值宏 *(2026.12.9.1+)* |

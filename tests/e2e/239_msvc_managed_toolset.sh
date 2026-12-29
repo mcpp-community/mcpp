@@ -91,13 +91,13 @@ fi
     || { echo "FAIL: install did not report the toolset: $out"; exit 1; }
 
 # 1a) the SDK must have arrived with it. `msvc_warn_if_sdk_missing()` prints
-#     `windows sdk: <version> (<root>)` on success, and this script used to
+#     `windows sdk <version>  <root>` on success, and this script used to
 #     swallow the install output whenever the install exited 0 -- so a payload
 #     whose SDK dependency was half-installed said nothing here and failed
 #     ~100 lines later as
 #         LINK : fatal error LNK1104: cannot open file 'kernel32.lib'
 #     with no line in the log naming the SDK. Assert at the step that knows.
-[[ "$out" == *"windows sdk:"* ]] \
+[[ "$out" == *"windows sdk "* ]] \
     || { echo "FAIL: toolset installed but no Windows SDK was reported:"; \
          echo "$out"; exit 1; }
 

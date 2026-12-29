@@ -223,6 +223,7 @@ import mcpp.manifest;
 import mcpp.pack.compress;         // the compression a test archive's name states
 import mcpp.toolchain.fingerprint;
 import mcpp.ui;
+import mcpplibs.cliui;
 import mcpp.wire;
 import mcpp.libs.copy;
 
@@ -935,7 +936,7 @@ int cmd_emit_build_database(const mcpplibs::cmdline::ParsedArgs& parsed) {
 
     const auto formatValue = parsed.value("format");
     if (formatValue && !mcpp::wire::parse_format(*formatValue)) {
-        std::println(libc::stderr(), "error: {}", mcpp::wire::unsupported_format(*formatValue));
+        mcpp::ui::error(mcpp::wire::unsupported_format(*formatValue));
         return 2;
     }
     const bool envelope = formatValue.has_value();
@@ -944,8 +945,8 @@ int cmd_emit_build_database(const mcpplibs::cmdline::ParsedArgs& parsed) {
     // consumer. `s1` is the default.
     const std::string spec = parsed.value("spec").value_or("s1");
     if (spec != "s1" && spec != "compile-commands") {
-        std::println(libc::stderr(), "error: unsupported --spec '{}'; expected: s1, compile-commands",
-                     spec);
+        mcpp::ui::error(std::format("unsupported --spec '{}'; expected: s1, compile-commands",
+                     spec));
         return 2;
     }
     const auto outputPath = parsed.value("output");
@@ -968,14 +969,14 @@ int cmd_emit_build_database(const mcpplibs::cmdline::ParsedArgs& parsed) {
             std::ofstream os(tmp, std::ios::binary);
             os << text;
             if (!os) {
-                std::println(libc::stderr(), "error: cannot write '{}'", tmp.string());
+                mcpp::ui::error(std::format("cannot write '{}'", tmp.string()));
                 return 1;
             }
         }
         std::error_code ec;
         if (!mcpp::home::replace_file(tmp, out, ec)) {
             std::filesystem::remove(tmp, ec);
-            std::println(libc::stderr(), "error: cannot replace '{}'", out.string());
+            mcpp::ui::error(std::format("cannot replace '{}'", out.string()));
             return 1;
         }
         return 0;
@@ -1745,6 +1746,7 @@ int cmd_test(const mcpplibs::cmdline::ParsedArgs& parsed,
                 }
             };
 
+            mcpp::build::WorkspacePlans plans;
             if (to.list) {
                 // A listing builds nothing, so there is nothing to plan once: each
                 // member lists its own tests.
@@ -1795,8 +1797,8 @@ int cmd_test(const mcpplibs::cmdline::ParsedArgs& parsed,
                 mcpp::build::WorkspaceTestHooks hooks;
                 hooks.begin = member_begin;
                 hooks.end = member_end;
-                mcpp::build::run_workspace_tests(passthrough, ov, to, sel.root, groups,
-                                                 std::move(inputs), hooks);
+                plans = mcpp::build::run_workspace_tests(passthrough, ov, to, sel.root, groups,
+                                                         std::move(inputs), hooks);
             }
 
             auto wsElapsed = ws_ms();
@@ -1871,16 +1873,21 @@ int cmd_test(const mcpplibs::cmdline::ParsedArgs& parsed,
                     failed.size(), members.size(), totalPassed, totalFailed, notRunCounts,
                     static_cast<double>(wsElapsed) / 1000.0));
             if (!failed.empty())
-                mcpp::ui::plain(std::format("    failed members: {}", join_names(failed)));
+                mcpp::ui::sentence(std::format("failed members: {}", join_names(failed)), 4);
             if (!unrunnable.empty())
-                mcpp::ui::plain(std::format("    not run (no runner on this host): {}",
-                                            join_names(unrunnable)));
+                mcpp::ui::sentence(std::format("not run (no runner on this host): {}", join_names(unrunnable)), 4);
             if (!notRun.empty())
-                mcpp::ui::plain(std::format(
-                    "    not run (--workspace-timeout {}s reached): {}",
-                    workspaceTimeoutSecs, join_names(notRun)));
+                mcpp::ui::sentence(std::format(
+                    "not run (--workspace-timeout {}s reached): {}",
+                    workspaceTimeoutSecs, join_names(notRun)), 4);
             if (!slowest.empty())
-                mcpp::ui::plain(std::format("    slowest: {}", slowest));
+                mcpp::ui::sentence(std::format("slowest: {}", slowest), 4);
+            // Where members did not plan together, what they share was compiled for
+            // each plan: said where the time is, and not only above the first test.
+            if (plans.taken > plans.needed) {
+                mcpp::ui::sentence(std::format("planned in {} groups instead of {}:", plans.taken, plans.needed), 4);
+                for (auto const& why : plans.why) mcpp::ui::sentence(why, 6);
+            }
             return rc;
             };
         if (testLegs.empty()) return test_members(ov);
@@ -1948,7 +1955,7 @@ int cmd_clean(const mcpplibs::cmdline::ParsedArgs& parsed) {
     }
     if (parsed.is_flag_set("stale") || dryRun || olderThan) {
         if (parsed.is_flag_set("bmi-cache")) {
-            std::println(libc::stderr(), "error: --stale/--dry-run/--older-than cannot be combined with "
+            mcpp::ui::error("--stale/--dry-run/--older-than cannot be combined with "
                                  "--bmi-cache (the build cache is shared across projects; "
                                  "use `mcpp cache gc`)");
             return 2;
@@ -1969,8 +1976,8 @@ int cmd_clean(const mcpplibs::cmdline::ParsedArgs& parsed) {
             auto secs = (*olderThan == "0") ? std::optional<std::int64_t>{0}
                                             : mcpp::bmi_cache::parse_duration(*olderThan);
             if (!secs || *secs < 0) {
-                std::println(libc::stderr(), "error: invalid --older-than '{}' "
-                                     "(expected <N>s, <N>m, <N>h, <N>d, or 0)", *olderThan);
+                mcpp::ui::error(std::format("invalid --older-than '{}' "
+                                     "(expected <N>s, <N>m, <N>h, <N>d, or 0)", *olderThan));
                 return 2;
             }
             keepWithinSecs = *secs;
@@ -2297,7 +2304,7 @@ int cmd_platform_step(const mcpplibs::cmdline::ParsedArgs& parsed,
         }
         // A seal with no step would publish what it was asked to seal.
         if (steps.empty()) {
-            std::println(libc::stderr(), "error: platform-step seal was given no step");
+            mcpp::ui::error("platform-step seal was given no step");
             return 2;
         }
         const std::vector<std::string> needed(rest.begin() + 2, rest.end());
@@ -2307,7 +2314,7 @@ int cmd_platform_step(const mcpplibs::cmdline::ParsedArgs& parsed,
         }
         return 0;
     }
-    std::println(libc::stderr(), "error: platform-step takes `capture` or `seal`");
+    mcpp::ui::error("platform-step takes `capture` or `seal`");
     return 2;
 }
 
@@ -2326,7 +2333,7 @@ int cmd_env_configuration(const mcpplibs::cmdline::ParsedArgs& parsed) {
     bool json = false;
     if (auto f = parsed.value("format")) {
         if (!mcpp::wire::parse_format(*f)) {
-            std::println(libc::stderr(), "error: {}", mcpp::wire::unsupported_format(*f));
+            mcpp::ui::error(mcpp::wire::unsupported_format(*f));
             return 2;
         }
         json = true;
@@ -2381,7 +2388,6 @@ int cmd_env_configuration(const mcpplibs::cmdline::ParsedArgs& parsed) {
         return 0;
     }
     for (std::size_t i = 0; i < contexts.size(); ++i) {
-        if (i > 0) std::println("");
         env_print(contexts[i], host);
     }
     return 0;
@@ -2451,41 +2457,39 @@ void env_print(const mcpp::build::BuildContext& ctx, bool host) {
     const std::string compiler = host ? ctx.hostCompiler : ctx.tc.binaryPath.generic_string();
     const std::string compilerOrigin = host ? ctx.hostCompilerOrigin : ctx.compilerChoice.origin;
     for (auto const& n : ctx.planNotes) mcpp::diag::warning("build", n.message);
-    std::println("{:<10} {}", host ? "host" : "target", triple);
-    std::println("{:<10} {} ({})", "compiler", compiler, compilerOrigin);
-    std::println("{:<10} {}{}", "platform", P.display(),
-                 P.active ? std::format(" ({})", mcpp::platform::origin_text(P.selection.origin))
-                          : std::string());
-    for (auto const& [label, value] : mcpp::platform::report_rows(P))
-        std::println("{:<10} {:<17} {}", "", label, value);
-    for (auto const& [name, path] : P.tools)
-        std::println("{:<10} {:<17} {}", "tool", name, path);
+    using namespace mcpplibs::cliui;
+    const auto field = [](std::string label, std::string value, std::string remark = {}) {
+        return Field{.label = std::move(label), .value = {{std::move(value)}}, .remark = {{std::move(remark), Role::Muted}}};
+    };
+    const auto joined = [](const std::vector<std::string>& words) {
+        std::string out;
+        for (auto const& w : words) out += (out.empty() ? "" : " ") + w;
+        return out;
+    };
+    std::vector<Field> asked{field(host ? "host" : "target", triple), field("compiler", compiler, compilerOrigin),
+                             field("platform", P.display(), P.active ? mcpp::platform::origin_text(P.selection.origin) : std::string{})};
+    std::vector<Field> stated;
+    for (auto const& [label, value] : mcpp::platform::report_rows(P)) stated.push_back(field(label, value));
+    std::vector<Field> tools;
+    for (auto const& [name, path] : P.tools) tools.push_back(field(std::format("tool {}", name), path));
+    std::vector<Field> runs;
     if (runner.set) {
-        std::string argv;
-        for (auto const& a : runner.cmd) argv += (argv.empty() ? "" : " ") + a;
         // Another architecture's program (for an execution host) says so.
         std::string arch;
         if (r.reach.arch != mcpp::toolchain::platform::host_arch)
-            arch = std::format("  ({}{})", r.reach.arch, r.reach.built ? "" : "; built by the first run");
-        std::println("{:<10} {}  ({}){}{}", "runner", argv, mcpp::platform::origin_text(runner.origin),
-                     r.runnerProgram.empty() ? std::string("  -- not found on this machine")
-                                             : "  -> " + r.runnerProgram, arch);
+            arch = std::format(" ({}{})", r.reach.arch, r.reach.built ? "" : "; built by the first run");
+        runs.push_back(field("runner", joined(runner.cmd), mcpp::platform::origin_text(runner.origin)));
+        runs.push_back(field("runner program", (r.runnerProgram.empty() ? std::string("not found on this machine") : r.runnerProgram) + arch));
+        if (r.runnerProgram.empty()) runs.back().mark = Mark::Warn;
     }
     if (!ctx.runUnder.empty()) {
-        std::string argv;
-        for (auto const& a : ctx.runUnder) argv += (argv.empty() ? "" : " ") + a;
-        std::println("{:<10} {}  ({}){}", "run_under", argv, ctx.runUnderOrigin,
-                     r.reach.runUnderProgram.empty() ? std::string()
-                                                     : "  -> " + r.reach.runUnderProgram);
+        runs.push_back(field("run_under", joined(ctx.runUnder), ctx.runUnderOrigin));
+        if (!r.reach.runUnderProgram.empty()) runs.push_back(field("run_under program", r.reach.runUnderProgram));
     }
+    show(Fields{.groups = {std::move(asked), std::move(stated), std::move(tools), std::move(runs)}}, screen::Kind::Fields);
     // Runs refused on this machine are said here, with the key that changes
     // it, as `mcpp run` would say it.
-    if (!r.reach.refusal.empty()) {
-        std::string text = r.reach.refusal;
-        for (std::size_t at = text.find('\n'); at != std::string::npos; at = text.find('\n', at + 12))
-            text.insert(at + 1, std::string(11, ' '));
-        std::println("{:<10} refused on this machine: {}", "run", text);
-    }
+    if (!r.reach.refusal.empty()) mcpp::diag::warning("runner/refused", std::format("refused on this machine: {}", r.reach.refusal));
 }
 
 } // namespace
@@ -2494,8 +2498,8 @@ int cmd_install_configuration(std::string_view target) {
     auto ctx = mcpp::build::prepare_configuration(target);
     if (!ctx) { mcpp::ui::error(ctx.error()); return 1; }
     if (ctx->plan.platform.active)
-        mcpp::ui::info("Installed", std::format("{} for {}: {} tool(s) built for this machine",
-            ctx->plan.platform.display(), target, ctx->plan.platform.tools.size()));
+        mcpp::ui::done(std::format("Installed {} for {}", ctx->plan.platform.display(), target),
+                       std::format("{} tool(s) built for this machine", ctx->plan.platform.tools.size()));
     return 0;
 }
 

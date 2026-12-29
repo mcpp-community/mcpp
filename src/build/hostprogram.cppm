@@ -48,6 +48,14 @@ inline void link_search(const char* dir)          { std::printf("mcpp:link-searc
 inline void define(const char* name)              { std::printf("mcpp:cfg=%s\n", name); }
 inline void generated(const char* path)           { std::printf("mcpp:generated=%s\n", path); }
 inline void source(const char* path)              { std::printf("mcpp:source=%s\n", path); }
+// A module unit of a prebuilt library this program links (`link_lib`,
+// `link_flag`): its importers read what it is compiled into, and its object,
+// which the library holds, joins no image (protocol 24). A unit whose object
+// no library holds is a `source`.
+inline void prebuilt_interface(const char* path)  { std::printf("mcpp:prebuilt-interface=%s\n", path); }
+// One word of the C++ command of one source and of no other (protocol 24): the
+// form of an entry of `[build] flags` for a path the program finds.
+inline void source_cxxflag(const char* path, const char* word) { std::printf("mcpp:source-cxxflag=%s\t%s\n", path, word); }
 inline void include_dir(const char* dir)          { std::printf("mcpp:include-dir=%s\n", dir); }
 inline void include_dir_after(const char* dir)    { std::printf("mcpp:include-dir-after=%s\n", dir); }
 // One argv token of the command that EXECUTES this build's artifact, when the

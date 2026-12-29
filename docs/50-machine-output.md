@@ -820,6 +820,7 @@ a program classifying the outcome reads `reason`:
 | `lock-unavailable` | the system cannot lock a file mcpp needs: permissions, a read-only or lockless file system, no descriptor left; waiting would not end *(2026.12.4.1+)* |
 | `vcs-unavailable` | `mcpp new` was asked for a repository and git cannot run *(2026.12.4.1+)* |
 | `test-output-collision` | a test program and an executable target of one package write one file; the message names the test's file or directory to rename *(2026.12.4.1+)* |
+| `product-directory-collision` | a program or a test of the workspace's own package is the file `bin/<name>`, and a selected member without a namespace has its products in the directory of that name *(2026.12.30.1+)* |
 | `toolchain-has-no-archiver` | a toolchain named by path has no archiver, in its tree or on PATH *(2026.12.4.1+)* |
 | `compiler-without-modules` | a unit declares or imports a module, and the compiler has no C++ modules (GCC before 14, or a tree's driver that refused a module unit) *(2026.12.4.1+)* |
 | `not-a-package-of-mcpp-pack` | `mcpp emit xpkg --package` was given an archive that `mcpp pack` did not write *(2026.12.4.1+)* |
@@ -830,7 +831,7 @@ a program classifying the outcome reads `reason`:
 | `cps-no-matching-package` | a build program's `mcpp::cps_package` names a package no description in its prefixes matches: none is there, or none is for this build's platform or the requested version *(2026.12.4.1+)* |
 | `cps-components-unstated` | a build program's `mcpp::cps_package` names no component, and the package states no default components *(2026.12.4.1+)* |
 | `cps-component-not-found` | a component a `mcpp::cps_package` names, or one of them requires, is not in its package *(2026.12.4.1+)* |
-| `cps-description-invalid` | a file a `mcpp::cps_package` reads is not a CPS description, or its prefix cannot be found from it *(2026.12.4.1+)* |
+| `cps-description-invalid` | a file a `mcpp::cps_package` reads is not a CPS description, its prefix cannot be found from it, or the list of modules it names cannot be used *(2026.12.4.1+)* |
 | `define-conflict` | two dependency edges request different values of one assignable macro, and the root did not decide *(2026.12.9.1+)* |
 | `define-decision` | two decisions of one assignable macro differ *(2026.12.9.1+)* |
 | `define-unknown` | a dependency edge names an assignable macro the package does not declare *(2026.12.9.1+)* |

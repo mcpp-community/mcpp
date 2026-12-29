@@ -4,9 +4,9 @@
 |---|---|
 | 规范编号 | SPEC-010 |
 | 标题 | home 的入口、实际目录、初始化阶段与网络边界 |
-| 状态 | 草案 v0.10 |
-| 最后修改 | 2026-12-29 |
-| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值、网络问题的提示与 `self config` 的内容 mcpp >= 2026.12.4.1；§5 查询的联网 mcpp >= 2026.12.6.1；§7 mcpp >= 2026.12.20.1；§5 复用的 xlings 的镜像 mcpp >= 2026.12.22.2；§5 依赖图的刷新 mcpp >= 2026.12.24.1；§5 第 5 条 mcpp >= 2026.12.29.1；§5 第 6 条 mcpp >= 2026.12.29.2 |
+| 状态 | 草案 v0.11 |
+| 最后修改 | 2026-12-30 |
+| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值、网络问题的提示与 `self config` 的内容 mcpp >= 2026.12.4.1；§5 查询的联网 mcpp >= 2026.12.6.1；§7 mcpp >= 2026.12.20.1；§5 复用的 xlings 的镜像 mcpp >= 2026.12.22.2；§5 依赖图的刷新 mcpp >= 2026.12.24.1；§5 第 5 条 mcpp >= 2026.12.29.1；§5 第 6 条 mcpp >= 2026.12.29.2；§4 选择的形式 mcpp >= 2026.12.30.1 |
 | 相关设计文档 | `.agents/docs/2026-10-19-first-run-home-and-network-design.md`、`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md` §9.1、§10.3（D18）、`.agents/docs/2026-11-27-ecosystem-boundary-design.md` §3.13（D28 至 D31） |
 | 相关 issue | mcpp#822、mcpp#1127；openxlings/xlings#683、openxlings/xlings#707 |
 | 使用文档 | [25 — home、索引与存储](../zh/25-home-indices-and-store.md) |
@@ -61,16 +61,17 @@ previous_home = "C:/Users/user/.mcpp"
 Linux/macOS 和非交互运行**禁止**显示菜单。
 
 ```console
-      Choose the mcpp home:
+    There is no mcpp home yet. Where is it to be?
 
-             1) D:\mcpp                  [default]
-             2) C:\Users\user\.mcpp
+ >  D:\mcpp              a writable local drive beside the system's
+    C:\Users\user\.mcpp   in the user's directory
 
-      Select [1/2, Enter=1]:
+    up/down move   enter select   esc leave
 ```
 
-Choose 与 Select **必须**左对齐，标题与选项隔一空行。只接受 `1`、`2`、空行；
-空行选择 1。其他输入**必须**退出 2 并提示 `--home`；EOF 和 Ctrl+C 取消，不保存选择。
+选择的形式由 [SPEC-012](human-output.md) §3.1 规定:光标起初在 D 盘的 home 上,Enter 选择,Esc 与 Ctrl+C 取消;
+在光标不能移动之处为带编号的列表,空行选择 1,不认识的回答**必须**再次提问,EOF 取消。取消时退出 1,提示 `--home`,
+不保存选择。
 
 ## 5. 配置与网络边界
 
@@ -188,6 +189,7 @@ mirror 更改只写本地配置。配置读取、本地初始化、能力获取�
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v0.11 | 2026-12-30 | §4：选择的形式改由 SPEC-012 §3.1 规定；不认识的回答再次提问，不再退出 2 |
 | v0.10 | 2026-12-29 | §5 第 6 条：没有刷新的索引使刷新失败，并写出其名字与原因（mcpp#1172） |
 | v0.9 | 2026-12-28 | §5 第 5 条：索引被另一进程替换时的未命中再查一次 |
 | v0.8 | 2026-12-24 | §5：缺少 ninja 程序不拒绝构建；解析依赖图的命令何时刷新索引；一次未命中即刷新，不区分命名空间；§7：较早的 xlings 先更新自身 |

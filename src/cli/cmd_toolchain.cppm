@@ -14,23 +14,16 @@ export int cmd_toolchain(const mcpplibs::cmdline::ParsedArgs& parsed);
 
 module :private;
 
-import mcpplibs.mwrap.libc;
 import mcpp.config;
 import mcpp.fetcher.progress;
 import mcpp.toolchain.lifecycle;
 import mcpp.ui;
 import mcpp.wire;
 
-namespace libc = mcpplibs::mwrap::libc::macros;
-
 namespace mcpp::cli {
 
 int cmd_toolchain(const mcpplibs::cmdline::ParsedArgs& parsed) {
     auto subname = parsed.subcommand_name();
-    if (subname.empty()) {
-        mcpp::ui::error("`mcpp toolchain` requires a subcommand: install / list / default / remove");
-        return 2;
-    }
     const mcpplibs::cmdline::ParsedArgs& sub_parsed = *parsed.subcommand_matches;
 
     // Surface bootstrap (xim:patchelf, xim:ninja) as a progress bar — same
@@ -51,8 +44,7 @@ int cmd_toolchain(const mcpplibs::cmdline::ParsedArgs& parsed) {
         bool json = false;
         if (auto f = sub_parsed.value("format")) {
             if (!mcpp::wire::parse_format(*f)) {
-                std::println(libc::stderr(), "error: {}",
-                             mcpp::wire::unsupported_format(*f));
+                mcpp::ui::error(mcpp::wire::unsupported_format(*f));
                 return 2;
             }
             json = true;

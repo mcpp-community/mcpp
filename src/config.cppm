@@ -27,6 +27,7 @@ import mcpp.provider.select;
 import mcpplibs.os.platform;
 import mcpp.diag;
 import mcpp.ui;
+import mcpplibs.cliui;
 import mcpp.provider.network;
 
 export namespace mcpp::config {
@@ -288,11 +289,15 @@ void check_inferred_mirror(const std::filesystem::path& xlingsHome, const mcpp::
 // THE NETWORK, IN ONE LINE (design 2026-11-27 §3.13.2, items 8 to 10): the
 // sources reached of those checked; each source is in --verbose. A source not
 // reached is one warning, with the advice that names the command and the
-// mirror in effect. Returns whether the check found a problem. A network
+// mirror in effect. A network
 // failure never prevents reuse of installed tools, and never changes the
 // command's local errors. `choose`: the first initialization of the home, where
 // an inferred mirror is checked against what was reached.
-bool report_network(const GlobalConfig& cfg, bool quiet = false, bool choose = false);
+struct NetworkFinding {
+    std::string said;         // the line; empty where the warning is what there is to say
+    bool        trouble = false;
+};
+NetworkFinding check_network(const GlobalConfig& cfg, bool choose = false);
 
 // Delete the registry directory (sandbox) for a clean re-init.
 // Preserves: bin/mcpp (self-contained mode), config.toml, log/.
@@ -339,7 +344,7 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     Initialization initialization = Initialization::Bootstrap);
 
 // Pretty-print resolved config for `mcpp env` command.
-void print_env(const GlobalConfig& cfg);
+mcpplibs::cliui::Fields env_fields(const GlobalConfig& cfg);
 std::string default_toolchain_line(const GlobalConfig& cfg);
 
 // THE CONFIGURATION THIS HOME GIVES A RUN (`mcpp self config`, `mcpp.config`):
@@ -399,7 +404,6 @@ write_default_target(const GlobalConfig& cfg, std::string_view targetTriple);
 
 module :private;
 
-import mcpplibs.mwrap.libc;
 import mcpp.bmi_cache.maintenance;   // the limits of the build cache
 import mcpp.modgraph.glob;   // try_narrow: the one UTF-8 spelling of a path
 import mcpp.libs.path_identity;
@@ -419,8 +423,6 @@ import mcpp.pm.compat.registry;
 import mcpp.provider.decision;
 import mcpp.build.refusal;
 import mcpp.libs.copy;
-
-namespace libc = mcpplibs::mwrap::libc::macros;
 
 namespace mcpp::config {
 
@@ -586,21 +588,13 @@ void check_inferred_mirror(const std::filesystem::path& xlingsHome, const mcpp::
                        basis->substr(current.size() + 2), net::host(current), net::host(chosen)));
 }
 
-bool report_network(const GlobalConfig& cfg, bool quiet, bool choose) {
+NetworkFinding check_network(const GlobalConfig& cfg, bool choose) {
     const auto provider = mcpp::provider::open(make_xlings_env(cfg));
     const auto report = provider->check_network();
-    if (report.status == "offline") {
-        if (!quiet) mcpp::ui::status("Network", "Skipped (offline mode)");
-        return false;
-    }
-    if (report.status != "checked") {
-        if (!quiet) mcpp::ui::status("Network", std::format("Check {} (local operations remain available)", report.status));
-        return true;
-    }
-    if (report.endpoints.empty()) {
-        if (!quiet) mcpp::ui::status("Network", "No remote index sources configured");
-        return false;
-    }
+    if (report.status == "offline") return {"Skipped (offline mode)"};
+    if (report.status != "checked")
+        return {std::format("Check {} (local operations remain available)", report.status), true};
+    if (report.endpoints.empty()) return {"No remote index sources configured"};
     if (choose) check_inferred_mirror(cfg.xlingsHome(), *provider, report);
     std::size_t reached = 0;
     bool proxy = false;
@@ -617,14 +611,11 @@ bool report_network(const GlobalConfig& cfg, bool quiet, bool choose) {
             missed += (missed.empty() ? "" : ", ") + name;
     }
     const auto total = report.endpoints.size();
-    if (reached == total) {
-        if (!quiet) mcpp::ui::status("Network", std::format("{}/{} reachable{}", reached, total, proxy ? " (proxy)" : ""));
-        return false;
-    }
+    if (reached == total) return {std::format("{}/{} reachable{}", reached, total, proxy ? " (proxy)" : "")};
     mcpp::provider::network::trouble("network/unreachable",
         std::format("the network check reached {}/{} sources; not reached: {}", reached, total, missed),
         provider->mirror());
-    return true;
+    return {{}, true};
 }
 
 void reset_registry(const GlobalConfig& cfg) {
@@ -1244,8 +1235,8 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
             seededHome = decided.home;
             if (!decided.why.empty())
                 mcpp::diag::note("provider-not-adopted", std::format(
-                    "{}; this home uses mcpp's own registry. To reuse that xlings once it can be: "
-                    "mcpp self init --provider xlings", decided.why));
+                    "{}; this home uses mcpp's own registry\n"
+                    "  help: `mcpp self init --provider xlings` reuses that xlings once it can be", decided.why));
         }
     }
     if (initialization != Initialization::ReadOnly) {
@@ -1628,7 +1619,9 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
     //    commands that need the tools say so through check_base_init().
     const bool bootstrapAllowed = mcpp::effects::install_sources() != mcpp::effects::InstallSources::None;
     if (bootstrapAllowed) {
-        if (!check_base_init(cfg).empty()) report_network(cfg, quiet, /*choose=*/true);
+        if (!check_base_init(cfg).empty())
+            if (const auto network = check_network(cfg, /*choose=*/true); !quiet && !network.said.empty())
+                print_status("Network", network.said);
         ensure_sandbox_init(cfg, quiet);
         // The registry's entry, before the tools: their names are links to it. A registry another
         // home made, or the machine's xlings home, is its owner's to state.
@@ -1667,36 +1660,51 @@ int collect_store(const GlobalConfig& cfg, bool dryRun) {
     // A reused home's store is that xlings' to collect (design 2026-12-18 §5.13): mcpp's roots that
     // expired are gone already, and what they held is collected by its command.
     if (cfg.reused) {
-        print_status("Collect", std::format("the store of {} is collected by its xlings: xlings self clean",
-                                            mcpp::home::spelling(cfg.xlingsHome())));
+        mcpp::ui::done(std::format("The store of {} is collected by its xlings: `xlings self clean`",
+                                   mcpp::home::spelling(cfg.xlingsHome())));
         return 0;
     }
     auto provider = mcpp::provider::open(make_xlings_env(cfg));
     if (!provider->initialized()) return 0;   // no store yet: nothing to collect
-    return provider->collect_store(dryRun);
+    const auto taken = provider->collect_store(dryRun);
+    if (!taken) {
+        mcpp::ui::error(std::format("the store is not collected: {}", taken.error()));
+        return 1;
+    }
+    using namespace mcpplibs::cliui;
+    Rows listed{.columns = {{Overflow::Wrap}, {.right = true}}};
+    for (const auto& p : taken->payloads)
+        listed.rows.push_back({.cells = {{{std::format("{}@{}", p.name, p.version)}}, {{mcpp::bmi_cache::human_bytes(p.bytes)}}}});
+    if (!mcpp::ui::is_quiet() && !listed.rows.empty()) show(listed, screen::Kind::Rows, screen::Stream::Err);
+    mcpp::ui::concluded(std::format("{} {} payload{} of the store, {} {}", dryRun ? "Would collect" : "Collected",
+                                    taken->payloads.size(), taken->payloads.size() == 1 ? "" : "s",
+                                    dryRun ? "would free" : "freed", mcpp::bmi_cache::human_bytes(taken->bytes)));
+    return 0;
 }
 
-void print_env(const GlobalConfig& cfg) {
-    // One report in sections (design 2026-12-06 §4.3): the paths, then the
-    // indices; the toolchain section follows from its caller.
-    const auto row = [](std::string_view key, std::string_view value) { mcpp::ui::report_row(key, value, 20, 2); };
+mcpplibs::cliui::Fields env_fields(const GlobalConfig& cfg) {
+    // One report in groups (design 2026-12-06 §4.3): the paths, then the
+    // indices; the toolchain's follows from its caller.
+    using namespace mcpplibs::cliui;
+    const auto field = [](std::string label, std::string value, std::string remark = {}) {
+        return Field{.label = std::move(label), .value = {{std::move(value)}}, .remark = {{std::move(remark), Role::Muted}}};
+    };
     const auto home = mcpp::home::selection();
-    mcpp::ui::report_heading("Paths:", /*first=*/true);
-    row("MCPP_HOME", mcpp::home::spelling(home.original));
-    if (home.redirected) row("mcpp home", mcpp::home::spelling(cfg.mcppHome));
-    row("config", cfg.configFile.string());
-    row("build cache", cfg.bmiCacheDir.string());
-    row("meta cache", cfg.metaCacheDir.string());
+    std::vector<Field> paths{field("MCPP_HOME", mcpp::home::spelling(home.original))};
+    if (home.redirected) paths.push_back(field("mcpp home", mcpp::home::spelling(cfg.mcppHome)));
+    paths.push_back(field("config", cfg.configFile.string()));
+    paths.push_back(field("build cache", cfg.bmiCacheDir.string()));
+    paths.push_back(field("meta cache", cfg.metaCacheDir.string()));
     const auto info = mcpp::provider::describe(cfg.xlingsBinary);
-    row("provider", cfg.xlingsBinary.empty()
-                        ? std::format("builtin (libxlings {}, linked)", info.version)
-                        : std::format("xlings {} at {} (the machine's, reused)", info.version, cfg.xlingsBinary.string()));
-    row("xlings home", cfg.xlingsHome().string());
-    if (cfg.reused) row("mcpp scope", machine_scope(cfg).string());
-    mcpp::ui::report_heading("Indices:");
+    paths.push_back(cfg.xlingsBinary.empty() ? field("provider", std::format("builtin (libxlings {}, linked)", info.version))
+                                             : field("provider", std::format("xlings {} at {}", info.version, cfg.xlingsBinary.string()),
+                                                     "the machine's, reused"));
+    paths.push_back(field("xlings home", cfg.xlingsHome().string()));
+    if (cfg.reused) paths.push_back(field("mcpp scope", machine_scope(cfg).string()));
+    std::vector<Field> indices;
     for (auto& r : cfg.indexRepos)
-        row(r.name, std::format("{}{}", r.url, r.name == cfg.defaultIndex ? " (default)"
-                                                : r.artifact.empty() ? "" : " (artifact)"));
+        indices.push_back(field(std::format("index {}", r.name), r.url, r.name == cfg.defaultIndex ? "default" : r.artifact.empty() ? "" : "artifact"));
+    return {.groups = {std::move(paths), std::move(indices)}};
 }
 
 // The default toolchain and where it is stated: the first row of `self env`'s
@@ -1758,27 +1766,28 @@ nlohmann::json configuration(const GlobalConfig& cfg) {
 }
 
 void print_configuration(const nlohmann::json& d) {
-    // The text of 2026.12.4.1, line for line; the keys and the asides styled.
-    const auto line = [](std::string_view key, std::string_view value) { mcpp::ui::report_row(key, value); };
+    using namespace mcpplibs::cliui;
     const auto text = [](const nlohmann::json& v) { return v.is_string() ? v.get<std::string>() : v.dump(); };
+    const auto field = [](std::string label, std::string value, std::string remark = {}) {
+        return Field{.label = std::move(label), .value = {{std::move(value)}}, .remark = {{std::move(remark), Role::Muted}}};
+    };
     const auto joined = [&](const nlohmann::json& list) {
         std::string out;
         for (const auto& v : list) out += (out.empty() ? "" : ", ") + text(v);
         return out;
     };
-    line("config", text(d["config"]));
+    std::vector<Field> own{field("config", text(d["config"]))};
     const auto& m = d["mirror"];
-    line("mirror", text(m["value"]).empty() ? text(m["reason"])
-                                            : std::format("{} ({})", text(m["value"]), text(m["reason"])));
-    for (const auto& r : d["indices"])
-        line("index", std::format("{} {}{}{}", text(r["name"]), text(r["url"]),
-                                  r["artifact"].get<bool>() ? "  [artifact]" : "",
-                                  r["default"].get<bool>() ? "  (default)" : ""));
-    line("cache.unused_days", text(d["retention"]["cacheUnusedDays"]));
+    own.push_back(text(m["value"]).empty() ? field("mirror", text(m["reason"])) : field("mirror", text(m["value"]), text(m["reason"])));
     const auto maxSize = d["retention"]["cacheMaxSize"].get<std::uintmax_t>();
-    line("cache.max_size", maxSize ? mcpp::bmi_cache::human_bytes(maxSize) : std::string("none"));
-    line("build.keep_days", text(d["retention"]["buildKeepDays"]));
-    line("notices.update", text(d["notices"]["update"]));
+    own.push_back(field("cache.unused_days", text(d["retention"]["cacheUnusedDays"])));
+    own.push_back(field("cache.max_size", maxSize ? mcpp::bmi_cache::human_bytes(maxSize) : std::string("none")));
+    own.push_back(field("build.keep_days", text(d["retention"]["buildKeepDays"])));
+    own.push_back(field("notices.update", text(d["notices"]["update"])));
+    std::vector<Field> indices;
+    for (const auto& r : d["indices"])
+        indices.push_back(field(std::format("index {}", text(r["name"])), text(r["url"]),
+                                r["default"].get<bool>() ? "default" : r["artifact"].get<bool>() ? "artifact" : ""));
 
     const auto& p = d["provider"];
     const auto mode = text(p["binaryMode"]);
@@ -1790,19 +1799,19 @@ void print_configuration(const nlohmann::json& d) {
         : text(p["version"]).empty()
         ? std::format("{}, which did not answer the handshake", text(p["name"]))
         : std::format("{} {}, protocol {}", text(p["name"]), text(p["version"]), text(p["protocol"]));
-    std::println("");
-    line("provider", std::format("{} ({})", what, chosen));
-    if (p.contains("unmet"))
-        std::println("{:22}{}", "", mcpp::ui::styled(mcpp::ui::Role::Warn, mode == "bundled"
-            ? std::format("it {}; the next build replaces it with {}", text(p["unmet"]), text(p["pinned"]))
-            : std::format("it {}; builds use the one mcpp ships", text(p["unmet"]))));
-    line("provider binary", text(p["binary"]));
-    line("provider home", std::format("{} ({})", text(p["home"]),
-                                      p["borrowed"].get<bool>() ? "another home's, linked" : "this home's own"));
-    line("upstreams", p["upstreams"].empty() ? "none ([xlings] upstream)" : joined(p["upstreams"]));
-    line("archives", p["archives"].empty() ? "none ([xlings] archives, MCPP_ARCHIVES)"
-                                           : std::format("{} ({})", joined(p["archives"]), text(p["archivesFrom"])));
-    line("provider state", std::format("{} (the provider's own record; not shown)", text(p["state"])));
+    std::vector<Field> provider{field("provider", what, chosen)};
+    if (p.contains("unmet")) {
+        provider.push_back(field("", std::format("it {}", text(p["unmet"])), mode == "bundled"
+            ? std::format("the next build replaces it with {}", text(p["pinned"])) : "builds use the one mcpp ships"));
+        provider.back().mark = Mark::Warn;
+    }
+    if (!text(p["binary"]).empty()) provider.push_back(field("provider binary", text(p["binary"])));
+    provider.push_back(field("provider home", text(p["home"]), p["borrowed"].get<bool>() ? "another home's, linked" : "this home's own"));
+    provider.push_back(p["upstreams"].empty() ? field("upstreams", "none", "[xlings] upstream") : field("upstreams", joined(p["upstreams"])));
+    provider.push_back(p["archives"].empty() ? field("archives", "none", "[xlings] archives, MCPP_ARCHIVES")
+                                             : field("archives", joined(p["archives"]), text(p["archivesFrom"])));
+    provider.push_back(field("provider state", text(p["state"]), "the provider's own record; not shown"));
+    show(Fields{.groups = {std::move(own), std::move(indices), std::move(provider)}}, screen::Kind::Fields);
 }
 
 bool ensure_project_index_dir(

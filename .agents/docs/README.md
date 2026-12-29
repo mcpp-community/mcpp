@@ -18,7 +18,7 @@ superseded_by: 2026-09-07-....md  # when status is superseded
 ---
 ```
 
-386 records.
+388 records.
 
 ## By subject
 
@@ -124,6 +124,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### engine
 
+- [不构建的命令以一种形式作答](2026-12-30-one-form-for-the-answers-of-a-command-design.md) — landed
 - [产物的固定路径、插件优先与贡献规范：下一版本的方案](2026-12-28-build-directories-plugins-first-and-contribution-design.md) — landed
 
 ### heterogeneous
@@ -151,6 +152,10 @@ Records that declare one. Everything else is listed by date below.
 
 - [生态设计 part 4：超越原生——openkal 之上与之下的优化、可观测性与安全](2026-11-03-ecosystem-part4-beyond-native-design.md) — active
 - [生态设计 part 3：ok 映像的性能对等——引擎路径、openkal 运行时与观测](2026-11-02-ecosystem-part3-ok-image-performance-parity-design.md) — active
+
+### pack
+
+- [C++ 模块经由 CPS：写出、读取与两侧的语义](2026-12-30-modules-through-cps-design.md) — landed
 
 ### plan
 
@@ -234,6 +239,8 @@ Records that declare one. Everything else is listed by date below.
 
 ### 2026-12
 
+- [不构建的命令以一种形式作答](2026-12-30-one-form-for-the-answers-of-a-command-design.md) — landed
+- [C++ 模块经由 CPS：写出、读取与两侧的语义](2026-12-30-modules-through-cps-design.md) — landed
 - [产物的固定路径、插件优先与贡献规范：下一版本的方案](2026-12-28-build-directories-plugins-first-and-contribution-design.md) — landed
 - [库与插件的分发：预构建包、通用镜像与运行时的生态级方案](2026-12-25-ecosystem-library-distribution-design.md) — active
 - [okrun 与 ok 镜像的跨版本兼容](2026-12-23-okrun-image-compatibility-design.md) — landed

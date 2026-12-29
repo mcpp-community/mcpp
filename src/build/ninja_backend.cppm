@@ -563,7 +563,7 @@ std::string local_include_flags(const CompileUnit& cu,
     // and silences them with `/external:W0`; NASM has no such attribute.
     if (!cu.localIncludeDirsSystem.empty() && msvcDialect && !nasmUnit) flags += " /external:W0";
     for (auto const& inc : cu.localIncludeDirsSystem) {
-        std::string_view pfx = nasmUnit ? "-I" : (msvcDialect ? "/external:I" : "-isystem");
+        const std::string_view pfx = nasmUnit ? "-I" : d.systemIncludePrefix;
         flags += ' ';
         flags += mcpp::build::include_token(d, inc, pfx, mcpp::build::PathForm::Generic);
     }
@@ -3451,7 +3451,6 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     auto pick_rule = [](const mcpp::build::CompileUnit& cu) -> std::string {
         if (cu.uses_module_rule()) return "cxx_module";
         switch (cu.kind) {
-            case mcpp::SourceKind::ModuleInterface: return "cxx_module";
             case mcpp::SourceKind::C:               return "c_object";
             case mcpp::SourceKind::GasAsm:
                 return cu.source.extension() == ".S" ? "asm_object"
@@ -4336,7 +4335,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         // spell the msvc case `foo.dll.lib`, i.e. a name nothing else in mcpp
         // agrees with — the name belongs to plan.cppm's import_library_for, and
         // this is how it gets to the command. The SPELLING belongs to the
-        // dialect table, same as `archiveRemoveArg`.
+        // dialect table.
         const bool sepLinker =
             dial.linkStyle == mcpp::toolchain::CommandDialect::LinkStyle::SeparateLinker;
         if (!lu.importLibrary.empty()) {

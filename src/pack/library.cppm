@@ -45,24 +45,26 @@ export namespace mcpp::pack {
 struct LibraryDependency {
     std::string key, version;   // as `[dependencies]` writes it, and its version requirement
     std::string value;          // of that line, in TOML
+    std::string identity;       // the package's own name, `<namespace>.<name>`: what its descriptions are called
     std::string name;           // without the namespace: the component an mcpp-written `.cps` names
     bool        isPrivate = false;   // the package's own interface does not show it
+    bool        modules = false;     // the published module units import a module of it
+};
+
+// One published module unit, as the package's module metadata names it.
+struct PublishedModule {
+    std::string file;                 // package-relative, `interface/<name>`
+    std::string module;               // `mathkit`, `mathkit:api`
+    bool        isInterface = true;   // false: an implementation partition the interface needs
 };
 
 // One target triple's build output, as this run produced it.
 struct LibraryLeg {
     std::string           triple;       // canonical
     std::filesystem::path artifact;     // absolute; the .a / .so this build wrote
-    std::filesystem::path archiveTool;  // `ar` for THIS leg's toolchain (empty = skip drop)
     std::string           abiTag;
     std::string           buildKey;
     std::string           linkName;     // the -l argument, e.g. "mathkit"
-    // How THIS leg's archiver spells "delete a member", from
-    // mcpp.toolchain.dialect. `ar` and `llvm-ar` take `d <archive> <member>…`;
-    // LIB.EXE takes `/REMOVE:<member>` per member with the archive last. The
-    // packer must not pick one — see the dialect's note.
-    std::string           removeArg;    // "d" | "/REMOVE:{}"
-    bool                  removeArchiveFirst = true;
     // The SONAME the artifact declares, when it declares one. A shared library
     // is FOUND at run time by this name and LINKED by `lib<linkName>.so`, and
     // those are two different filenames — so a package that ships only the
@@ -77,9 +79,8 @@ struct LibraryLeg {
     // emitted manifest points consumers at this one.
     std::filesystem::path importLibrary;
     // Debug-information removal for THIS leg's toolchain, resolved by the
-    // caller from `mcpp::toolchain::binutils_tool`. Per leg for the same
-    // reason `archiveTool` is: a fat package's aarch64 leg must not be
-    // stripped by the x86_64 host's tool.
+    // caller from `mcpp::toolchain::binutils_tool`. Per leg: a fat package's
+    // aarch64 leg must not be stripped by the x86_64 host's tool.
     mcpp::pack::StripTools stripTools;
     // A PLATFORM THAT SEALS ITS IMAGES (SPEC-013 §4.6): the link's own output,
     // which is stripped in the artifact's place, and the seal put on what
@@ -137,10 +138,13 @@ struct LibraryPackPlan {
     std::string cxxRuntime;
     std::vector<std::string> exportsModules;
 
-    // Absolute paths from the module graph.
+    // The published module units, from the module graph: their files, absolute,
+    // and what each is, for the package's module metadata.
     std::vector<std::filesystem::path> interfaceSources;
-    // Archive member names to delete (mcpp.pack.interface::published_object_names).
-    std::vector<std::string> dropObjects;
+    std::vector<PublishedModule>       interfaceModules;
+    // The C++ standard the package is compiled at, and the build's profile.
+    int                                cxxLevel = 0;
+    std::string                        profile;
 
     // The public header directories and those searched after the system's,
     // absolute, in the order a source consumer gets them.
@@ -230,26 +234,6 @@ struct LibraryPackError { std::string message; };
 // uses — one derivation, verified from both ends.
 std::expected<std::filesystem::path, LibraryPackError> run_library_pack(const LibraryPackPlan& plan);
 
-// The command that deletes `members` from `archive`, spelled for whichever
-// archiver `tool` is.
-//
-// Exported ONLY so it can be tested. mcpp's Windows CI archives with clang's
-// `llvm-ar`, which takes the GNU spelling, so the MSVC branch below is never
-// executed by any job — and it is the branch that differs in both directions:
-//
-//   ar        one verb, then the archive, then every member
-//               ar d libmathkit.a mathkit.m.o api.m.o
-//   lib.exe   one FLAG PER MEMBER, and the archive comes LAST
-//               lib.exe /REMOVE:mathkit.m.o /REMOVE:api.m.o mathkit.lib
-//
-// Pinning the two constants in dialect.cppm is not enough: the order they are
-// assembled in is a third fact, and it lives here.
-std::vector<std::string> archive_remove_command(const std::filesystem::path& tool,
-                                                const std::filesystem::path& archive,
-                                                const std::vector<std::string>& members,
-                                                std::string_view removeArg,
-                                                bool archiveFirst);
-
 // What the words of a package's link ask of the system: the libraries (`-l<name>`, `-pthread`) and the frameworks a
 // package names, and the words a library package has no place for, an option with what it takes as one.
 struct LinkNeeds { std::vector<std::string> libraries, frameworks, others; };
@@ -275,6 +259,7 @@ import mcpp.run;
 import mcpp.ui;
 import mcpp.diag;
 import mcpp.cps;
+import mcpp.cps.module_metadata;
 import mcpp.toolchain.triple;
 import mcpp.toolchain.target_rows;
 import mcpp.libs.copy;
@@ -287,6 +272,9 @@ namespace mcpp::pack {
 // the plan holds, and the notes about what they cannot carry. Defined after
 // `module :private;`, where the formats are; the stage calls it once.
 std::expected<void, LibraryPackError> write_descriptions(const LibraryPackPlan& plan);
+// The list of the package's module units its `.cps` names, beside the units (design 2026-12-30): one for
+// every leg, and a part of the interface, so it is staged with it and counted in its digest.
+std::expected<void, LibraryPackError> write_module_list(const LibraryPackPlan& plan);
 
 namespace {
 
@@ -516,35 +504,6 @@ stage_unit_includes(const LibraryPackPlan& plan, std::span<const std::string> he
 
 } // namespace
 
-std::vector<std::string> archive_remove_command(const std::filesystem::path& tool,
-                                                const std::filesystem::path& archive,
-                                                const std::vector<std::string>& members,
-                                                std::string_view removeArg,
-                                                bool archiveFirst)
-{
-    std::vector<std::string> argv{ tool.string() };
-    // `{}` in removeArg means one flag per member (lib.exe /REMOVE:<m>); its
-    // absence means one verb followed by every member (ar d <archive> <m>...).
-    const bool perMember = removeArg.find("{}") != std::string_view::npos;
-    auto add_members = [&] {
-        for (auto const& m : members) {
-            if (!perMember) { argv.push_back(m); continue; }
-            std::string arg{ removeArg };
-            arg.replace(arg.find("{}"), 2, m);
-            argv.push_back(std::move(arg));
-        }
-    };
-    if (archiveFirst) {
-        if (!perMember) argv.emplace_back(removeArg);
-        argv.push_back(archive.string());
-        add_members();
-    } else {
-        add_members();
-        argv.push_back(archive.string());
-    }
-    return argv;
-}
-
 std::string package_identity(std::string_view ns, std::string_view name) {
     return ns.empty() ? std::string(name) : std::format("{}.{}", ns, name);
 }
@@ -609,61 +568,28 @@ std::expected<PackageLeg, LibraryPackError> stage_leg(const LibraryPackPlan& pla
             return std::unexpected(r.error());
     }
 
-    // Delete the objects of the units published as source. The consumer
-    // compiles those itself; leaving them in the archive means two
-    // definitions of the module initialiser, resolved by link order.
-    // No archiver but objects to drop would leave the published interface's
-    // objects inside the archive — two definitions of the module
-    // initialiser, resolved by link order. Skipping that quietly is the
-    // exact failure class this feature exists to remove, so it is refused.
-    if (!leg.shared && !plan.dropObjects.empty() && leg.archiveTool.empty()) {
-        return std::unexpected(LibraryPackError{ std::format(
-            "no archiver was resolved for {}, so the published interface's "
-            "objects cannot be removed from '{}'.\n"
-            "  Shipping them leaves two definitions of each published "
-            "module's initialiser in the consumer's link.",
-            leg.triple, name) });
-    }
-    if (!leg.shared && !plan.dropObjects.empty()) {
-        const auto argv = archive_remove_command(
-            leg.archiveTool, dst, plan.dropObjects,
-            leg.removeArg, leg.removeArchiveFirst);
-        const auto cmd = mcpp::build::command_line::display(argv);
-        auto r = mcpp::run::execute(argv);
-        if (r.exit_code != 0) {
-            return std::unexpected(LibraryPackError{ std::format(
-                "cannot drop published interface objects from '{}' (rc={}).\n"
-                "  command: {}\n"
-                "  output : {}\n"
-                "  Leaving them in would give the consumer two definitions of "
-                "each published module's initialiser.",
-                dst.string(), r.exit_code, cmd, r.output) });
-        }
-    }
-
     // ── THE ORDER, AND IT IS NOT FREE ─────────────────────────────
     //
-    // Four steps change the artifact's bytes and one records them. They
+    // Three steps change the artifact's bytes and one records them. They
     // are written here, once, because every one of them is a way to ship
     // a package whose manifest describes a file that is not the one in the
     // archive:
     //
     //   1. copy            (above)
-    //   2. drop objects    (above) — changes the archive's members
-    //   3. relocate        — remove the build machine's loader paths
-    //   4. strip           — remove debug info (and separate it)
-    //   5. soname alias    — a symlink to, or a COPY OF, the FINAL file
-    //   6. digest          — the package's evidence, over the final bytes
+    //   2. relocate        — remove the build machine's loader paths
+    //   3. strip           — remove debug info (and separate it)
+    //   4. soname alias    — a symlink to, or a COPY OF, the FINAL file
+    //   5. digest          — the package's evidence, over the final bytes
     //
-    // 5 after 3–4 is the one that used to be wrong in a way nothing could
+    // 4 after 2–3 is the one that used to be wrong in a way nothing could
     // see: the alias' copy fallback read `leg.artifact` (the BUILD tree's
     // file), which was byte-identical only because nothing here modified
-    // anything. With 3 and 4 in place it would ship an unrelocated,
+    // anything. With 2 and 3 in place it would ship an unrelocated,
     // unstripped library under the exact name the loader asks for — and
     // only on the machines where `create_symlink` fails, which is where
     // nobody looks.
 
-    // 3. The build machine does not travel. See mcpp.pack.relocate for why
+    // 2. The build machine does not travel. See mcpp.pack.relocate for why
     //    this removes the tag rather than rewriting it to `$ORIGIN`.
     {
         auto r = mcpp::pack::relocate::strip_search_paths(dst);
@@ -850,6 +776,7 @@ write_package(const LibraryPackPlan& plan)
             interfaceNames.push_back("interface/" + name);
         }
         std::ranges::sort(interfaceNames);
+        if (auto r = write_module_list(plan); !r) return std::unexpected(r.error());
     }
 
     // ── include/ ──────────────────────────────────────────────────────
@@ -1098,7 +1025,7 @@ std::vector<std::pair<std::string, std::optional<std::string>>> definitions(cons
 // relative to the file itself.
 std::string pc_text(const LibraryPackPlan& plan, const LibraryLeg& leg) {
     std::string requires_;
-    for (auto const& d : leg.dependencies) requires_ += (requires_.empty() ? "" : ", ") + d.key;
+    for (auto const& d : leg.dependencies) requires_ += (requires_.empty() ? "" : ", ") + d.identity;
     std::string libsPrivate;
     for (auto const& l : leg.systemLibs) libsPrivate += (libsPrivate.empty() ? "" : " ") + l;
     for (auto const& f : leg.frameworks) libsPrivate += (libsPrivate.empty() ? "-framework " : " -framework ") + f;
@@ -1150,10 +1077,25 @@ std::string lower_bound_of(std::string_view req) {
     return std::string(req);
 }
 
+// Where the package's list of module units is, relative to its root: beside the units, so a format that
+// installs `interface/` elsewhere moves both, and rewrites the one path a `.cps` names.
+std::string module_list_of(const LibraryPackPlan& plan) {
+    return std::format("interface/{}.modules.json", package_identity(plan.namespace_, plan.packageName));
+}
+
+bool describes(const LibraryPackPlan& plan, std::string_view format) { return std::ranges::contains(plan.descriptions, format); }
+
+constexpr std::string_view kModulesComponent = "modules";
+
 // One leg's CPS description: one component named after the package, its library under the leg's
 // directory, the header interface, the dependencies as requirements on the components their own
-// `.cps` names, and the platform of the leg in CPS's words. A package has no public macros, so it
-// states no `definitions`.
+// `.cps` names, and the platform of the leg in CPS's words.
+//
+// THE MODULES ARE A COMPONENT OF THEIR OWN, which requires the first. CMake compiles the units of a
+// component for every program that links it: a C program, a generator without modules (Makefiles) or
+// a compiler without them would be refused for a library whose headers are all it uses. The least
+// C++ standard stands with the units, and their list in the leg's one configuration, where CMake
+// reads it (`cpp_module_metadata`, 4.3 to 4.5). A package named `modules` has the one component.
 mcpp::cps::Package cps_package(const LibraryPackPlan& plan, const LibraryLeg& leg) {
     namespace cps = mcpp::cps;
     const auto identity = package_identity(plan.namespace_, plan.packageName);
@@ -1186,14 +1128,28 @@ mcpp::cps::Package cps_package(const LibraryPackPlan& plan, const LibraryLeg& le
     // One word each: a reader that lists every flag once would keep one `-framework` of two.
     for (auto const& f : leg.frameworks) a.linkFlags.push_back("-Wl,-framework," + f);
     for (auto const& d : leg.dependencies) {
-        p.requires_[d.key] = cps::Requirement{lower_bound_of(d.version), {d.name}};
-        const auto ref = std::format("{}:{}", d.key, d.name);
+        p.requires_[d.identity] = cps::Requirement{lower_bound_of(d.version), {d.name}};
+        const auto ref = std::format("{}:{}", d.identity, d.name);
         // A private dependency is the archive's to link and nobody's to compile against; a
         // shared library already holds what it links.
         if (!d.isPrivate) a.requires_.push_back(ref);
         else if (!leg.shared) a.linkRequires.push_back(ref);
     }
     p.components[plan.packageName] = std::move(c);
+    if (plan.interfaceModules.empty()) return p;
+
+    auto& modules = p.components[std::string(kModulesComponent)];
+    if (modules.type.empty()) {
+        modules.type = "interface";
+        modules.attributes.requires_ = {":" + plan.packageName};
+    }
+    for (auto const& d : leg.dependencies)
+        if (d.modules) modules.attributes.requires_.push_back(std::format("{}:{}", d.identity, kModulesComponent));
+    modules.attributes.compileFeatures = {cps::cxx_feature(plan.cxxLevel)};
+    p.configurations = {std::string(cps::configuration_of(plan.profile))};
+    modules.configurations[p.configurations.front()].moduleMetadata = "@prefix@/" + module_list_of(plan);
+    if (staged_header_dirs(plan, "include").empty() && staged_header_dirs(plan, "include-after").empty())
+        p.defaultComponents = {std::string(kModulesComponent)};
     return p;
 }
 
@@ -1228,31 +1184,42 @@ LinkNeeds link_needs(std::span<const std::string> words) {
     return out;
 }
 
+// What a unit needs to be compiled is what every consumer of the component is compiled with, so no
+// unit states arguments of its own.
+std::expected<void, LibraryPackError> write_module_list(const LibraryPackPlan& plan) {
+    if (plan.interfaceModules.empty() || !describes(plan, "cps")) return {};
+    std::vector<mcpp::cps::ModuleUnit> units;
+    for (auto const& m : plan.interfaceModules)
+        units.push_back({.name = m.module, .source = plan.stagingRoot / m.file, .isInterface = m.isInterface});
+    const auto list = plan.stagingRoot / module_list_of(plan);
+    return write_text(list, mcpp::cps::write_module_metadata(units, list.parent_path()));
+}
+
 std::expected<void, LibraryPackError> write_descriptions(const LibraryPackPlan& plan) {
     const auto identity = package_identity(plan.namespace_, plan.packageName);
-    const bool pc = std::ranges::contains(plan.descriptions, std::string("pkg-config"));
-    const bool cps = std::ranges::contains(plan.descriptions, std::string("cps"));
+    const bool pc = describes(plan, "pkg-config");
+    const bool cps = describes(plan, "cps");
     if (!pc && !cps) return {};
-    std::error_code ec;
-    if (staged_header_dirs(plan, "include").empty() && staged_header_dirs(plan, "include-after").empty()) {
-        // A plugin is opened through the interface it states, and has none to compile against.
-        const bool modules = !plan.interfaceSources.empty();
-        if (modules || std::ranges::any_of(plan.legs, [](auto const& leg) { return leg.provides.empty(); }))
-            mcpp::diag::note("pack/no-header-interface", std::format("{} publishes {}", identity, modules
-                ? "a module interface and no header interface: no .pc or .cps is written, so a build system other than "
-                  "mcpp has no description to read"
-                : "neither headers nor a module: no .pc or .cps is written, and a program opens its library by name"));
-    } else {
-        // One description per leg, of the form a consumer links by default.
-        for (auto const& leg : plan.legs) {
-            if (leg.beside) continue;
-            const auto dir = plan.stagingRoot / "lib" / leg.dir;
-            auto r = pc ? write_text(dir / "pkgconfig" / (identity + ".pc"), pc_text(plan, leg))
-                        : std::expected<void, LibraryPackError>{};
-            if (r && cps)
-                r = write_text(dir / "cps" / identity / (identity + ".cps"), mcpp::cps::write(cps_package(plan, leg)));
-            if (!r) return r;
-        }
+    const bool headers = !staged_header_dirs(plan, "include").empty() || !staged_header_dirs(plan, "include-after").empty();
+    const bool modules = !plan.interfaceModules.empty();
+    // pkg-config has no word for a module, so a package of modules alone is CPS's to describe. A plugin
+    // is opened through the interface it states, and has none to compile against.
+    if (!headers && modules && pc)
+        mcpp::diag::note("pack/no-header-interface", std::format(
+            "{} publishes a module interface and no header interface: no .pc is written{}", identity,
+            cps ? ", and its .cps names the modules" : ""));
+    else if (!headers && !modules && std::ranges::any_of(plan.legs, [](auto const& leg) { return leg.provides.empty(); }))
+        mcpp::diag::note("pack/no-header-interface", std::format(
+            "{} publishes neither headers nor a module: no .pc or .cps is written, and a program opens its "
+            "library by name", identity));
+    // One description per leg, of the form a consumer links by default.
+    for (auto const& leg : plan.legs) {
+        if (leg.beside || (!headers && !modules)) continue;
+        const auto dir = plan.stagingRoot / "lib" / leg.dir;
+        std::expected<void, LibraryPackError> r;
+        if (pc && headers) r = write_text(dir / "pkgconfig" / (identity + ".pc"), pc_text(plan, leg));
+        if (r && cps) r = write_text(dir / "cps" / identity / (identity + ".cps"), mcpp::cps::write(cps_package(plan, leg)));
+        if (!r) return r;
     }
     std::vector<std::string> named;
     for (auto const& leg : plan.legs)

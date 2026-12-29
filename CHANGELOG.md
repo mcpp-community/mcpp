@@ -6,6 +6,78 @@
 
 ## [Unreleased]
 
+## [2026.12.30.1] - 2026-12-30
+
+### Added
+
+- C++ modules pass through the Common Package Specification in both directions (docs/14; SPEC-014 §8.1, SPEC-007 R2.5).
+  A library package that publishes a module interface lists its module units in `interface/<identity>.modules.json`, in
+  the format of P3286, and its `.cps` has a component `modules` that names the list: with CMake 4.3 and later a program
+  that links `<identity>::modules` imports them, and one that links `<identity>::<name>` for the headers compiles none.
+  A package of modules alone has a `.cps`. `mcpp::cps_package` reads the same list from a package CMake or mcpp wrote, and
+  the declaring package imports the modules by name; the note `cps/modules-not-imported` is gone, and a component that
+  asks for a later C++ standard than the package is compiled at is named by the warning `cps/standard`.
+- `mcpp::prebuilt_interface(path)` names a module unit of a prebuilt library: it is compiled for its importers, and its
+  object, which the library holds, joins no image. `mcpp::source_cxxflag(path, word)` states one word of one source's own
+  command. `cps_package` is read into both (protocol 24, SPEC-007 R2.7).
+
+### Changed
+
+- Every command that does not build answers in one form: a result behind a mark, tables whose columns line up, labels with
+  their values, and a problem with the commands that follow from it. The verbs of a build in a 12-column gutter were also
+  what `mcpp new`, `mcpp add` and `mcpp toolchain install` printed, beside three other layouts for lists, reports and help.
+  One blank line stands between two blocks, a row takes the whole width of the window, a command or a version is never
+  broken, and a download is a row with its share, rate and time left. The blocks are
+  [mcpplibs.cliui](https://github.com/mcpplibs/cliui)'s, which xlings draws with too. `mcpp build`, `run`, `test`, `pack`,
+  `publish`, `emit` and `fetch` narrate as before (SPEC-012 §1.1, §3.1).
+- A line of `mcpp build`, `run` and `test` that is wider than the window goes on under its text, broken between two words.
+  The terminal broke `Finished … → target/x86_64-linux-gnu/dev/bin/hello` within the path and began the rest at the left
+  edge. A pipe and the compiler's text have whole lines (SPEC-012 §3).
+- In a pipe the same commands print the same data as plain text: `✓  Added mcpplibs.cmdline@0.8.0 to [dependencies]` for
+  `Adding mcpplibs.cmdline@0.8.0 to [dependencies]`, and a heading at column 0 without its colon. `error:`, `warning:`,
+  `note:` and `help:` lines, the topics of `mcpp why` and every `--format json` are as they were.
+- `mcpp self doctor` says what is wrong in fewer rows. It looks for the search paths of installed compilers in the files
+  themselves; the `readelf` it ran could be a command of another tool that printed a warning for each compiler. The links
+  a removed package leaves are one row for the package, not one each. The build cache is measured against
+  `[cache] max_size`, by what it occupies; it was called too large from 4 GiB on.
+- A command that only holds others, named alone (`mcpp cache`), lists them with what each does. It printed their names in
+  one line.
+- `mcpp toolchain list` groups the targets by whether they are installed, available, served by the dependency graph, or
+  planned.
+- `mcpp update <name>` says when `mcpp.lock` holds no such dependency, and `mcpp update` when there is no `mcpp.lock`.
+  Both reported a success.
+- `mcpp clean --stale` in a project without `target/` has nothing to remove and exits 0; it was a usage error.
+- `mcpp self init` on a Windows machine with another drive asks for the home by a list the arrow keys move in. Where a
+  cursor cannot move the list is numbered, and a reply that names no entry is asked for again instead of ending the
+  command (SPEC-010 §4).
+
+### Fixed
+
+- The archive of a static library package holds the object of every unit of the package. The objects of the published
+  interface units were left out, because a project of mcpp compiles those units itself, and a C++ program that includes a
+  header of the package and calls what an interface unit defines did not link (SPEC-014 §8.1).
+- The `.cps` and the `.pc` of a library package call a dependency by the name its own package has. One of the default
+  namespace was called `cmdline`, and its package's files are `mcpplibs.cmdline.cps` and `mcpplibs.cmdline.pc`, which
+  neither CMake nor pkg-config found (SPEC-014 §8.1).
+- A version that a resolution left and came back to brings its dependencies again. A dependency asked for by two ranges and
+  one exact version could be raised, and lowered to where it was; its own dependencies had been set aside with the first
+  step, and the build ended with `module '…' imported but not provided` (SPEC-004 §12).
+- A bare version (`"0.4.26"`) is exact also where another package asks for the same dependency by a range. It was read as
+  `^0.4.26` there, so a build could take a newer version than the one a manifest pinned. Where exact versions among three
+  or more requests exclude each other, the newest is used as before, with a warning that names them (SPEC-004 §12).
+- A workspace member named like a program or a test of the workspace's own package has its products in
+  `bin/<namespace>.<name>/`. They were in `bin/<name>/`, which is that program's file, so `mcpp test --workspace` planned
+  every member alone and did not run the root's test. A member without a namespace is refused by itself, with the reason
+  token `product-directory-collision`, and the others are planned together (#1176).
+- `mcpp test --workspace` divides members that do not plan together in halves until each part plans, where it planned
+  each alone, 51 plans in the place of 2. The summary states how many groups there were and why (#1176).
+- A program that takes the name of a directory an earlier build left in the build tree is linked. The linker cannot write
+  a file over a directory.
+- A line of a build exactly as wide as the window keeps its last character, which the clearing of the row's tail erased.
+- A file that the plan of another selection wrote is made again. The plans of a configuration keep a log each and write the
+  same files, and ninja took a file for current by the log of the plan it ran: a workspace whose git dependency was at
+  another revision for one build of a member went on with that revision (SPEC-011 §2).
+
 ## [2026.12.29.2] - 2026-12-29
 
 ### Fixed

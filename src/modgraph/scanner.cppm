@@ -1257,6 +1257,18 @@ std::vector<ScanError> unnamed_sources(const std::filesystem::path& root,
 
 namespace {
 
+// The role of a unit a build program named as a prebuilt library's: by its
+// path, whatever its extension. One that declares no module gives its
+// importers nothing, and the file is not the one the program meant.
+void take_prebuilt_role(SourceUnit& u, const mcpp::manifest::Manifest& manifest, ScanResult& result) {
+    auto const& named = manifest.buildConfig.prebuiltInterfaces;
+    if (named.empty() || !std::ranges::contains(named, u.path)) return;
+    u.kind = mcpp::SourceKind::PrebuiltInterface;
+    if (!u.provides && !u.importsFromCompiler)
+        result.errors.push_back(ScanError{u.path, 0,
+            "a build program names it as the interface of a prebuilt library, and it declares no module"});
+}
+
 // Phase 1: scan a single package, append units to result.graph.units;
 // errors go straight into result.errors. producerOf/edges are NOT built
 // here — the caller does that after all packages are scanned.
@@ -1317,9 +1329,11 @@ void scan_one_into(ScanResult& result,
     auto apply_glob_flags = [&](SourceUnit& u) {
         for (std::size_t i = 0; i < manifest.buildConfig.globFlags.size(); ++i) {
             auto const& gf = manifest.buildConfig.globFlags[i];
-            bool matched = false;
+            // An entry of the engine's or a build program's names one file.
+            bool matched = gf.embedded && std::filesystem::path(gf.glob) == u.path;
             for (auto const& branch : globFlagBranches[i]) {
-                if (path_matches_glob(u.path, root, branch)) { matched = true; break; }
+                if (matched) break;
+                matched = path_matches_glob(u.path, root, branch);
             }
             if (!matched) continue;
             ++globFlagHits[i];
@@ -1412,6 +1426,7 @@ void scan_one_into(ScanResult& result,
             if (u.kind == mcpp::SourceKind::GasAsm)
                 u.packageAsmflags = packageAsmflags;
             apply_glob_flags(u);
+            take_prebuilt_role(u, manifest, result);
             normalize_include_flags(root, u.packageCflags);
             normalize_include_flags(root, u.packageCxxflags);
             normalize_include_flags(root, u.packageAsmflags);
@@ -1434,6 +1449,7 @@ void scan_one_into(ScanResult& result,
         if (r->kind == mcpp::SourceKind::GasAsm)
             r->packageAsmflags = packageAsmflags;
         apply_glob_flags(*r);
+        take_prebuilt_role(*r, manifest, result);
         normalize_include_flags(root, r->packageCflags);
         normalize_include_flags(root, r->packageCxxflags);
         normalize_include_flags(root, r->packageAsmflags);
@@ -1776,6 +1792,7 @@ ScanResult scan_packages_p1689(const std::vector<PackageRoot>&     packages,
             // GAS only — see the identical gate in scan_one_into above.
             if (p.usageResolved && r->kind == mcpp::SourceKind::GasAsm)
                 r->packageAsmflags = p.privateBuild.asmflags;
+            take_prebuilt_role(*r, p.manifest, result);
             result.graph.units.push_back(std::move(*r));
         }
     }

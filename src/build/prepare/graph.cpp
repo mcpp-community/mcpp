@@ -800,6 +800,29 @@ step4b_replace_slot_version(PrepareState& state, WorklistItemCtx& ctx,
     return step4b_walk_slot(state, item, selfIdx, record_label(key, it->second), newRoot, std::nullopt);
 }
 
+// TWO DIFFERENT EXACT VERSIONS AMONG THREE OR MORE REQUESTS. Until 2026.12.30.1 an
+// exact version that joined another request was read as a caret, so whether two
+// of them met as a conflict or as the newer one depended on the order of the
+// graph. An exact version is exact now in every order; a graph that was built by
+// the other reading is still built, and told which versions were asked for.
+static std::optional<std::string>
+pins_as_floors(PrepareState& state, mcpp::config::GlobalConfig* cfg, const WorkItem& item,
+               const ResolvedKey& key, const ResolvedRecord& held) {
+    const auto asked = effective_constraint(state, key, held);
+    if (!asked.contains(',')) return std::nullopt;
+    const auto request = request_constraint(item);
+    const auto exact = mcpp::pm::is_version_constraint(request) ? "" : "=";
+    auto newer = mcpp::pm::resolve_semver(key.ns, key.shortName, std::format("{},{}{}", asked, exact, request),
+                                          state.index_route(cfg), *state.targetPlatform);
+    if (!newer) return std::nullopt;
+    mcpp::diag::warning("dependency/versions", std::format(
+        "{}{}{} is asked for at versions that exclude each other; {} is used:{}\n      '{}' by {}\n"
+        "  align them on one version, or choose one for the whole graph in the root's mcpp.toml",
+        key.ns, key.ns.empty() ? "" : ".", key.shortName, *newer, requests_of(state, key, held),
+        request, item.requestedBy));
+    return *newer;
+}
+
 static std::expected<void, std::string>
 step4b_identity_version_merge(PrepareState& state, WorklistItemCtx& ctx,
                                std::map<ResolvedKey, ResolvedRecord>::iterator it) {
@@ -827,6 +850,9 @@ step4b_identity_version_merge(PrepareState& state, WorklistItemCtx& ctx,
                           effective_constraint(state, it->first, it->second),
                           request_constraint(item),
                           state.index_route(*cfg), *state.targetPlatform);
+                if (!merged && !ctx.held) {
+                    if (auto newer = pins_as_floors(state, *cfg, item, key, it->second)) merged = *newer;
+                }
                 if (!merged) {
                     // Level 1 fallback: multi-version mangling. Two
                     // versions can't be reconciled by SemVer, but they
@@ -1092,6 +1118,7 @@ step4b_identity_version_merge(PrepareState& state, WorklistItemCtx& ctx,
                 // The version this resolution leaves takes the requests it made
                 // here with it (§21 A1).
                 supersede_version(state, key, it->second);
+                resume_version(state, key, *merged);
                 // A PROGRAM'S RECORD THAT MOVES LEAVES A SLOT OTHERS HOLD, OR
                 // TAKES ONE ANOTHER RESOLUTION HOLDS (§21 A1): the target or
                 // another program keeps the version it has, and this program

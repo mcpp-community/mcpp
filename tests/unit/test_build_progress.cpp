@@ -368,6 +368,8 @@ UTest a_frame_overwrites_the_old_rows_instead_of_erasing_them{"ProgressRegion/AF
     // then what is left below. No row is erased before it is written
     // (revision 3, §9.2).
     expect(eq(mcpp::ui::frame_bytes(2, "   Compiling a\n", {"s"}), "\r\033[1A   Compiling a\033[K\n\033[?7ls\033[K\033[?7h\033[J"));
+    // A line that ends at the margin has no tail: the cursor stands on its last character.
+    expect(eq(mcpp::ui::frame_bytes(1, "ab\nabcd\n", {}, 4), "\rab\033[K\nabcd\n\033[J"));
     // A region drawn for the first time starts where the cursor is.
     expect(eq(mcpp::ui::frame_bytes(0, {}, {"s"}), "\033[?7ls\033[K\033[?7h"));
     // Erasing leaves the cursor at the region's first row.

@@ -100,8 +100,8 @@ build used it, and of each `.build-mcpp` area, and removes nothing:
 
 ```
 $ mcpp clean --stale --dry-run
-would remove target/.build/0123456789abcdef  (0.0 B)
-Would remove 1 directory (0.0 B)
+   would remove target/.build/0123456789abcdef   0.0 B
+✓  Would remove 1 stale directory   0.0 B
 ```
 
 "In use" means recorded in `target/.build_cache`, which `mcpp build` writes and
@@ -132,9 +132,9 @@ entry an interrupted build left behind:
 
 ```
 $ mcpp cache list
-key               kind          size       last used  package
-8a150ad49d666f94  std       29.6 MiB          6d ago  std gcc@16.1.0 c++23 libstdc++
-9234eed9ef786c13  std          0.0 B          2d ago  std  (incomplete)
+key               kind      size  last used  package
+8a150ad49d666f94  std   29.6 MiB     6d ago  std gcc@16.1.0 c++23 libstdc++
+9234eed9ef786c13  std      0.0 B     2d ago  std  incomplete
 ```
 
 `mcpp cache gc` collects now what a build collects by itself, by the limits of
@@ -215,13 +215,12 @@ writes to `[xlings.workspace]` ([23](23-the-project-environment.md)):
 
 ```
 $ mcpp search imgui
-Libraries (4):
-  mcpplibs.imgui         1.93.0   C++23 module package for Dear ImGui core and GLFW/OpenGL3 backends
-  compat.imgui           1.93.0   Dear ImGui immediate-mode GUI library core sources
-  mcpplibs.mwrap.imgui   1.93.0   imgui-m upstream-preserving C++23 module wrapper
-  ocornut.imgui          1.93.0   Dear ImGui 1.92.8 core and GLFW/OpenGL3 backend modules for mcpp (import imgui.core;)
-
-tip: mcpp info <name> shows a package; mcpp add <name> adds it
+   Libraries (4)
+   mcpplibs.imgui        1.93.0  C++23 module package for Dear ImGui core and GLFW/OpenGL3 backends
+   compat.imgui          1.93.0  Dear ImGui immediate-mode GUI library core sources
+   mcpplibs.mwrap.imgui  1.93.0  imgui-m upstream-preserving C++23 module wrapper
+   ocornut.imgui         1.93.0  Dear ImGui 1.92.8 core and GLFW/OpenGL3 backend modules for mcpp (import imgui.core;)
+tip: `mcpp info <name>` shows a package; `mcpp add <name>` adds it
 ```
 
 Within a section, the name that is the word comes first, then names that begin
@@ -386,9 +385,10 @@ touching the network:
 
 ```
 $ mcpp index status
-  index      state    refreshed    revision     path
-  xim        fresh    28s ago      1f4b39d      /home/speak/.mcpp/registry/data/xim-pkgindex
-  mcpplibs   fresh    28s ago      d4b36d7      /home/speak/.mcpp/registry/data/mcpplibs
+index     state  refreshed  revision  path
+xim       fresh  28s ago    1f4b39d0  /home/user/.mcpp/registry/data/xim-pkgindex
+mcpplibs  fresh  28s ago    d4b36d71  /home/user/.mcpp/registry/data/mcpplibs
+tip: `mcpp index update` refreshes them
 ```
 
 `mcpp index update` refreshes them. A package published minutes ago and still
@@ -443,6 +443,31 @@ standard error (see "Output streams" below).
 An index refresh is reported step by step when the xlings that mcpp drives
 emits progress events for it (xlings 2026.9.28.1+). With an older xlings it
 shows its status line and finishes silently, as before.
+
+## How a command answers
+
+A command that builds -- `build`, `run`, `test`, `pack`, `publish`, `emit` and
+`fetch` -- narrates its work, as the next section describes. Every other command
+answers (2026.12.30.1+): what it did behind a mark, tables, labels with their
+values, and a problem with the commands that follow from it. On a terminal:
+
+```
+ ⠢⠊ Added mcpplibs.cmdline@0.8.0 to [dependencies]
+ ⠕  mcpp info mcpplibs.cmdline --agent-skill-doc   prints its usage
+```
+
+- One blank line stands between two blocks, and around an answer of more than one
+  line. What is waited on is one row below the output, which the next block
+  replaces.
+- A row is broken at the width of the window and nowhere else. A column that does
+  not fit moves to a line of its own in every row alike; a command or a version is
+  never broken.
+- The marks are drawn with dots. A terminal whose locale is not UTF-8, the Linux
+  console and the console window of Windows get ASCII.
+- A pipe, a file, a CI log and an agent get the same data as plain text, without
+  blank lines and never broken: `✓` marks what is done, `✗` what failed and `▸`
+  the one in use or the next command; a problem is said as `error:`, `warning:`
+  or `note:` with its `help:` lines, as in a build. A program reads `--format json` ([50](50-machine-output.md)).
 
 ## What a build prints
 
@@ -685,12 +710,12 @@ it reports is what resolution will see:
 
 ```
 $ mcpp xpkg parse mcpp.plugins.lua
-package    mcpp.plugins (namespace 'mcpp')
-versions   linux    0.1.1, 0.1.0, latest
-versions   macosx   0.1.1, 0.1.0, latest
-versions   windows  0.1.1, 0.1.0, latest
-form       A — no mcpp segment (build info from the source's mcpp.toml)
-parse OK
+   package           mcpp.plugins   namespace 'mcpp'
+   versions linux    0.1.1, 0.1.0, latest
+   versions macosx   0.1.1, 0.1.0, latest
+   versions windows  0.1.1, 0.1.0, latest
+   form              A   no mcpp segment: the build is the source's mcpp.toml
+✓  parse OK
 ```
 
 The per-OS lists are printed separately on purpose: a version added to one
@@ -731,8 +756,8 @@ $ mcpp self doctor
     Checking package home
           ok consistent
     Checking cache health
-          ok build cache size = 2.5 GiB
-warning: pre-v1 cache at '/home/speak/.mcpp/bmi' occupies 167.5 MiB and is no longer used — `mcpp cache clean --legacy` reclaims it
+          ok the build cache occupies 2.5 GiB of 50.0 GiB
+warning: pre-v1 cache at '/home/user/.mcpp/bmi' occupies 167.5 MiB and is no longer used — `mcpp cache clean --legacy` reclaims it
 ```
 
 `mcpp self env` prints the paths and the resolved toolchain, `--format json`

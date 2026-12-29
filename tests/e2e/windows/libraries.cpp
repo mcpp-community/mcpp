@@ -1,5 +1,5 @@
-// Libraries on the MSVC ABI: packing with msvc@system runs `lib.exe /REMOVE:` (one flag per member,
-// the archive last); a fat Windows package carries an MSVC leg and a MinGW leg under their own names,
+// Libraries on the MSVC ABI: a package made with msvc@system carries lib.exe's whole archive and links
+// beside the interface its consumer compiled; a fat Windows package carries an MSVC leg and a MinGW leg under their own names,
 // each chosen by its predicate; a DLL exports without `__declspec(dllexport)` through a generated
 // `.def`, defers to an annotated surface, and its data still needs `__declspec(dllimport)`; native
 // cl.exe links a package through the neutral link intent (formerly tests/e2e/255, 256, 258, 262).
@@ -45,19 +45,29 @@ std::size_t exported_lines(const fs::path& def) {
 
 E2E libraries{"libraries", s::home_fixture, [] {
     "255 pack library msvc archiver"_test[s::msvc] = [] {
-        // The packer drops the published interface's objects from the archive; lib.exe takes
-        // `/REMOVE:` once per member and the archive last, and a wrong spelling makes the pack refuse,
-        // quoting the command. So the pack succeeding is the assertion, and the branch was taken: the
-        // archive is mathkit.lib (lib.exe's naming), and two interface units were published.
-        s::project p{{"src/mathkit.cppm", "export module mathkit;\nexport import :api;\n"},
-                     {"src/api.cppm", "export module mathkit:api;\nexport namespace mk { int answer(); }\n"},
-                     {"src/impl.cpp", mathkit_impl},
-                     {"mcpp.toml", library_manifest("mathkit", "lib", true)}};
+        // The archive lib.exe wrote (mathkit.lib) holds the object of every unit, the published
+        // ones' too, and a consumer that compiles the interface for itself links it: link.exe takes
+        // a member only for a name no object before it defines, so the interface's own function is
+        // defined once.
+        const auto tmp = s::case_dir();
+        s::project p{tmp / "mathkit", {
+            {"src/mathkit.cppm", "export module mathkit;\nexport import :api;\nexport namespace mk { int own() { static int n = 6; return ++n; } }\n"},
+            {"src/api.cppm", "export module mathkit:api;\nexport namespace mk { int answer(); }\n"},
+            {"src/impl.cpp", "module mathkit;\nnamespace mk { int answer() { return own() * 6; } }\n"},
+            {"mcpp.toml", library_manifest("mathkit", "lib", true)}}};
         auto r = p.mcpp({"pack", "mathkit"});
-        expect(fatal(e2e::succeeded(r))) << "packing with msvc@system failed; 'cannot drop published interface objects' means the lib.exe spelling is wrong: " << s::text(r);
+        expect(fatal(e2e::succeeded(r))) << "packing with msvc@system failed: " << s::text(r);
         const auto pkg = package_of(p);
-        expect(fatal(s::find_file(pkg / "lib", "mathkit.lib").has_value())) << "no mathkit.lib in the package: the lib.exe branch was not taken";
-        expect(fatal(fs::exists(pkg / "interface/mathkit.cppm") && fs::exists(pkg / "interface/api.cppm"))) << "nothing was published as source, so nothing had to be removed";
+        const auto archive = s::find_file(pkg / "lib", "mathkit.lib");
+        expect(fatal(archive.has_value())) << "no mathkit.lib in the package";
+        expect(fatal(fs::exists(pkg / "interface/mathkit.cppm") && fs::exists(pkg / "interface/api.cppm"))) << "the interface was not published as source";
+        const auto members = s::archive_members(*archive);
+        for (std::string_view unit : {"mathkit.m.obj", "api.m.obj"})
+            expect(std::ranges::any_of(members, [&](const std::string& m) { return m.contains(unit); })) << unit << " is not in " << members;
+        s::project app{tmp / "app", {{"src/main.cpp", "import std;\nimport mathkit;\nint main() { const int a = mk::answer(), b = mk::own(); std::println(\"OWN {} {}\", a, b); }\n"},
+                                     {"mcpp.toml", app_manifest("app", "mathkit", pkg, true)}}};
+        r = app.mcpp({"run"});
+        expect(e2e::succeeded(r) && s::has_line(s::text(r), "^OWN 42 8$")) << s::text(r);
     };
 
     "256 pack library fat windows"_test[s::msvc][s::mingw] = [] {

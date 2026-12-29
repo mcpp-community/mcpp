@@ -189,6 +189,7 @@ import mcpp.toolchain.target_rows;
 import mcpp.toolchain.target_schema;
 import mcpp.toolchain.post_install;
 import mcpp.ui;
+import mcpplibs.cliui;
 import mcpp.diag;
 import mcpp.wire;
 import mcpp.log;
@@ -360,14 +361,11 @@ int msvc_wrong_host() {
 // quietly, and in exactly the direction this whole change is about.
 void msvc_print_detected(const mcpp::toolchain::msvc::MsvcInstallation& inst,
                          std::string_view label = "Detected") {
-    mcpp::ui::status(label, std::format(
-        "msvc {}{} (VC tools {})",
-        inst.display_version(),
-        inst.vsProduct.empty() ? "" : std::format(" (VS {})", inst.vsProduct),
-        inst.toolsVersion));
-    mcpp::ui::line(std::format("           cl: {}", inst.clPath.string()));
-    mcpp::ui::line(std::format("           import std: {}",
-        inst.hasStdModules ? "available (std.ixx)" : "not available"));
+    mcpp::ui::done(std::format("{} msvc {}{}", label, inst.display_version(),
+                               inst.vsProduct.empty() ? "" : std::format(" (VS {})", inst.vsProduct)),
+                   std::format("VC tools {}", inst.toolsVersion),
+                   {std::format("cl          {}", inst.clPath.string()),
+                    std::format("import std  {}", inst.hasStdModules ? "available (std.ixx)" : "not available")});
 }
 
 // The Windows SDK is the OTHER half of a usable MSVC, and a payload that
@@ -537,8 +535,7 @@ void msvc_warn_if_sdk_missing(const mcpp::toolchain::msvc::MsvcInstallation& ins
     // is what the user will believe.
     auto choice = mcpp::toolchain::msvc::resolve_sdk_for(inst.clPath);
     if (choice.sdk) {
-        mcpp::ui::line(std::format("           windows sdk: {} ({})",
-                                   choice.sdk->version, choice.sdk->root.string()));
+        mcpp::ui::detail(std::format("windows sdk {}  {}", choice.sdk->version, choice.sdk->root.string()));
         if (!choice.note.empty()) mcpp::ui::info("note", choice.note);
         return;
     }
@@ -578,6 +575,7 @@ bool version_greater(const std::string& a, const std::string& b) {
 
 int toolchain_list(const mcpp::config::GlobalConfig& cfg,
                           bool json) {
+    using namespace mcpplibs::cliui;
     auto pkgsDir = mcpp::provider::open(mcpp::config::make_xlings_env(cfg))->store();
     auto effective = effective_default_toolchain(cfg);
 
@@ -664,58 +662,37 @@ int toolchain_list(const mcpp::config::GlobalConfig& cfg,
         return nullptr;
     };
 
-    if (payloads.empty()) {
-        std::println("(no toolchains installed - run `mcpp toolchain install {}` "
-                     "or just `mcpp build` to auto-install the default)",
-                     mcpp::toolchain::triple::pins::install_words(mcpp::toolchain::triple::pins::kFirstRunNoMsvc));
-    } else {
-        if (!json) mcpp::ui::report_heading("Toolchains:", /*first=*/true);
-        // The labels' column is as wide as the widest label; a row with no aside ends at its label.
-        std::size_t labelWidth = 0;
-        for (auto& f : famvers)
-            labelWidth = std::max(labelWidth, mcpp::toolchain::family_name(f.family).size() + 1 + f.version.size());
-        for (auto& f : famvers) {
-            bool isDefault = defSpec
-                && mcpp::toolchain::spec_matches_payload(*defSpec, { f.family, {} }, f.version);
-            const auto* newer = newer_of(f);
-            nlohmann::json row{
-                {"family",  std::string(mcpp::toolchain::family_name(f.family))},
-                {"version", f.version},
-                {"default", isDefault},
-            };
-            if (newer) {
-                row["installedRevision"] = newer->installedRevision;
-                row["availableRevision"] = newer->revision;
-                row["usable"] = newer->usable;
-            }
-            jsonToolchains.push_back(std::move(row));
-            if (json) continue;
-            std::string asides;
-            if (isDefault) asides = "(default)";
-            if (newer) {
-                const auto note = newer->usable
-                    ? std::format("(packaging revision {} available: `mcpp toolchain install {} {}`)",
-                                  newer->revision, mcpp::toolchain::family_name(f.family), f.version)
-                    : std::format("(revision {} is below the index's floor {}; the next build replaces it)",
-                                  newer->installedRevision, newer->floor);
-                asides += (asides.empty() ? "" : "  ") + mcpp::ui::styled(mcpp::ui::Role::Aside, note);
-            }
-            // The default is marked in text (`*`, `(default)`) and bold; a
-            // revision note is an aside (design 2026-12-06 §4.3).
-            const auto label = std::format("{} {}", mcpp::toolchain::family_name(f.family), f.version);
-            std::println("  {:<3}{}{}", isDefault ? "*" : "",
-                isDefault ? mcpp::ui::styled(mcpp::ui::Role::Heading, label) : label,
-                asides.empty() ? std::string{} : std::string(labelWidth - label.size() + 3, ' ') + asides);
+    Rows installed{.columns = {{}, {Overflow::Wrap}}};
+    if (!famvers.empty()) installed.rows.push_back({.heading = "Installed"});
+    // The default is marked and strong, and said in words beside it.
+    const auto add_installed = [&](std::string label, bool isDefault, std::string remark) {
+        installed.rows.push_back({.cells = {{{std::move(label), Role::Plain, isDefault, true}}, prose::read(remark, Role::Muted)},
+                                  .mark = isDefault ? Mark::Current : Mark::None});
+    };
+    for (auto& f : famvers) {
+        bool isDefault = defSpec
+            && mcpp::toolchain::spec_matches_payload(*defSpec, { f.family, {} }, f.version);
+        const auto* newer = newer_of(f);
+        nlohmann::json row{
+            {"family",  std::string(mcpp::toolchain::family_name(f.family))},
+            {"version", f.version},
+            {"default", isDefault},
+        };
+        if (newer) {
+            row["installedRevision"] = newer->installedRevision;
+            row["availableRevision"] = newer->revision;
+            row["usable"] = newer->usable;
         }
-        if (!json && effective.fromProject) {
-            std::println("  (* = effective toolchain from project mcpp.toml "
-                         "[toolchain]; global default is '{}')",
-                         cfg.defaultToolchain.empty() ? "<none>"
-                                                      : cfg.defaultToolchain);
-        }
+        jsonToolchains.push_back(std::move(row));
+        std::string remark = !isDefault ? "" : effective.fromProject ? "the project's, from mcpp.toml [toolchain]" : "default";
+        if (newer)
+            remark += (remark.empty() ? "" : "; ")
+                + (newer->usable ? std::format("packaging revision {} is available", newer->revision)
+                                 : std::format("revision {} is below the index's floor {}: the next build replaces it",
+                                               newer->installedRevision, newer->floor));
+        add_installed(std::format("{} {}", mcpp::toolchain::family_name(f.family), f.version), isDefault, std::move(remark));
     }
 
-    // ─── System section (Windows: detected MSVC) ────────────────────────
     // MSVC is never in xpkgs — it's located on the machine. Show it so
     // `toolchain list` reflects everything `toolchain default` accepts.
     //
@@ -749,31 +726,26 @@ int toolchain_list(const mcpp::config::GlobalConfig& cfg,
                 {"source",  "system"},
             });
     } else if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
+        installed.rows.push_back({.heading = "Of this machine"});
         if (auto inst = mcpp::toolchain::msvc::detect_installation()) {
-            bool isDefault = defSpec
-                && defSpec->family == mcpp::toolchain::Family::Msvc;
-            std::println("");
-            std::println("{}", mcpp::ui::styled(mcpp::ui::Role::Heading, "System:"));
-            std::println("  {:<3}{:<22}  {}",
-                isDefault ? "*" : "",
-                std::format("msvc {}", inst->display_version()),
-                inst->clPath.string());
+            add_installed(std::format("msvc {}", inst->display_version()),
+                          defSpec && defSpec->family == mcpp::toolchain::Family::Msvc, inst->clPath.string());
             // EVERY INSTALLED TOOLSET, by the version a manifest pins it with.
             // `msvc@<toolset>` (the cl.exe row) and `sysroot = "msvc@<toolset>"`
             // (the clang row) take one of these before they download anything.
-            auto toolsets = mcpp::toolchain::msvc::describe_system_toolsets(
-                mcpp::toolchain::msvc::enumerate_vs_instances(),
-                mcpp::toolchain::msvc::ToolsetNeeds{});
-            if (!toolsets.empty()) {
-                std::println("     installed toolsets (pin one as msvc@<toolset>):");
-                for (auto const& line : toolsets) std::println("       {}", line);
-            }
+            for (auto const& line : mcpp::toolchain::msvc::describe_system_toolsets(
+                     mcpp::toolchain::msvc::enumerate_vs_instances(), mcpp::toolchain::msvc::ToolsetNeeds{}))
+                installed.rows.push_back({.cells = {{{"toolset", Role::Muted}}, {{line}}}});
         } else {
-            std::println("");
-            std::println("  (msvc: not detected - run `mcpp toolchain default msvc` "
-                         "for setup guidance)");
+            add_installed("msvc", false, "not detected; `mcpp toolchain default msvc` says how it is set up");
         }
     }
+    if (!json && !installed.rows.empty()) show(installed, screen::Kind::Rows);
+    if (!json && famvers.empty())
+        show(Message{.summary = "no toolchain is installed; the first build installs the default",
+                     .next = {{std::format("mcpp toolchain install {}", mcpp::toolchain::triple::pins::install_words(
+                                               mcpp::toolchain::triple::pins::kFirstRunNoMsvc)), "installs it now"}}},
+             screen::Kind::Message);
 
     // ── Targets block: the target axis (installed payload rows + the known-
     //    target vocabulary so available/planned targets are discoverable
@@ -949,8 +921,7 @@ int toolchain_list(const mcpp::config::GlobalConfig& cfg,
     }
     std::sort(targetRows.begin(), targetRows.end(),
         [](const TargetRow& a, const TargetRow& b){
-            if (a.rank != b.rank) return a.rank < b.rank;
-            return a.target < b.target;
+            return std::tie(a.rank, a.status, a.target) < std::tie(b.rank, b.status, b.target);
         });
 
     nlohmann::json jsonTargets = nlohmann::json::array();
@@ -979,40 +950,19 @@ int toolchain_list(const mcpp::config::GlobalConfig& cfg,
         return 0;
     }
     if (!targetRows.empty()) {
-        // The cells as the table shows them: the platform package without its namespace, `name
-        // version`; a cell with nothing in it is `-` (ASCII, SPEC-012 §3.1; the envelope keeps its
-        // own spelling of a row without a toolchain).
-        struct Cells { std::string target, note, toolchain, platform; };
-        std::vector<Cells> cells;
-        std::size_t wTarget = 6, wNote = 4, wToolchain = 9, wPlatform = 8;
+        Rows table{.columns = {{}, {}, {Overflow::Wrap}}};
+        std::string group;
         for (auto& r : targetRows) {
-            std::string platform = "-";
-            if (!r.platform.empty()) {
-                platform = r.platform.substr(r.platform.find('.') == std::string::npos
-                                                 ? 0 : r.platform.find('.') + 1);
-                if (auto at = platform.find('@'); at != std::string::npos) platform[at] = ' ';
-            }
-            cells.push_back({r.target, r.note.empty() ? "-" : r.note,
-                             r.toolchain.empty() || r.toolchain == "—" ? "-" : r.toolchain, platform});
-            wTarget = std::max(wTarget, cells.back().target.size());
-            wNote = std::max(wNote, cells.back().note.size());
-            wToolchain = std::max(wToolchain, cells.back().toolchain.size());
-            wPlatform = std::max(wPlatform, cells.back().platform.size());
+            // The platform package without its namespace, `name version`.
+            auto platform = r.platform.substr(r.platform.find('.') == std::string::npos ? 0 : r.platform.find('.') + 1);
+            if (auto at = platform.find('@'); at != std::string::npos) platform[at] = ' ';
+            if (std::exchange(group, r.status) != r.status) table.rows.push_back({.heading = std::format("Targets {}", r.status)});
+            Text built{{r.toolchain == "—" ? std::string{} : r.toolchain}};
+            if (!platform.empty()) built.push_back({(built.front().text.empty() ? "" : ", ") + platform, Role::Muted});
+            table.rows.push_back({.cells = {{{r.target, Role::Plain, r.isDefault}}, {{r.note, Role::Muted}}, std::move(built)},
+                                  .mark = r.isDefault ? Mark::Current : Mark::None});
         }
-        // Each column as wide as its widest cell and two spaces apart: a fixed width let a long
-        // target or toolchain run into the next column.
-        const auto line = [&](std::string_view t, std::string_view n, std::string_view tc, std::string_view pl) {
-            return std::format("{:<{}}{:<{}}{:<{}}{:<{}}", t, wTarget + 2, n, wNote + 2, tc, wToolchain + 2, pl, wPlatform + 2);
-        };
-        mcpp::ui::report_heading("Targets:");
-        std::println("  {:<3}{}", "", mcpp::ui::styled(mcpp::ui::Role::Heading,
-            line("TARGET", "NOTE", "TOOLCHAIN", "PLATFORM") + "STATUS"));
-        for (std::size_t i = 0; i < targetRows.size(); ++i) {
-            const auto& r = targetRows[i];
-            const auto& c = cells[i];
-            std::println("  {:<3}{}{}", r.isDefault ? "*" : "", line(c.target, c.note, c.toolchain, c.platform),
-                r.status.starts_with("installed") ? mcpp::ui::styled(mcpp::ui::Role::Good, r.status) : r.status);
-        }
+        show(table, screen::Kind::Rows);
     }
 
     // ── Available toolchains: versions known to the local index, per family,
@@ -1032,18 +982,15 @@ int toolchain_list(const mcpp::config::GlobalConfig& cfg,
         }
     }
     if (!avail.empty()) {
-        mcpp::ui::report_heading("Available toolchains:");
+        Rows table{.columns = {{}, {Overflow::Wrap}}, .rows = {{.heading = "Available"}}};
         for (auto& [family, versions] : avail) {
             std::sort(versions.begin(), versions.end(), version_greater);
-            std::string joined;
-            for (auto& v : versions) {
-                if (!joined.empty()) joined += " / ";
-                joined += v;
-            }
-            std::println("  {:<3}{} {}", "",
-                mcpp::toolchain::family_name(family), joined);
+            Text list;
+            for (auto& v : versions) list.append_range(Text{{list.empty() ? "" : "  "}, {v, Role::Plain, false, true}});
+            table.rows.push_back({.cells = {{{std::string(mcpp::toolchain::family_name(family))}}, std::move(list)}});
         }
-        mcpp::diag::closing("toolchain", "mcpp toolchain install <family> <version> installs one");
+        show(table, screen::Kind::Rows);
+        mcpp::diag::closing("toolchain", "`mcpp toolchain install <family> <version>` installs one");
     }
     return 0;
 }
@@ -1124,7 +1071,7 @@ int toolchain_install(const mcpp::config::GlobalConfig& cfg,
             pos0Eff, pos1);
         if (!spec) {
             mcpp::ui::error(std::format(
-                "{}; e.g. `mcpp toolchain install {}`", spec.error(),
+                "{}\n  help: `mcpp toolchain install {}` installs one", spec.error(),
                 mcpp::toolchain::triple::pins::install_words(mcpp::toolchain::triple::pins::kFirstRunNoMsvc)));
             return 2;
         }
@@ -1139,11 +1086,9 @@ int toolchain_install(const mcpp::config::GlobalConfig& cfg,
             if (mcpplibs::os::host() != mcpplibs::os::platform::windows) return msvc_wrong_host();
             if (auto inst = mcpp::toolchain::msvc::detect_installation()) {
                 msvc_print_detected(*inst);
-                mcpp::ui::line("");
-                mcpp::ui::line("This is the machine's own Visual Studio — mcpp does not manage it.");
-                mcpp::ui::line("Tip: `mcpp toolchain default msvc` to make it the default,");
-                mcpp::ui::line("     or `mcpp toolchain install msvc <toolset>` for a pinned one");
-                mcpp::ui::line("     that does not depend on what this machine has installed.");
+                mcpp::ui::detail("this is the machine's own Visual Studio, which mcpp does not manage;\n"
+                                 "`mcpp toolchain install msvc <toolset>` installs one that does not depend on it");
+                mcpp::diag::closing("toolchain", "`mcpp toolchain default msvc` makes it the default");
                 return 0;
             }
             mcpp::ui::error(mcpp::toolchain::msvc::install_guidance());
@@ -1225,14 +1170,8 @@ int toolchain_install(const mcpp::config::GlobalConfig& cfg,
             }
             msvc_print_detected(*inst, "Installed");
             msvc_warn_if_sdk_missing(*inst);
-            mcpp::ui::status("Installed",
-                std::format("{} → {}", pkg.display_spec(), inst->clPath.string()));
-            if (cfg.defaultToolchain.empty()) {
-                mcpp::ui::line("");
-                mcpp::ui::line(std::format(
-                    "Tip: `mcpp toolchain default {}` to make this the default.",
-                    spec->spec_str()));
-            }
+            if (cfg.defaultToolchain.empty())
+                mcpp::diag::closing("toolchain", std::format("`mcpp toolchain default {}` makes it the default", spec->spec_str()));
             return 0;
         }
 
@@ -1280,16 +1219,10 @@ int toolchain_install(const mcpp::config::GlobalConfig& cfg,
         // Held from its install, before a build names it: the store's
         // collection keeps what a root names (design 2026-11-22 §3.11).
         mcpp::provider::roots::use_dirs({payload->root});
-        mcpp::ui::status("Installed",
-            std::format("{} → {}", pkg.display_spec(), bin.string()));
+        mcpp::ui::done(std::format("Installed {}", pkg.display_spec()), {}, {bin.string()});
         if (cfg.defaultToolchain.empty()) {
-            mcpp::ui::line("");
-            mcpp::ui::line(std::format(
-                "Tip: `mcpp toolchain default {}{}` to make this the default.",
-                spec->spec_str(),
-                spec->target.empty()
-                    ? std::string{}
-                    : std::format(" --target {}", spec->target.str())));
+            mcpp::diag::closing("toolchain", std::format("`mcpp toolchain default {}{}` makes it the default", spec->spec_str(),
+                                                         spec->target.empty() ? std::string{} : std::format(" --target {}", spec->target.str())));
         }
         return 0;
     }
@@ -1297,6 +1230,10 @@ int toolchain_install(const mcpp::config::GlobalConfig& cfg,
 int toolchain_set_default(const mcpp::config::GlobalConfig& cfg,
                                  const std::string& pos0, const std::string& pos1,
                                  const std::string& targetArg) {
+    const auto said_default = [&](std::string_view now, const std::vector<std::string>& details = {}) {
+        mcpp::ui::done(std::format("The default toolchain is {}", now),
+                       cfg.defaultToolchain.empty() ? std::string{} : std::format("was {}", cfg.defaultToolchain), details);
+    };
     auto pkgsDir = mcpp::provider::open(mcpp::config::make_xlings_env(cfg))->store();
     auto xlEnv = mcpp::config::make_xlings_env(cfg);
         // Accept three input shapes (mirrors `install`):
@@ -1307,7 +1244,7 @@ int toolchain_set_default(const mcpp::config::GlobalConfig& cfg,
             pos0, pos1);
         if (!spec) {
             mcpp::ui::error(std::format(
-                "{}; e.g. `mcpp toolchain default {}`", spec.error(),
+                "{}\n  help: `mcpp toolchain default {}` makes one the default", spec.error(),
                 mcpp::toolchain::triple::pins::kFirstRunNoMsvc));
             return 2;
         }
@@ -1339,9 +1276,7 @@ int toolchain_set_default(const mcpp::config::GlobalConfig& cfg,
                 mcpp::ui::error(wt.error().message);
                 return 1;
             }
-            mcpp::ui::status("Default", std::format(
-                "set to msvc@system (was: {})",
-                cfg.defaultToolchain.empty() ? "<none>" : cfg.defaultToolchain));
+            said_default("msvc@system");
 
             return 0;
         }
@@ -1363,10 +1298,7 @@ int toolchain_set_default(const mcpp::config::GlobalConfig& cfg,
                     mcpp::ui::error(wt.error().message);
                     return 1;
                 }
-                mcpp::ui::status("Default", std::format(
-                    "set to {} (installed: {}; was: {})", spec->spec_str(),
-                    inst->clPath.string(),
-                    cfg.defaultToolchain.empty() ? "<none>" : cfg.defaultToolchain));
+                said_default(spec->spec_str(), {inst->clPath.string()});
                 return 0;
             }
         }
@@ -1423,9 +1355,7 @@ int toolchain_set_default(const mcpp::config::GlobalConfig& cfg,
             mcpp::ui::error(wt.error().message);
             return 1;
         }
-        mcpp::ui::status("Default", std::format(
-            "set to {} (was: {})", spec->display(),
-            cfg.defaultToolchain.empty() ? "<none>" : cfg.defaultToolchain));
+        said_default(spec->display());
         return 0;
     }
 
@@ -1437,7 +1367,7 @@ int toolchain_remove(const mcpp::config::GlobalConfig& cfg,
         auto parsedSpec = mcpp::toolchain::parse_toolchain_spec(pos0, pos1);
         if (!parsedSpec) {
             mcpp::ui::error(std::format(
-                "{}; e.g. `mcpp toolchain remove {}`", parsedSpec.error(),
+                "{}\n  help: `mcpp toolchain remove {}` removes one", parsedSpec.error(),
                 mcpp::toolchain::triple::pins::install_words(mcpp::toolchain::triple::pins::kFirstRunNoMsvc)));
             return 2;
         }
@@ -1454,8 +1384,8 @@ int toolchain_remove(const mcpp::config::GlobalConfig& cfg,
         // itself were wrong (#284).
         if (parsedSpec->version.empty()) {
             mcpp::ui::error(std::format(
-                "`toolchain remove` needs the exact version to uninstall; "
-                "e.g. `mcpp toolchain remove {0} <version>` or `{0}@<version>`",
+                "`mcpp toolchain remove` takes the exact version\n"
+                "  help: `mcpp toolchain remove {0} <version>`; `mcpp toolchain list` shows those installed",
                 mcpp::toolchain::family_name(parsedSpec->family)));
             return 2;
         }
@@ -1492,7 +1422,7 @@ int toolchain_remove(const mcpp::config::GlobalConfig& cfg,
                     .value_or(std::string{})));
             return 1;
         }
-        mcpp::ui::status("Removed", spec);
+        mcpp::ui::done(std::format("Removed {}", spec));
         // The persisted default may be the removed payload under either the
         // canonical or a legacy spelling — compare parsed identities.
         if (auto def = mcpp::toolchain::parse_toolchain_spec(cfg.defaultToolchain);

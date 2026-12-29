@@ -485,7 +485,7 @@ static std::vector<PublishedDependency> published_dependencies(const PrepareStat
         const auto name = qualified_package_name(state.packages[d].manifest);
         const bool cxx = std::ranges::any_of(state.scan.graph.units, [&](auto const& u) {
             return u.packageName == name
-                && (u.kind == mcpp::SourceKind::ModuleInterface || u.kind == mcpp::SourceKind::Cxx); });
+                && mcpp::is_cxx_like(u.kind); });
         for (auto const& [key, record] : state.resolved) {
             if (!key.scope.empty() || record.source != "version" || record.depIndex + 1 != d) continue;
             PublishedDependency dep{ .name = name, .version = record.version, .cxx = cxx,
@@ -532,6 +532,10 @@ PublishedUsage published_usage(const PrepareState& state, std::size_t index) {
         }
     }
     out.dependencies = published_dependencies(state, index);
+    for (auto const& [key, spec] : (index == 0 ? *state.m : pkg.manifest).dependencies)
+        if (auto at = std::ranges::find_if(state.packages, [&](auto const& p) { return asks_for(spec, p.manifest); });
+            at != state.packages.end())
+            out.packageOf.emplace(key, qualified_package_name(at->manifest));
     if (auto it = state.interfaceDefines.find(index); it != state.interfaceDefines.end()) out.defines = it->second;
     if (index == 0)
         out.features.assign(state.activeRootFeatures.begin(), state.activeRootFeatures.end());

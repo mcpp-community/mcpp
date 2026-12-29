@@ -77,8 +77,8 @@ profile 只留最近一次构建使用的配置，删除其余的（2026.12.29.1
 
 ```
 $ mcpp clean --stale --dry-run
-would remove target/.build/0123456789abcdef  (0.0 B)
-Would remove 1 directory (0.0 B)
+   would remove target/.build/0123456789abcdef   0.0 B
+✓  Would remove 1 stale directory   0.0 B
 ```
 
 "在用"指被 `target/.build_cache` 记录 —— 它由 `mcpp build` 写入，由快
@@ -105,9 +105,9 @@ Would remove 1 directory (0.0 B)
 
 ```
 $ mcpp cache list
-key               kind          size       last used  package
-8a150ad49d666f94  std       29.6 MiB          6d ago  std gcc@16.1.0 c++23 libstdc++
-9234eed9ef786c13  std          0.0 B          2d ago  std  (incomplete)
+key               kind      size  last used  package
+8a150ad49d666f94  std   29.6 MiB     6d ago  std gcc@16.1.0 c++23 libstdc++
+9234eed9ef786c13  std      0.0 B     2d ago  std  incomplete
 ```
 
 `mcpp cache gc` 立即进行构建每天进行一次的回收，按 config.toml 的限度（`[cache] unused_days` 与 `max_size`，见
@@ -160,13 +160,12 @@ mcpp cache gc --older-than 60d
 
 ```
 $ mcpp search imgui
-Libraries (4):
-  mcpplibs.imgui         1.93.0   C++23 module package for Dear ImGui core and GLFW/OpenGL3 backends
-  compat.imgui           1.93.0   Dear ImGui immediate-mode GUI library core sources
-  mcpplibs.mwrap.imgui   1.93.0   imgui-m upstream-preserving C++23 module wrapper
-  ocornut.imgui          1.93.0   Dear ImGui 1.92.8 core and GLFW/OpenGL3 backend modules for mcpp (import imgui.core;)
-
-tip: mcpp info <name> shows a package; mcpp add <name> adds it
+   Libraries (4)
+   mcpplibs.imgui        1.93.0  C++23 module package for Dear ImGui core and GLFW/OpenGL3 backends
+   compat.imgui          1.93.0  Dear ImGui immediate-mode GUI library core sources
+   mcpplibs.mwrap.imgui  1.93.0  imgui-m upstream-preserving C++23 module wrapper
+   ocornut.imgui         1.93.0  Dear ImGui 1.92.8 core and GLFW/OpenGL3 backend modules for mcpp (import imgui.core;)
+tip: `mcpp info <name>` shows a package; `mcpp add <name>` adds it
 ```
 
 每一段中，名字恰为该词的在前，其后是以它开头的、含有它的与描述匹配的。`--all-versions` 加上包发布的全部版本，
@@ -298,9 +297,10 @@ Remove one of the requires edges the message names.
 
 ```
 $ mcpp index status
-  index      state    refreshed    revision     path
-  xim        fresh    28s ago      1f4b39d      /home/speak/.mcpp/registry/data/xim-pkgindex
-  mcpplibs   fresh    28s ago      d4b36d7      /home/speak/.mcpp/registry/data/mcpplibs
+index     state  refreshed  revision  path
+xim       fresh  28s ago    1f4b39d0  /home/user/.mcpp/registry/data/xim-pkgindex
+mcpplibs  fresh  28s ago    d4b36d71  /home/user/.mcpp/registry/data/mcpplibs
+tip: `mcpp index update` refreshes them
 ```
 
 `mcpp index update` 刷新它们。一个刚发布几分钟、刷新后仍然找不到的包，
@@ -348,6 +348,22 @@ commit 记进 `mcpp.toml`，不写时为正在使用的提交 *（2026.12.22.3 �
 
 当 mcpp 驱动的 xlings 为索引刷新发出进度事件时（xlings 2026.9.28.1+），索引刷新
 逐步报告。较旧的 xlings 下，它显示其状态行，然后安静地结束，与以前相同。
+
+## 命令的作答
+
+构建类命令（`build`、`run`、`test`、`pack`、`publish`、`emit`、`fetch`）叙述它的工作，见下一节。其余命令作答（2026.12.30.1+）：
+以标记开头的结果、表格、标签与值，以及问题和随之可执行的命令。在终端上：
+
+```
+ ⠢⠊ Added mcpplibs.cmdline@0.8.0 to [dependencies]
+ ⠕  mcpp info mcpplibs.cmdline --agent-skill-doc   prints its usage
+```
+
+- 两块之间恰好一个空行，多于一行的回答前后各一个空行。正在等待的事是输出下方的一行，由下一块取代。
+- 一行只在窗口的宽度处折行。放不下的一列在每一行中同样移到下一行；命令与版本不会被折断。
+- 标记由点阵画出。区域设置不是 UTF-8 的终端、Linux 控制台与 Windows 的控制台窗口得到 ASCII 形式。
+- 管道、文件、CI 日志与 agent 得到同样的数据，形式是纯文本，没有空行，也不折行：`✓` 标记完成，`✗` 标记失败，`▸` 标记当前的一项或下一步的命令；问题与构建中一样写作
+  `error:`、`warning:`、`note:` 及其 `help:` 行。程序读取 `--format json`（[50](50-machine-output.md)）。
 
 ## 构建输出
 
@@ -505,12 +521,12 @@ $ echo $?
 
 ```
 $ mcpp xpkg parse mcpp.plugins.lua
-package    mcpp.plugins (namespace 'mcpp')
-versions   linux    0.1.1, 0.1.0, latest
-versions   macosx   0.1.1, 0.1.0, latest
-versions   windows  0.1.1, 0.1.0, latest
-form       A — no mcpp segment (build info from the source's mcpp.toml)
-parse OK
+   package           mcpp.plugins   namespace 'mcpp'
+   versions linux    0.1.1, 0.1.0, latest
+   versions macosx   0.1.1, 0.1.0, latest
+   versions windows  0.1.1, 0.1.0, latest
+   form              A   no mcpp segment: the build is the source's mcpp.toml
+✓  parse OK
 ```
 
 per-OS 列表分开打印是有意的：一个版本只加进了某一个平台表、在其余表里被
@@ -544,8 +560,8 @@ $ mcpp self doctor
     Checking package home
           ok consistent
     Checking cache health
-          ok build cache size = 2.5 GiB
-warning: pre-v1 cache at '/home/speak/.mcpp/bmi' occupies 167.5 MiB and is no longer used — `mcpp cache clean --legacy` reclaims it
+          ok the build cache occupies 2.5 GiB of 50.0 GiB
+warning: pre-v1 cache at '/home/user/.mcpp/bmi' occupies 167.5 MiB and is no longer used — `mcpp cache clean --legacy` reclaims it
 ```
 
 `mcpp self env` 打印路径与已解析的工具链，包括 `--format json`。

@@ -63,6 +63,8 @@ import mcpp.build.dirlock;           // the build directory lock names this comm
 import mcpp.build.result;            // the `waiting` event of the one wait reporter
 import mcpp.build.execute;           // the sweep after a build (design 2026-10-31 §8.3)
 import mcpp.ui;
+import mcpp.ui.terminal;
+import mcpplibs.cliui.help.cmdline;
 import mcpp.log;
 import mcpp.home;              // --system: the system home
 import mcpp.diag;               // the single sink for the report below
@@ -72,6 +74,50 @@ import mcpp.modgraph.glob;      // take_unnarrowable_paths()
 namespace libc = mcpplibs::mwrap::libc::macros;
 
 namespace mcpp::cli {
+
+// The help the words ask for, as a page: a command, what it takes, and where to go on.
+mcpplibs::cliui::help::Page help_page(const mcpplibs::cmdline::completions::Command& tree, const mcpplibs::cliui::help::Asked& asked) {
+    namespace cliui = mcpplibs::cliui;
+    const auto plural = [](std::size_t n, std::string_view what) { return std::format("{} more {}{}", n, what, n == 1 ? "" : "s"); };
+    auto page = cliui::help::page(asked, {
+        .usage = "Usage", .commands = "Commands", .arguments = "Arguments", .options = "Options", .examples = "Examples",
+        .more = [&](std::size_t commands, std::size_t options) {
+            return commands == 0 ? plural(options, "option") : options == 0 ? plural(commands, "command")
+                                 : std::format("{}, {}", plural(commands, "command"), plural(options, "option"));
+        },
+        .expert = [&](std::size_t count) { return std::format("{} for experts", plural(count, "command or option")); }});
+    if (&asked.command() == &tree)
+        page.next.insert(page.next.begin(), {{"mcpp <command> -h", "a command's options and examples"},
+                                             {"mcpp --agent-skill-doc", "how an agent uses mcpp; every command takes it"},
+                                             {"https://github.com/mcpp-community/mcpp/tree/main/docs", "the documentation"}});
+    return page;
+}
+void show_help(const mcpplibs::cmdline::App& app, std::span<const std::string> words) {
+    const auto tree = mcpplibs::cmdline::snapshot(app);
+    mcpplibs::cliui::show(help_page(tree, mcpplibs::cliui::help::asked(tree, words)), mcpplibs::cliui::screen::Kind::Text);
+}
+
+// A command that only holds others, named without one of them: they are listed. 2, as every usage error.
+std::optional<int> missing_command(const mcpplibs::cmdline::App& app, std::span<const std::string> words) {
+    namespace cliui = mcpplibs::cliui;
+    const auto tree = mcpplibs::cmdline::snapshot(app);
+    const auto asked = cliui::help::asked(tree, words);
+    if (asked.path.size() == 1 || !asked.command().args.empty()) return std::nullopt;
+    const auto page = help_page(tree, asked);
+    if (page.groups.empty()) return std::nullopt;
+    std::string names;
+    for (const auto& entry : page.groups | std::views::transform(&cliui::help::Group::entries) | std::views::join)
+        names += (names.empty() ? "" : ", ") + entry.syntax;
+    const auto summary = std::format("`{}` takes a command", asked.line());
+    const auto help = std::format("{} <command> -h", asked.line());
+    if (!mcpp::ui::in_blocks(mcpp::ui::terminal::Stream::Err)) {
+        mcpp::ui::error(std::format("{}: {}\n  help: `{}` prints what one takes", summary, names, help));
+        return 2;
+    }
+    cliui::show(cliui::Message{.mark = cliui::Mark::Failed, .summary = summary}, cliui::screen::Kind::Message, cliui::screen::Stream::Err);
+    cliui::show(cliui::help::Page{.groups = page.groups, .next = {{help, "what one takes"}}}, cliui::screen::Kind::Text, cliui::screen::Stream::Err);
+    return 2;
+}
 
 // A USAGE ERROR (design 2026-11-27 §3.9.2): one line naming what was not
 // understood, then at most two `help:` lines -- the declared names closest to
@@ -86,7 +132,11 @@ int usage_error(const mcpplibs::cmdline::ParseError& e, std::span<char*> words) 
     const bool unknownCommand = e.code == "unknown-command";
     const bool argument = e.code == "missing-argument" || e.code == "invalid-argument";
     std::string text = e.message;
-    if (!e.suggestions.empty()) {
+    if (!e.suggestions.empty() && mcpp::ui::in_blocks(mcpp::ui::terminal::Stream::Err)) {
+        for (const auto& name : e.suggestions)
+            text += std::format("\n  help: `{}` is the closest {}", unknownCommand ? std::format("{} {}", command, name) : name,
+                                unknownCommand ? "command" : "option");
+    } else if (!e.suggestions.empty()) {
         std::string names;
         for (const auto& name : e.suggestions) names += std::format("{}`{}`", names.empty() ? "" : ", ", name);
         text += std::format("\n  help: the closest {}{}: {}", unknownCommand ? "command" : "option",
@@ -269,24 +319,9 @@ mcpplibs::cmdline::App command_tree(const std::vector<std::string>& passthrough,
         .completion({.command = ""})
         // The help is an index (design 2026-12-06 §4.2): five sections by what
         // a command acts on, one line a command, the rest under `--help --all`
-        // and in the sheets. The style is mcpp.ui's roles for standard output,
-        // the width its terminal's: a pipe reads whole lines without escapes.
+        // and in the sheets. Its page is drawn by mcpplibs.cliui (`show_help`).
         .help_options({.groups_as_sections = true, .help_command = true,
-                       .layout = cl::HelpLayout::compact,
-                       .style = [](cl::HelpRole role, std::string_view text) {
-                           using mcpp::ui::Role;
-                           switch (role) {
-                               case cl::HelpRole::heading: return mcpp::ui::styled(Role::Heading, text);
-                               case cl::HelpRole::literal: return mcpp::ui::styled(Role::Literal, text);
-                               case cl::HelpRole::placeholder: return mcpp::ui::styled(Role::Field, text);
-                               case cl::HelpRole::text: break;
-                           }
-                           return std::string(text);
-                       },
-                       .width = mcpp::ui::result_width()})
-        .help_epilogue("mcpp <command> -h        a command's options and examples\n"
-                       "mcpp --agent-skill-doc   how to use mcpp, for agents; every command takes it\n"
-                       "https://github.com/mcpp-community/mcpp/tree/main/docs")
+                       .layout = cl::HelpLayout::compact})
         .option(cl::Option("quiet").short_name('q').global()
             .help("Print results and errors only"))
         .option(cl::Option("verbose").short_name('v').global()
@@ -1736,7 +1771,7 @@ int run(int argc, char** argv) {
     self = &app;
 
     if (argc <= 1) {
-        app.print_help();
+        show_help(app, {});
         return 0;
     }
 
@@ -2172,7 +2207,10 @@ int run(int argc, char** argv) {
     //
     // Exit 2 for a usage error, matching `pack --format bogus` -- which was
     // already right, and was the only one of the two that was.
-    auto parsed = app.parse(trimmed_argc, trimmed_argp);
+    const std::vector<std::string> words(trimmed_argp, trimmed_argp + trimmed_argc);
+    auto parsed = app.parse_silent(words);
+    if (!parsed && parsed.error().kind == cl::ParseError::help) show_help(app, std::span(words).subspan(1));
+    else if (!parsed && !parsed.error().is_error()) (void)app.parse_from(words);   // the version, a completion: printed
     if (!parsed) {
         // `--help` / `--version` come back as a non-error "failure": the
         // parser handled them and printed. Nothing to add; `help <command>`
@@ -2186,6 +2224,7 @@ int run(int argc, char** argv) {
     // `--agent-skill-doc` is answered here, after the parse and before any
     // action: the sheet needs no project, no home and no network.
     if (auto answered = app.answer_flags(*parsed)) return *answered;
+    if (auto missing = missing_command(app, std::span(words).subspan(1))) return *missing;
     mcpp::cli::record_invocation(app, *parsed);
     // --jobs rides the same side channel as --offline, for the same reason
     // recorded there: its consumer is deep in mcpp.build.execute and threading
@@ -2194,6 +2233,15 @@ int run(int argc, char** argv) {
     // word is split here a second time (mcpplibs/cmdline#21).
     for (const auto* m = &*parsed; m; m = m->subcommand_matches.get())
         if (auto jobs = m->value("jobs")) mcpp::invocation::set("MCPP_JOBS", std::string(*jobs));
+    // A command that builds, and one a build runs, narrates; any other answers in blocks (mcpp.ui).
+    constexpr std::array<std::string_view, 7> kNarrated{"build", "run", "test", "pack", "publish", "emit", "fetch"};
+    const std::string named(parsed->subcommand_name());
+    const auto listed = cl::snapshot(app).subcommands;
+    // A question about a run or a test builds nothing.
+    const auto& asked = parsed->subcommand_matches ? *parsed->subcommand_matches : *parsed;
+    const bool question = (named == "run" && asked.is_flag_set("list-runners")) || (named == "test" && asked.is_flag_set("guide"));
+    if (!question && (std::ranges::contains(kNarrated, named) || std::ranges::none_of(listed, [&](const auto& c) { return c.named(named); })))
+        mcpp::ui::set_voice(mcpp::ui::Voice::Narration);
     const int action_rc = app.run(*parsed);
     // The run's closing notices come last, after everything the command
     // printed, whatever its exit status (see mcpp::diag::closing).

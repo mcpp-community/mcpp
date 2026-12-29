@@ -32,6 +32,7 @@ import mcpp.provider;
 import mcpp.provider.select;
 import mcpp.run;
 import mcpp.ui;
+import mcpplibs.cliui;
 import mcpp.ui.terminal;
 import mcpp.wire;
 import mcpp.build.refusal;
@@ -154,6 +155,8 @@ int cmd_self_update(const mcpplibs::cmdline::ParsedArgs& parsed) {
         .streams = json ? mcpp::run::Streams::merged : mcpp::run::Streams::inherit,
     };
     const auto step = [&](const std::vector<std::string>& words) {
+        // xlings draws on the terminal itself.
+        mcpplibs::cliui::screen::release();
         const auto r = mcpp::run::execute(words, options);
         if (json) mcpp::ui::block(r.output);
         return r.exit_code;

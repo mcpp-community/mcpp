@@ -78,7 +78,7 @@ E2E llvm{"llvm", s::home_fixture, [] {
                       {"src/main.cpp", "#include <iostream>\n\nextern \"C\" int answer(void);\n\nint main() {\n    std::cout << \"llvm \" << answer() << \"\\n\";\n    return 0;\n}\n"},
                       {"src/answer.c", "int answer(void) {\n    return 42;\n}\n"}});
         auto r = p.mcpp({"toolchain", "list"}, inherited);
-        expect(fatal(e2e::contains(s::text(r), "llvm " + llvm))) << "FAIL: toolchain list did not show installed llvm " << llvm << ": " << s::text(r);
+        expect(fatal(s::has_line(s::text(r), "llvm .*" + llvm))) << "FAIL: toolchain list did not show installed llvm " << llvm << ": " << s::text(r);
         r = p.mcpp({"build", "--no-cache"}, inherited);
         expect(fatal(e2e::succeeded(r))) << "FAIL: llvm build failed: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "Finished"))) << "FAIL: build did not finish: " << s::text(r);

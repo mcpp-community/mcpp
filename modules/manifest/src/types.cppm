@@ -607,7 +607,8 @@ struct GlobFlags {
     // the -DMCPP_FEATURE_* cflags.
     std::string              featureOrigin;
     // Set on the entry `embed' gives an embedded dependency's files (design
-    // 2026-11-02 §14.1). The entry is the engine's, not the author's, so a plan
+    // 2026-11-02 §14.1), and on one a build program states for one file
+    // (`mcpp:source-cxxflag=`). The entry is the engine's, not the author's, so a plan
     // that compiles none of those files (the package's build program) has no
     // typo to report. Not part of the fingerprint: the flags are.
     bool                     embedded = false;
@@ -1028,6 +1029,9 @@ struct BuildConfig : BuildInputs {
     // The sources the package's build program wrote and named (`mcpp:generated=`), as they joined `sources`:
     // a library's interface root may be one of them (`resolve_lib_root_path`).
     std::vector<std::filesystem::path> generatedSources;
+    // The module units of prebuilt libraries that the build program named (`mcpp:prebuilt-interface=`), as they
+    // joined `sources`: each is compiled for its importers and not linked (SourceKind::PrebuiltInterface).
+    std::vector<std::filesystem::path> prebuiltInterfaces;
     // `[build] compiler_runtime_dir`: the directory, relative to the package
     // root, that holds the compiler runtime a `compiler-runtime` supplier
     // provides (design 2026-11-10 E5). Empty: none stated.

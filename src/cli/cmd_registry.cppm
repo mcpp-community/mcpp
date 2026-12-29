@@ -30,12 +30,9 @@ export int cmd_index_unpin(const mcpplibs::cmdline::ParsedArgs& parsed);
 
 module :private;
 
-import mcpplibs.mwrap.libc;
 import mcpp.pm.index_management;
 import mcpp.pm.package_info;
 import mcpp.ui;
-
-namespace libc = mcpplibs::mwrap::libc::macros;
 
 namespace mcpp::cli {
 
@@ -45,7 +42,7 @@ std::optional<int> bad_format(const mcpplibs::cmdline::ParsedArgs& parsed, bool&
     json = false;
     if (auto f = parsed.value("format")) {
         if (*f != "json") {
-            std::println(libc::stderr(), "error: unsupported --format '{}'; expected: json", *f);
+            mcpp::ui::error(std::format("unsupported --format '{}'; expected: json", *f));
             return 2;
         }
         json = true;
@@ -58,7 +55,7 @@ int cmd_search(const mcpplibs::cmdline::ParsedArgs& parsed) {
     if (auto rc = bad_format(parsed, json)) return *rc;
     std::string keyword = parsed.positional_count() > 0 ? parsed.positional(0) : std::string{};
     if (keyword.empty() && !json) {
-        std::println(libc::stderr(), "error: `mcpp search` requires a keyword (with --format json, none lists every package)");
+        mcpp::ui::error("`mcpp search` requires a keyword (with --format json, none lists every package)");
         return 2;
     }
     return mcpp::pm::search_packages(keyword, parsed.is_flag_set("all-versions"), json);

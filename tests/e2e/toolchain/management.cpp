@@ -107,7 +107,7 @@ main = "src/main.cpp"
         };
         auto r = tc({"list"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        expect(fatal(e2e::contains(s::text(r), "no toolchains installed"))) << "FAIL: empty list: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "no toolchain is installed"))) << "FAIL: empty list: " << s::text(r);
         s::project p(cwd / "proj", {{"mcpp.toml", "[package]\nname    = \"tinybin\"\nversion = \"0.1.0\"\n"},
                                     {"src/main.cpp", "import std;\nint main() { std::println(\"ok\"); return 0; }\n"}});
         r = p.mcpp({"build"}, o);
@@ -126,13 +126,13 @@ main = "src/main.cpp"
         expect(fatal(e2e::contains(s::text(r), "16.1.0"))) << "FAIL: list missing version: " << s::text(r);
         r = tc({"default", "gcc@16.1.0"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        expect(fatal(e2e::contains(s::text(r), "Default"))) << "FAIL: no Default msg: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "The default toolchain is gcc@16.1.0"))) << "FAIL: no Default msg: " << s::text(r);
         r = tc({"list"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        expect(fatal(e2e::contains(s::text(r), "*"))) << "FAIL: default mark missing: " << s::text(r);
+        expect(fatal(s::has_line(s::text(r), "^▸  gcc 16.1.0 +default"))) << "FAIL: default mark missing: " << s::text(r);
         r = tc({"default", "gcc", "16.1.0"});
         expect(fatal(e2e::succeeded(r))) << "FAIL: space-separated default failed: " << s::text(r);
-        expect(fatal(e2e::contains(s::text(r), "Default"))) << "FAIL: no Default msg for space-separated form: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "The default toolchain is gcc@16.1.0"))) << "FAIL: no Default msg for space-separated form: " << s::text(r);
         r = p.mcpp({"build"}, o);
         expect(fatal(e2e::succeeded(r))) << "FAIL: build failed: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "Finished"))) << "FAIL: no Finished: " << s::text(r);
@@ -148,11 +148,11 @@ main = "src/main.cpp"
         expect(fatal(s::lacks(ninja, "/usr/bin/g++") && s::lacks(ninja, "/usr/local/bin/g++"))) << "FAIL: build.ninja referenced system path";
         r = s::mcpp({"self", "env"}, cwd, o);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        expect(fatal(e2e::contains(s::text(r), "default toolchain   = gcc@16.1.0"))) << "FAIL: env missing default toolchain line";
+        expect(fatal(s::has_line(s::text(r), "^   default toolchain +gcc@16.1.0"))) << "FAIL: env missing default toolchain line";
         p.remove("target");
         r = tc({"remove", "gcc"});
         expect(fatal(e2e::exited(r, 2))) << "FAIL: remove without a version should exit 2 (got " << r.status << "): " << s::text(r);
-        expect(fatal(e2e::contains(s::text(r), "needs the exact version"))) << "FAIL: remove without a version did not name the missing version: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "takes the exact version"))) << "FAIL: remove without a version did not name the missing version: " << s::text(r);
         r = tc({"remove", "gcc", "16.1.0"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "Removed"))) << "FAIL: no Removed msg for space-separated form: " << s::text(r);

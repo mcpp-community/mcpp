@@ -71,18 +71,18 @@ int emit_xpkg_to(std::string version, const std::filesystem::path& output,
                         std::string namespaceOverride, std::string nameOverride) {
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
     if (!root) {
-        std::println(libc::stderr(), "error: no mcpp.toml found");
+        mcpp::ui::error("no mcpp.toml found");
         return 2;
     }
     // The effective manifest (#690): a workspace member reads as it builds.
     auto eff = mcpp::project::load_effective_manifest(*root);
-    if (!eff) { std::println(libc::stderr(), "error: {}", eff.error()); return 2; }
+    if (!eff) { mcpp::ui::error(eff.error()); return 2; }
     auto normalized = normalize_for_publish(*root, *eff);
-    if (!normalized) { std::println(libc::stderr(), "error: {}", normalized.error()); return 2; }
+    if (!normalized) { mcpp::ui::error(normalized.error()); return 2; }
     auto m = std::optional<mcpp::manifest::Manifest>(descriptor_manifest(*eff, *normalized));
     auto scan = mcpp::modgraph::scan_package(*root, *m);
     if (!scan.errors.empty()) {
-        for (auto& e : scan.errors) std::println(libc::stderr(), "error: {}", e.format());
+        for (auto& e : scan.errors) mcpp::ui::error(e.format());
         return 2;
     }
 
@@ -119,7 +119,7 @@ int emit_xpkg_to(std::string version, const std::filesystem::path& output,
         mcpp::ui::document(lua);
     } else {
         std::ofstream os(output);
-        if (!os) { std::println(libc::stderr(), "error: cannot write '{}'", output.string()); return 1; }
+        if (!os) { mcpp::ui::error(std::format("cannot write '{}'", output.string())); return 1; }
         os << lua;
         mcpp::ui::line(std::format("Wrote {}", output.string()));
     }
@@ -251,8 +251,12 @@ int publish_package(const PublishRequest& req) {
         auto gitStatus = mcpp::run::execute({ "git", "-C", top.string(), "status", "--porcelain" });
         std::string out = gitStatus.output;
         if (!out.empty()) {
-            mcpp::ui::error("working tree has uncommitted changes; pass --allow-dirty to skip this check");
-            std::println(libc::stderr(), "{}", out);
+            std::string changed;
+            std::size_t files = 0;
+            for (const auto part : std::views::split(out, '\n'))
+                if (const std::string_view line(part); !line.empty() && ++files <= 10) changed += std::format("\n  {}", line);
+            if (files > 10) changed += std::format("\n  … and {} more", files - 10);
+            mcpp::ui::error(std::format("working tree has uncommitted changes:{}\n  help: commit them, or pass --allow-dirty", changed));
             return 1;
         }
     }

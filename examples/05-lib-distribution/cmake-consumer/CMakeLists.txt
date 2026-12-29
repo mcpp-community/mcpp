@@ -3,14 +3,19 @@
 # (lib/<triple>/cps/mathkit/mathkit.cps). Configure with the leg's directory as
 # the prefix:
 #
-#   cmake -S . -B build -DCMAKE_PREFIX_PATH=<producer>/target/dist/mathkit-0.1.0-<tag>/lib/<triple>
-#   cmake --build build && ./build/consume-c
+#   cmake -G Ninja -S . -B build -DCMAKE_PREFIX_PATH=<producer>/target/dist/mathkit-0.1.0-<tag>/lib/<triple>
+#   cmake --build build && ./build/consume-c && ./build/consume-modules
 cmake_minimum_required(VERSION 4.3)
 project(cmake_consumer LANGUAGES C CXX)
 
 find_package(mathkit REQUIRED)
 
-# The archive holds C++ objects (`link_languages = ["cpp"]`), so CMake links
-# the program with the C++ driver; the program itself is C.
+# The header interface, from C.
 add_executable(consume-c main.c)
 target_link_libraries(consume-c mathkit::mathkit)
+
+# The module interface, a component of its own: the `.cps` names the package's
+# module units, CMake compiles them for this program, and their code is the
+# library's.
+add_executable(consume-modules main.cpp)
+target_link_libraries(consume-modules mathkit::modules)

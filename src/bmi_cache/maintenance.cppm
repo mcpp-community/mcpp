@@ -140,11 +140,14 @@ import mcpp.libs.entry_sizes;
 import mcpp.libs.path_identity;
 import mcpp.libs.toml;
 import mcpp.ui;
+import mcpplibs.cliui;
 import mcpp.diag;
 import mcpplibs.os.fs;
 import mcpplibs.os.process;
 
 namespace mcpp::bmi_cache {
+
+using namespace mcpplibs::cliui;
 
 std::uintmax_t dir_size(const std::filesystem::path& p) {
     std::error_code ec;
@@ -743,12 +746,12 @@ bool share_payloads(const std::vector<Entry>& entries, std::chrono::steady_clock
 std::string age_text(std::int64_t stampSeconds) { return format_age(stampSeconds); }
 
 int cache_dir() {
-    std::println("{}", mcpp::home::cache_root().string());
+    mcpp::ui::document(mcpp::home::cache_root().string() + "\n");
     auto legacy = mcpp::home::legacy_bmi_root();
     std::error_code ec;
     if (std::filesystem::exists(legacy, ec)) {
-        std::println("legacy (unused, removable with `mcpp cache clean --legacy`): {}",
-                     legacy.string());
+        mcpp::diag::note("cache", std::format("{} is of an earlier mcpp and unused\n  help: `mcpp cache clean --legacy` removes it",
+                                             legacy.string()));
     }
     return 0;
 }
@@ -787,23 +790,24 @@ int cache_list(bool asJson) {
     auto stds    = walk_std_entries();
 
     if (entries.empty() && stds.empty()) {
-        std::println("(build cache is empty)");
+        mcpp::ui::concluded("The build cache is empty");
         return 0;
     }
-    std::println("{:<16}  {:<6}  {:>10}  {:>14}  {}",
-                 "key", "kind", "size", "last used", "package");
+    Rows table{.columns = {{}, {}, {.right = true}, {.right = true}, {Overflow::Wrap}},
+               .header = {"key", "kind", "size", "last used", "package"}};
     std::uintmax_t total = 0;
     for (auto* set : {&stds, &entries}) {
         for (auto& e : *set) {
             total += e.size;
-            std::println("{:<16}  {:<6}  {:>10}  {:>14}  {}{}",
-                         e.key.substr(0, 16), e.kind, human_bytes(e.size),
-                         format_age(e.accessed), e.label,
-                         e.complete ? "" : "  (incomplete)");
+            Text package{{e.label}};
+            if (!e.complete) package.push_back({"  incomplete", Role::Warn});
+            table.rows.push_back({.cells = {{{e.key.substr(0, 16), Role::Muted, false, true}}, {{e.kind}}, {{human_bytes(e.size)}},
+                                            {{format_age(e.accessed)}}, std::move(package)}});
         }
     }
-    std::println("");
-    std::println("{} entries, {}", entries.size() + stds.size(), human_bytes(total));
+    show(table, screen::Kind::Rows);
+    show(Result{.text = {{std::format("{} entries, {}", entries.size() + stds.size(), human_bytes(total)), Role::Muted}}},
+         screen::Kind::Total);
     return 0;
 }
 
@@ -813,7 +817,7 @@ int cache_info(const std::string& needle) {
         if (e.kind != "pkg") entries.push_back(std::move(e));
     const auto named = [&](const Entry& e) { return e.key.starts_with(needle) || e.label.contains(needle); };
     if (std::ranges::none_of(entries, named)) {
-        std::println("no cache entry matching '{}'", needle);
+        mcpp::ui::error(std::format("no cache entry matches '{}'\n  help: `mcpp cache list` lists them", needle));
         return 1;
     }
     const auto limit = limits();
@@ -821,27 +825,30 @@ int cache_info(const std::string& needle) {
     for (auto const& e : entries)
         if (shares(e)) census.add(e);
     for (auto const& e : entries | std::views::filter(named)) {
-        std::println("dir          = {}", mcpplibs::os::fs::generic_utf8(e.dir));
-        std::println("kind         = {}", e.kind);
-        std::println("key          = {}", e.key);
-        std::println("package      = {}", e.label);
-        std::println("size         = {}", human_bytes(e.size));
+        const auto field = [](std::string label, std::string value) { return Field{.label = std::move(label), .value = {{std::move(value)}}}; };
+        std::vector<Field> what{field("package", e.label), field("kind", e.kind), field("key", e.key),
+                                field("directory", mcpplibs::os::fs::generic_utf8(e.dir))};
+        std::vector<Field> state{field("size", human_bytes(e.size)), field("files", std::to_string(e.fileCount))};
         if (const auto n = shares(e) ? census.shared(e) : 0)
-            std::println("shared       = {} with other entries of the same bytes", human_bytes(n));
-        std::println("file count   = {}", e.fileCount);
-        std::println("last used    = {}", format_age(e.accessed));
+            state.front().remark = {{std::format("{} shared with other entries of the same bytes", human_bytes(n)), Role::Muted}};
         std::string when = limit.unusedDays ? std::format("once unused for {} days", limit.unusedDays) : "";
         if (limit.maxSize && e.kind != "std")
             when += std::format("{}as the least recently used over {}", when.empty() ? "" : ", or ", human_bytes(limit.maxSize));
-        std::println("collected    = {}", when.empty() ? "never ([cache] states no limit)" : when);
-        std::println("complete     = {}{}", e.complete ? "yes" : "no",
-                     e.complete ? "" : "  (" + e.problem + ")");
+        state.push_back(field("last used", format_age(e.accessed)));
+        state.push_back(field("collected", when.empty() ? "never ([cache] states no limit)" : when));
+        state.push_back(field("complete", e.complete ? "yes" : "no"));
+        if (!e.complete) {
+            state.back().mark = Mark::Warn;
+            state.back().remark = {{e.problem, Role::Muted}};
+        }
+        show(Fields{.groups = {std::move(what), std::move(state)}}, screen::Kind::Fields);
         const auto j = read_json(e.dir / (e.kind == "std" ? "std-module.json" : "entry.json"));
         if (j && (e.kind == "std" || j->contains("inputs"))) {
-            std::println("inputs       =");
-            mcpp::ui::document((e.kind == "std" ? *j : (*j)["inputs"]).dump(2) + "\n");
+            const auto room = screen::room();
+            screen::write(screen::Stream::Out, screen::Kind::Text,
+                          heading({{"inputs"}}, room)
+                              + draw_lines(Mark::None, (e.kind == "std" ? *j : (*j)["inputs"]).dump(2), room));
         }
-        std::println("");
     }
     return 0;
 }
@@ -877,18 +884,28 @@ int cache_stats() {
     const auto bytes = j["bytes"].get<std::uintmax_t>(), occupied = j["occupied"].get<std::uintmax_t>();
     const auto maxSize = j["limits"]["max_size"].get<std::uintmax_t>();
     const auto days = j["limits"]["unused_days"].get<std::int64_t>();
-    std::println("root         = {}", j["root"].get<std::string>());
-    std::println("entries      = {}, {}", j["entries"].get<std::size_t>(), human_bytes(bytes));
-    std::println("occupied     = {}{}", human_bytes(occupied),
-                 occupied < bytes ? std::format("  ({} shared by content)", human_bytes(bytes - occupied)) : "");
-    std::println("max_size     = {}", maxSize ? human_bytes(maxSize) : "none");
-    std::println("unused_days  = {}", days ? std::to_string(days) : "none");
-    std::println("");
-    std::println("{:<12}  {:>8}  {:>10}", "kind", "entries", "size");
+    const auto field = [](std::string label, std::string value, std::string remark = {}) {
+        return Field{.label = std::move(label), .value = {{std::move(value)}}, .remark = {{std::move(remark), Role::Muted}}};
+    };
+    show(Fields{.groups = {{field("directory", j["root"].get<std::string>()),
+                            field("entries", std::format("{}, {}", j["entries"].get<std::size_t>(), human_bytes(bytes))),
+                            field("occupied", human_bytes(occupied),
+                                  occupied < bytes ? std::format("{} shared by content", human_bytes(bytes - occupied)) : "")},
+                           {field("max_size", maxSize ? human_bytes(maxSize) : "none", "[cache] of config.toml"),
+                            field("unused_days", days ? std::to_string(days) : "none", "[cache] of config.toml")}}},
+         screen::Kind::Fields);
+    Rows table{.columns = {{}, {.right = true}, {.right = true}}, .header = {"kind", "entries", "size"}};
     for (const auto& kind : j["kinds"])
-        std::println("{:<12}  {:>8}  {:>10}", kind["kind"].get<std::string>(), kind["entries"].get<std::size_t>(),
-                     human_bytes(kind["bytes"].get<std::uintmax_t>()));
+        table.rows.push_back({.cells = {{{kind["kind"].get<std::string>()}}, {{std::to_string(kind["entries"].get<std::size_t>())}},
+                                        {{human_bytes(kind["bytes"].get<std::uintmax_t>())}}}});
+    show(table, screen::Kind::Rows);
     return 0;
+}
+
+// The entries a collection took or would take, one row each.
+Rows collected_rows() { return {.columns = {{Overflow::Wrap}, {.right = true}, {.right = true}}}; }
+void add_collected(Rows& rows, const Entry& e) {
+    rows.rows.push_back({.cells = {{{e.label}}, {{human_bytes(e.size)}}, {{std::format("last used {}", format_age(e.accessed)), Role::Muted}}}});
 }
 
 int cache_prune(const std::string& v) {
@@ -908,6 +925,7 @@ int cache_prune(const std::string& v) {
 
     int removed = 0;
     std::uintmax_t freed = 0;
+    auto gone = collected_rows();
     // Every kind, std modules included: an entry unused for the age asked is
     // unused whatever it costs to build again (the post-build collection takes
     // the same set; mcpp#874).
@@ -919,13 +937,12 @@ int cache_prune(const std::string& v) {
         if (n || !std::filesystem::exists(e.dir)) {
             ++removed;
             freed += e.size;
-            mcpp::ui::status("Pruned",
-                std::format("{} ({})", e.label, human_bytes(e.size)));
+            add_collected(gone, e);
         }
     }
     mcpp::build::cache_blobs::collect(mcpp::home::cache_root());
-    std::println("");
-    std::println("Pruned {} entries, freed {}", removed, human_bytes(freed));
+    if (!mcpp::ui::is_quiet()) show(gone, screen::Kind::Rows, screen::Stream::Err);
+    mcpp::ui::concluded(std::format("Pruned {} entries, freed {}", removed, human_bytes(freed)));
     return 0;
 }
 
@@ -988,7 +1005,7 @@ void reclaim_runner_cache() {
     }
     std::string said = r->out.empty() ? r->err : r->out;
     while (!said.empty() && (said.back() == '\n' || said.back() == '\r')) said.pop_back();
-    mcpp::ui::status("Reclaimed", said.empty() ? std::string("the ok-image runner's cache") : said);
+    mcpp::ui::done("Reclaimed the ok-image runner's cache", {}, said.empty() ? std::vector<std::string>{} : std::vector{said});
 }
 
 int cache_gc(const std::string& maxSizeArg, const std::string& olderThanArg, bool dryRun) {
@@ -1027,12 +1044,11 @@ int cache_gc(const std::string& maxSizeArg, const std::string& olderThanArg, boo
 
     int removed = 0;
     std::uintmax_t freed = 0;
+    auto listed = collected_rows();
     const auto gone = [&](const Entry& e, std::uintmax_t bytes) {
         ++removed;
         freed += bytes;
-        mcpp::ui::status(dryRun ? "Would collect" : "Collected",
-            std::format("{} ({}, last used {})",
-                        e.label, human_bytes(e.size), format_age(e.accessed)));
+        add_collected(listed, e);
     };
 
     // By age every kind, std modules too: one unused that long is unused
@@ -1053,10 +1069,10 @@ int cache_gc(const std::string& maxSizeArg, const std::string& olderThanArg, boo
     if (maxSize) collect_by_size(left, census, *maxSize, spared, dryRun, gone);
     if (!dryRun) mcpp::build::cache_blobs::collect(mcpp::home::cache_root());
 
-    std::println("");
-    std::println("{} {} entries, {} {}; the cache {} {}",
-                 dryRun ? "Would collect" : "Collected", removed, dryRun ? "would free" : "freed",
-                 human_bytes(freed), dryRun ? "would occupy" : "occupies", human_bytes(census.occupied()));
+    if (!mcpp::ui::is_quiet()) show(listed, screen::Kind::Rows, screen::Stream::Err);
+    mcpp::ui::concluded(std::format("{} {} entries, {} {}", dryRun ? "Would collect" : "Collected", removed,
+                                    dryRun ? "would free" : "freed", human_bytes(freed)),
+                        std::format("the cache {} {}", dryRun ? "would occupy" : "occupies", human_bytes(census.occupied())));
     if (!dryRun) reclaim_runner_cache();
     // Said rather than left to be found: what stays is excluded by a rule, and a
     // caller that thinks the limit held would be misled.
@@ -1076,17 +1092,17 @@ int cache_clean(bool deps, bool stds, bool tools, bool all, bool legacy) {
     if (deps) {
         auto n = dir_size(pkg_root());
         std::filesystem::remove_all(pkg_root(), ec);
-        std::println("Cleaned package entries ({})", human_bytes(n));
+        mcpp::ui::concluded("Cleaned the package entries", human_bytes(n));
     }
     if (stds) {
         auto n = dir_size(std_root());
         std::filesystem::remove_all(std_root(), ec);
-        std::println("Cleaned std module entries ({})", human_bytes(n));
+        mcpp::ui::concluded("Cleaned the std module entries", human_bytes(n));
     }
     if (tools) {
         auto n = dir_size(tool_root());
         std::filesystem::remove_all(tool_root(), ec);
-        std::println("Cleaned host tool entries ({})", human_bytes(n));
+        mcpp::ui::concluded("Cleaned the host tool entries", human_bytes(n));
     }
     if (deps || stds || tools) mcpp::build::cache_blobs::collect(mcpp::home::cache_root());
     if (all) {
@@ -1096,7 +1112,7 @@ int cache_clean(bool deps, bool stds, bool tools, bool all, bool legacy) {
         // plans (mcpp#969). Before, `--all` left them and stated nothing.
         std::uintmax_t n = 0;
         for (const auto& e : walk_collectable()) n += remove_entry(e);
-        std::println("Cleaned the entries of every other kind ({})", human_bytes(n));
+        mcpp::ui::concluded("Cleaned the entries of every other kind", human_bytes(n));
         mcpp::build::cache_blobs::collect(mcpp::home::cache_root());
     }
     if (legacy) {
@@ -1104,10 +1120,9 @@ int cache_clean(bool deps, bool stds, bool tools, bool all, bool legacy) {
         if (std::filesystem::exists(legacyRoot, ec)) {
             auto n = dir_size(legacyRoot);
             std::filesystem::remove_all(legacyRoot, ec);
-            std::println("Removed pre-v1 cache {} ({})", legacyRoot.string(),
-                         human_bytes(n));
+            mcpp::ui::concluded(std::format("Removed the pre-v1 cache {}", legacyRoot.string()), human_bytes(n));
         } else {
-            std::println("No pre-v1 cache at {}", legacyRoot.string());
+            mcpp::ui::concluded(std::format("There is no pre-v1 cache at {}", legacyRoot.string()));
         }
     }
     return 0;
@@ -1171,20 +1186,17 @@ int cache_verify() {
         for (auto& e : *set) {
             if (e.complete) continue;
             ++bad;
-            mcpp::ui::error(std::format("{}  [{}]  {}",
-                                        e.label, e.key, e.problem));
-            std::println("       {}", e.dir.string());
+            mcpp::ui::error(std::format("{}  [{}]  {}\n  {}", e.label, e.key, e.problem, e.dir.string()));
         }
     }
     auto total = entries.size() + stds.size();
     if (bad == 0) {
-        std::println("{} entries verified, all complete", total);
+        mcpp::ui::concluded(std::format("{} entries verified, all complete", total));
         return 0;
     }
-    std::println("");
-    std::println("{} of {} entries are incomplete. They are treated as misses "
-                 "and rebuilt; `mcpp cache gc --older-than 0s` or "
-                 "`mcpp cache clean` reclaims them.", bad, total);
+    show(Message{.mark = Mark::Failed, .summary = std::format("{} of {} entries are incomplete; a build takes them as misses and makes them again", bad, total),
+                 .next = {{"mcpp cache gc --older-than 0s", "reclaims them"}, {"mcpp cache clean", "drops every package entry"}}},
+         screen::Kind::Message);
     return 1;
 }
 

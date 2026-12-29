@@ -60,7 +60,7 @@ E2E blobs{"cache-blobs", s::home_fixture, [] {
         const auto text = s::text(s::mcpp({"cache", "stats"}, nowhere, home));
         expect(e2e::contains(text, "shared by content") && e2e::contains(text, "50.0 GiB")) << text;
         r = s::mcpp({"cache", "info", "one@1.0.0"}, nowhere, home);
-        expect(e2e::succeeded(r) && e2e::contains(s::text(r), "shared       = 600.0 KiB")) << s::text(r);
+        expect(e2e::succeeded(r) && e2e::contains(s::text(r), "600.0 KiB shared with other entries of the same bytes")) << s::text(r);
         // One of the two goes: the other keeps its bytes, and what nothing names is removed.
         r = s::mcpp({"cache", "gc", "--older-than", "0s", "--dry-run"}, nowhere, home);
         fs::last_write_time(one / "entry.json", fs::file_time_type::clock::now() - std::chrono::hours{72});

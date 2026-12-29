@@ -545,6 +545,9 @@ export struct PublishedUsage {
     std::vector<std::string>           features;
     std::vector<PublishedDependency>   dependencies;
     std::vector<UnnamedDependency>     unnamed;
+    // The package each dependency of the manifest is, by its key there: a key
+    // names a package of the default namespace without it.
+    std::map<std::string, std::string> packageOf;
 };
 
 // The dependency `BuildOverrides::subject_name` names, as the graph resolved

@@ -348,7 +348,9 @@ public:
     int install_from(const std::filesystem::path& dir, std::span<const std::string> refs) const override {
         return xlings::install_from(env_, dir, refs);
     }
-    int collect_store(bool dryRun) const override { return xlings::collect_store(env_, dryRun); }
+    std::expected<StoreCollection, std::string> collect_store(bool dryRun) const override {
+        return xlings::collect_store(env_, dryRun);
+    }
     bool make_from_bundle(const std::filesystem::path& dir) const override {
         return xlings::make_registry(env_, dir);
     }

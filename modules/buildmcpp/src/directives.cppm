@@ -156,7 +156,7 @@ enum class Slot : std::size_t {
     // (#622 A4), as `<from>\t<to>`. The build-program form of `[runtime]
     // deploy` (#615): `from` may be an action's own absolute declared output,
     // which the manifest key can never name because it refuses an absolute
-    // path. One slot, not two, because `Transform::Deploy` resolves `from`
+    // path. One slot, not two, because `Transform::PathThenText` resolves `from`
     // against the package root at parse time and stores the pair together --
     // splitting it into two slots would let a build with N deploy directives
     // pair them up wrong the moment N > 1.
@@ -233,6 +233,12 @@ enum class Slot : std::size_t {
     // Protocol 23 (design 2026-12-28 §2.9): one more directory the package's
     // products are placed in when a build has succeeded.
     ProductPlaces,
+    // Protocol 24 (design 2026-12-30, CPS and modules): a module unit of a
+    // prebuilt library, and one word of one source's own C++ command,
+    // as `<path>\t<word>` -- the build-program form of an entry of `[build]
+    // flags`, for a file whose path only the program knows.
+    PrebuiltInterfaces,
+    SourceCxxFlags,
     Count
 };
 inline constexpr std::size_t kSlotCount = static_cast<std::size_t>(Slot::Count);
@@ -306,14 +312,15 @@ enum class Transform {
     DefinePrefix,   // dialect definePrefix + value
     AbsPath,        // absolute, lexically normal
     LinkerScript,   // "-T <absolute path>" — freestanding link layout
-    // `<from>\t<to>` (#622 A4). `from` is resolved against the package root
+    // `<path>\t<text>`: a deploy's `<from>\t<to>` (#622 A4), one source's flag.
+    // The path, `from`, is resolved against the package root
     // exactly as AbsPath does -- absolute stays absolute, relative resolves --
     // and `to` is left verbatim, because it is relative to an executable this
     // package has not seen and `deploy_path_problem` (not this table) is what
     // checks its shape. TAB rather than `:` (the `windows-subsystem` pair
     // separator): an absolute `from` is a Windows path on that platform, and
     // `C:\...` contains a colon.
-    Deploy,
+    PathThenText,
 };
 
 struct Def {
@@ -336,7 +343,7 @@ struct Def {
     int              sinceProtocol;
 };
 
-inline constexpr std::array<Def, 43> kTable{{
+inline constexpr std::array<Def, 45> kTable{{
     //  wire                    tag                  slot                    scope                  transform                must   missingPrefix                 missingSuffix                                    since
     {"cxxflag",             "cxxflag",           Slot::CxxFlags,         Scope::PackagePrivate, Transform::Verbatim,      false, "",                           "",                                              1},
     {"cflag",               "cflag",             Slot::CFlags,           Scope::PackagePrivate, Transform::Verbatim,      false, "",                           "",                                              1},
@@ -500,7 +507,7 @@ inline constexpr std::array<Def, 43> kTable{{
     // check the manifest reader also runs (`deploy_path_problem`), checked
     // before `apply` on both the run path and the cache-hit path, so a cached
     // replay refuses exactly what a fresh run would.
-    {"deploy",              "deploy",            Slot::Deploy,           Scope::LinkGlobal,     Transform::Deploy,        false, "",                           "",                                              11},
+    {"deploy",              "deploy",            Slot::Deploy,           Scope::LinkGlobal,     Transform::PathThenText,      false, "",                           "",                                              11},
     // v12 (mcpp#701/#702, design §5.4 R1'). The build-program form of
     // `runtime_search_dirs` (docs/04 §2.11): a launch-time search directory,
     // for a dependency (a vcpkg prefix's `bin/`, a Qt SDK's `bin/`, a
@@ -557,6 +564,14 @@ inline constexpr std::array<Def, 43> kTable{{
     // `place_products_error` before `apply`, on both paths. kCacheEpoch is not
     // bumped, for the reason `runtime-search-dir` states.
     {"place-products",      "place-products",    Slot::ProductPlaces,    Scope::Claim,          Transform::Verbatim,      false, "",                           "",                                              23},
+    // v24 (design 2026-12-30, CPS and modules). SourceSet, as `source` is: the
+    // unit is compiled with this package's others and imported as a module of
+    // this package's own. Its object is in the library the program links
+    // (`link-flag`, `link-lib`), so no image takes it from here; a unit whose
+    // object no library holds is a `source`. kCacheEpoch is not bumped, for
+    // the reason `runtime-search-dir` states.
+    {"prebuilt-interface",  "prebuilt-interface", Slot::PrebuiltInterfaces, Scope::SourceSet,  Transform::AbsPath,       true,  "named a prebuilt interface", "(mcpp:prebuilt-interface=) but no such file exists",                             24},
+    {"source-cxxflag",      "source-cxxflag",    Slot::SourceCxxFlags,   Scope::PackagePrivate, Transform::PathThenText,   false, "",                           "",                                              24},
 }};
 
 // ── Collected output of one run ────────────────────────────────────────────
@@ -735,7 +750,7 @@ std::string target_directive_error(const mcpp::manifest::Manifest& m, const Dire
 // (#622 A4): a wire value that is not `<from>\t<to>`, or a `to` that fails the
 // same rule `deploy_path_problem` enforces for the manifest key. `from` is
 // never checked here — it was already resolved to an absolute path by
-// `Transform::Deploy`, and a directive-sourced `from` is allowed to be one (an
+// `Transform::PathThenText`, and a directive-sourced `from` is allowed to be one (an
 // action's own declared output), unlike the manifest key's. Checked before
 // `apply` on both the run path and the cache-hit path, and the message names
 // both the directive and the declaring package, like `target_directive_error`.
@@ -884,7 +899,7 @@ std::string transformed(const Def& def, std::string_view raw,
         // it is a destination relative to an executable this package has not
         // seen, and its shape is `deploy_directive_error`'s question, not
         // this transform's.
-        case Transform::Deploy: {
+        case Transform::PathThenText: {
             const auto tab = raw.find('\t');
             if (tab == std::string_view::npos) return std::string(raw);
             return abs_against(root, raw.substr(0, tab)) + '\t'
@@ -1222,6 +1237,31 @@ void apply(mcpp::manifest::Manifest& m, const Directives& d) {
     }
     for (auto const& s : d.at(Slot::Generated)) bc.generatedSources.emplace_back(s);
 
+    // A library's module units join the source set as well, with the role that
+    // keeps their objects out of every image. One another build system names
+    // `.ixx` or `.mxx` is a module unit here because the program says so.
+    for (auto const& s : d.at(Slot::PrebuiltInterfaces)) {
+        const std::filesystem::path unit(s);
+        if (std::ranges::contains(bc.prebuiltInterfaces, unit)) continue;
+        bc.prebuiltInterfaces.push_back(unit);
+        bc.sources.push_back(s);
+        m.modules.sources.push_back(s);
+        const auto kind = mcpp::classify(unit, mcpp::extension_table_for(bc.moduleExtensions));
+        if (!mcpp::is_cxx_like(kind)) bc.moduleExtensions.push_back(unit.extension().string());
+    }
+    // One entry a file, its words in the order they were stated.
+    for (auto const& entry : d.at(Slot::SourceCxxFlags)) {
+        const auto tab = entry.find('\t');
+        if (tab == std::string::npos) continue;
+        const auto file = entry.substr(0, tab);
+        auto at = std::ranges::find_if(bc.globFlags, [&](auto const& g) { return g.embedded && g.glob == file; });
+        if (at == bc.globFlags.end()) {
+            bc.globFlags.push_back({.glob = file, .embedded = true});
+            at = std::prev(bc.globFlags.end());
+        }
+        at->cxxflags.push_back(entry.substr(tab + 1));
+    }
+
     // Already absolute from the AbsPath transform. PRIVATE by design: for the
     // root these join buildConfig before the package snapshot; for a
     // dependency the caller mirrors them into privateBuild only, never into
@@ -1308,7 +1348,7 @@ void apply(mcpp::manifest::Manifest& m, const Directives& d) {
     }
 
     // `[runtime] deploy` from a build program (#622 A4). `from` was resolved
-    // to absolute by Transform::Deploy at parse time; `deploy_directive_error`
+    // to absolute by Transform::PathThenText at parse time; `deploy_directive_error`
     // has refused every `to` this function cannot honour, so the missing-tab
     // guard below only keeps this function total.
     for (auto const& entry : d.at(Slot::Deploy)) {

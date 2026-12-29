@@ -97,8 +97,8 @@ mcpp 在 C++ 上是这个形状，外加二者都没有的一部分：环境层 
 
 ```console
 $ mcpp new hello
-     Created bin package hello at ./hello (git repository, branch main)
-tip: cd hello && mcpp run
+✓  Created bin package hello in ./hello   git repository, branch main
+tip: `cd hello && mcpp run` builds and runs it
 ```
 
 四个文件，manifest 五行：
@@ -138,7 +138,7 @@ Built with import std + std::println on modular C++23.
 
 ```console
 $ mcpp self env
-default toolchain   = gcc@16.1.0
+   default toolchain  gcc@16.1.0
 ```
 
 mcpp 安装了 GCC 16 并使用它。宿主上没有任何东西被改动，而克隆这个工程的同事 ——

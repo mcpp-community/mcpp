@@ -77,7 +77,7 @@ int main(int argc, char* argv[]) {
     // A command that returned early, on an error, may have left its live
     // region on the screen; the shell's prompt must not follow it on the
     // status line.
-    mcpp::ui::close_region();
+    mcpp::ui::finish();
     if (mcpp::ui::output_closed()) mcpp::run::end_for_closed_output();
     // A request to end that the command ran into ends mcpp as it asks; the
     // watcher may still be ending it, and the command's status is not the one

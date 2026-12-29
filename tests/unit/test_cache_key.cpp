@@ -796,3 +796,24 @@ UTest generated_source_globs_under_out_root_are_relativized{"CacheKey/GeneratedS
     expect(eq(globsA[0], "src/**/*.cppm"));
     expect(eq(globsA[1], "<out>/openkal@0.27.1/f1c53da3af9ceb41/out/buildinfo.cppm"));
 }};
+
+UTest a_prebuilt_unit_is_named_by_its_content{"CacheKey/APrebuiltUnitIsNamedByItsContent", [] {
+    // The prefix it lies in belongs to another build system: installed again under the same path, it is another
+    // interface, and nothing else of the key would say so.
+    const auto dir = std::filesystem::temp_directory_path() / std::format("mcpp_ck_prebuilt_{}", std::random_device{}());
+    std::filesystem::create_directories(dir);
+    const auto unit = dir / "geo.cppm";
+    auto key_of = [&](std::string_view text) {
+        std::ofstream(unit, std::ios::binary) << text;
+        auto r = rootAt(dir / "xpkgs/mcpplibs-x-uses/1.0.0/uses-1.0.0");
+        r.manifest.buildConfig.prebuiltInterfaces = {unit};
+        auto p = pkg();
+        ck::fill_package_config(p, r, {dir / "xpkgs"}, dir / "out");
+        return ck::key_hex(axes(), p);
+    };
+    const auto first = key_of("export module geo;\nexport int area();\n");
+    expect(ne(first, key_of("export module geo;\nexport long area();\n")));
+    expect(eq(first, key_of("export module geo;\nexport int area();\n")));
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}};

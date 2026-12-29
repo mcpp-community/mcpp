@@ -103,8 +103,8 @@ mcpp toolchain install gcc@16               # the @ form works too
 
 ```text
 $ mcpp toolchain list
-Toolchains:
-  *  llvm 23.1.3             (default)  (packaging revision 1 available: `mcpp toolchain install llvm 23.1.3`)
+   Installed
+▸  llvm 23.1.3  default; packaging revision 1 is available
 $ mcpp toolchain install llvm 23.1.3
     Updating llvm@23.1.3  packaging revision 0 → 1
 ```
@@ -291,28 +291,30 @@ error: `openkal-llvm-runtime@0.1.3` requires the compiler to be `llvm`.
 mcpp toolchain list
 ```
 
-输出分两块——每条轴各一块：
+输出中每条轴各有一块，其后是可以安装的版本：
 
 ```
-Toolchains:
-  *  gcc 16.1.0              (default)
-     gcc 15.1.0
-     llvm 23.1.3
+   Installed
+▸  gcc 16.1.0   default
+   gcc 15.1.0
+   llvm 23.1.3
 
-Targets:
-     TARGET                  NOTE                  TOOLCHAIN         STATUS
-     x86_64-linux-gnu        host                  gcc 16.1.0        installed
-  *  x86_64-linux-musl       static                gcc 16.1.0        installed
-     x86_64-windows-gnu      PE, static, cross     gcc 16.1.0        installed
-     aarch64-linux-musl      static, cross         gcc 16.1.0        available
-     riscv64-linux-musl      static, cross         gcc 16.1.0        available
+   Targets installed
+   x86_64-linux-gnu     host               gcc 16.1.0
+▸  x86_64-linux-musl    static             gcc 16.1.0
+   x86_64-windows-gnu   PE, static, cross  gcc 16.1.0
 
-Available toolchains (run `mcpp toolchain install <family> <version>`):
-     gcc 15.1.0 / 13.3.0 / 11.5.0 / 9.4.0
-     llvm 20.1.7 / 22.1.8
+   Targets available
+   aarch64-linux-musl   static, cross      gcc 16.1.0
+   riscv64-linux-musl   static, cross      gcc 16.1.0
+
+   Available
+   gcc          15.1.0  13.3.0  11.5.0  9.4.0
+   llvm         20.1.7  22.1.8
+tip: `mcpp toolchain install <family> <version>` installs one
 ```
 
-`*` 标记当前的默认对。Targets 块是 target 词汇表的实时视图，共有四种状态：
+`▸` 标记当前的默认对。Targets 各块是 target 词汇表的实时视图，每种状态一块：
 
 | 状态 | 含义 | 后续步骤 |
 |---|---|---|

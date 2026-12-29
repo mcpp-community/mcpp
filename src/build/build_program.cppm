@@ -692,13 +692,14 @@ std::string xpkg_ambiguous_var(std::string_view ns, std::string_view name) {
 // A BUILD PROGRAM'S `mcpp::cps_package` DECLARATIONS (design 2026-11-27 §3.12.2
 // two), read into the directives they amount to and accepted into `d`, their
 // slot emptied; `contract` is the program's environment, whose target and
-// profile the reading matches. Defined after `module :private;`, so the
+// profile the reading matches; `standard`, the package's own. Defined after `module :private;`, so the
 // format's modules are no part of this interface.
 namespace mcpp::build::cps_package {
 std::expected<void, std::string> expand(mcpp::build::directives::Directives& d,
                                         const mcpp::toolchain::CommandDialect& dial,
                                         const std::filesystem::path& root, std::string_view who,
-                                        const std::vector<std::pair<std::string, std::string>>& contract);
+                                        const std::vector<std::pair<std::string, std::string>>& contract,
+                                        const mcpp::manifest::CppStandardConfig& standard);
 } // namespace mcpp::build::cps_package
 
 namespace mcpp::build {
@@ -1763,7 +1764,7 @@ std::expected<void, std::string> run_build_program_impl(
     // the files read as its inputs, and a replay applies them as it applies a
     // program's own.
     if (!d.at(Slot::CpsPackages).empty())
-        if (auto r = mcpp::build::cps_package::expand(d, dial, root, who, childEnv); !r)
+        if (auto r = mcpp::build::cps_package::expand(d, dial, root, who, childEnv, m.cppStandard); !r)
             return std::unexpected(r.error());
 
     // Dependency mode (genBase set): relative `generated=` paths resolve
@@ -2145,7 +2146,7 @@ void publish_by_variable(std::vector<std::pair<std::string, std::string>>& e,
 //
 // THE DECLARATION ADDS NO MECHANISM. A package another build system installed reaches the build
 // the way any package a build program maps does: through `include-dir`, `cflag`, `cxxflag`,
-// `link-flag`, `runtime-search-dir` and `rerun-if-changed`. This file turns a declaration into
+// `link-flag`, `runtime-search-dir`, `prebuilt-interface`, `source-cxxflag` and `rerun-if-changed`. This file turns a declaration into
 // those lines and hands them to the directive table, which spells and checks them as it does a
 // program's own; the record of the run then holds those lines and no declaration, so a replay
 // applies them as it applies any other. What CPS means -- where a description is, which platform
@@ -2181,7 +2182,7 @@ refusal::Code code_of(std::string_view token) {
 }
 
 // The directive lines a package's usage amounts to, in the order a program would state them.
-std::vector<std::string> lines_of(const mcpp::cps::Usage& u) {
+std::vector<std::string> lines_of(const mcpp::cps::Usage& u, const mcpp::toolchain::CommandDialect& dial) {
     using mcpp::manifest::flag_element;
     std::vector<std::string> out;
     for (auto const& f : u.filesRead) out.push_back("mcpp:rerun-if-changed=" + f.generic_string());
@@ -2190,6 +2191,17 @@ std::vector<std::string> lines_of(const mcpp::cps::Usage& u) {
     for (auto const& w : u.cxxflags) out.push_back("mcpp:cxxflag=" + flag_element(w));
     for (auto const& w : u.linkWords) out.push_back("mcpp:link-flag=" + flag_element(w));
     for (auto const& r : u.runtimeDirs) out.push_back("mcpp:runtime-search-dir=" + r);
+    for (auto const& [unit, inLibrary] : u.moduleUnits) {
+        const auto file = unit.source.generic_string();
+        out.push_back((inLibrary ? "mcpp:prebuilt-interface=" : "mcpp:source=") + file);
+        const auto word = [&](const std::string& w) {
+            out.push_back(std::format("mcpp:source-cxxflag={}\t{}", file, flag_element(w)));
+        };
+        for (auto const& d : unit.includeDirs) word(std::string(dial.includePrefix) + d.generic_string());
+        for (auto const& d : unit.systemIncludeDirs) word(std::string(dial.systemIncludePrefix) + d.generic_string());
+        for (auto const& d : unit.definitions)
+            word(d.undefine ? "-U" + d.name : d.value ? std::format("-D{}={}", d.name, *d.value) : "-D" + d.name);
+    }
     return out;
 }
 
@@ -2198,7 +2210,8 @@ std::vector<std::string> lines_of(const mcpp::cps::Usage& u) {
 std::expected<void, std::string> expand(mcpp::build::directives::Directives& d,
                                         const mcpp::toolchain::CommandDialect& dial,
                                         const std::filesystem::path& root, std::string_view who,
-                                        const std::vector<std::pair<std::string, std::string>>& contract) {
+                                        const std::vector<std::pair<std::string, std::string>>& contract,
+                                        const mcpp::manifest::CppStandardConfig& standard) {
     namespace dirs = mcpp::build::directives;
     auto value = [&](std::string_view key) {
         auto it = std::ranges::find_if(contract, [&](auto const& kv) { return kv.first == key; });
@@ -2250,11 +2263,12 @@ std::expected<void, std::string> expand(mcpp::build::directives::Directives& d,
             return std::unexpected(std::format("build.mcpp of '{}' declares the CPS package '{}': {} [{}]",
                                                ctx.packageName, name, u.error().message, u.error().code));
         }
-        for (auto const& line : lines_of(*u)) dirs::accept_line(d, dial, ctx.root, line);
-        for (auto const& c : u->modulesNotImported)
-            mcpp::diag::note("cps/modules-not-imported", std::format(
-                "{}: the CPS component {} describes C++ modules; mcpp uses its library and headers and does "
-                "not import modules through CPS", ctx.packageName, c));
+        for (auto const& line : lines_of(*u, dial)) dirs::accept_line(d, dial, ctx.root, line);
+        if (u->cxxLevel > standard.level)
+            mcpp::diag::warning("cps/standard", std::format(
+                "{}: the CPS component {} asks for C++{} of what is compiled against it, and the package is compiled at {}",
+                ctx.packageName, u->cxxLevelOf, u->cxxLevel, standard.canonical),
+                std::format("`standard = \"c++{}\"` in `[package]`", u->cxxLevel));
         for (auto const& c : u->notLinked)
             mcpp::diag::note("cps/component-not-linked", std::format(
                 "{}: the CPS component {} is not a library, so it reaches neither the compile nor the link",
