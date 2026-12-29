@@ -16,15 +16,15 @@
 多数 C++ 项目要把编译器、构建描述、依赖和运行环境分别配置并组合起来。这套流程带着大量隐性环境依赖，配置复杂，机器差异可能还会让其他开发者根本构建不起来；即使使用 Agent，也会浪费大量 token 在解决环境问题上，甚至陷入构建沼泽。而 mcpp 几乎可以做到拿到项目源码一条命令就能构建成功：它自己管理工具链和依赖，机器上不需要预先安装编译器或包管理器；项目锁定工具链并提交锁文件后，在另一台机器上也能解析出同一套工具链和依赖。模块图、打包和诊断由同一个工具负责，脚手架工程只有四个文件、一个清单。其核心模块如下：
 
 ```text
-mcpp = toolchain management             | analogous: rustup, nvm
-     + module build system              | analogous: CMake + Ninja
-     + build plugins                    | analogous: Zig build, xmake rules
-     + package manager                  | analogous: vcpkg, Conan
-     + packaging and distribution       | analogous: cargo-dist, Conan packages
-     + runtime and environment          | analogous: conda, Nix
-     + engineering quality              | analogous: CTest, cargo test
-     + cross-building, one binary       | analogous: zig cc, Cosmopolitan; built on openkal
-     + Human x Agent first-class users  | TUI x agent semantics; built-in --agent-skill-doc
+mcpp = toolchain management                   | analogous: rustup, nvm
+     + module build system                    | analogous: CMake + Ninja
+     + build plugins                          | analogous: Zig build, xmake rules
+     + package manager                        | analogous: vcpkg, Conan
+     + packaging and distribution             | analogous: cargo-dist, Conan packages
+     + runtime and environment                | analogous: conda, Nix
+     + engineering quality                    | analogous: CTest, cargo test
+     + cross-building, one binary by openkal  | analogous: zig cc, Cosmopolitan, MinGW
+     + Human x Agent first-class users        | TUI x agent semantics; built-in --agent-skill-doc
 ```
 
 - **工具链管理** — 编译器按需安装；`--target` 切换目标系统。[20](docs/zh/20-toolchains.md)、[21](docs/zh/21-the-target-triple.md)
@@ -34,7 +34,7 @@ mcpp = toolchain management             | analogous: rustup, nvm
 - **打包与分发** — `mcpp pack` 和 `mcpp publish`。[10](docs/zh/10-pack-and-release.md)、[11](docs/zh/11-publishing-a-library.md)
 - **运行时与环境** — xlings 隔离；runner 把产物送到开发板或模拟器。[23](docs/zh/23-the-project-environment.md)、[41](docs/zh/41-devices.md)
 - **工程化质量** — `mcpp test`、`mcpp why`、`compile_commands.json`。[08](docs/zh/08-testing.md)、[09](docs/zh/09-commands-by-scenario.md)
-- **交叉构建与通用二进制** — `--target` 在本机为另一个系统构建；`--target x86_64-openkal` 构建一份在 Linux、macOS 与 Windows 上运行的映像。[24](docs/zh/24-openkal-cross.md)、[27](docs/zh/27-one-binary-on-every-system.md)
+- **交叉构建与通用二进制**（[openkal](https://github.com/openkal-org/openkal)）— `--target` 在本机为另一个系统构建；`--target x86_64-openkal` 构建一份在 Linux、macOS 与 Windows 上运行的映像。[24](docs/zh/24-openkal-cross.md)、[27](docs/zh/27-one-binary-on-every-system.md)
 - **新手友好** — 从其他语言生态转来的人，可以从四个文件、五行清单和一条命令开始。[01](docs/zh/01-getting-started.md)
 - **人和 AI Agent** — 两者都当第一用户；`--agent-skill-doc`、JSON 和稳定退出码让 Agent 驱动的 C++ 开发可用。[50](docs/zh/50-machine-output.md)、[52](docs/zh/52-driving-mcpp-from-a-program.md)
 
