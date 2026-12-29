@@ -81,6 +81,12 @@ bool migrate_config_toml_index_names(const std::filesystem::path& path) {
 bool migrate_xlings_json_index_names(const std::filesystem::path& path) {
     auto text = mcpp::home::read_whole(path);
     if (!text) return false;
+    // Every plan asks this of a file that holds a record of each version ever installed. What is migrated is the
+    // declaration of the index, which stands before them as xlings writes the file.
+    const auto declared = std::string_view(*text).substr(0, text->find("\n  \"versions\": "));
+    if (declared.contains("gitcode.com/xlings-res/mcpp-index") && !declared.contains("\"mcpp-index\"")
+        && !declared.contains("mcpp-community/mcpp-index.git"))
+        return false;
     const auto original = *text;
     auto updated = original;
 

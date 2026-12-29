@@ -1388,6 +1388,11 @@ struct HostToolCtx {
     // The shared objects of the graph the tool loads (relative to the
     // sub-build's output directory), published beside it (mcpp#535).
     std::vector<std::filesystem::path> sharedObjects;
+    // Of a `path` package: its tree, the packages it is built from, and what its
+    // build read (mcpp#1174).
+    std::filesystem::path tree;
+    ToolClosure sources;
+    std::optional<mcpp::build::tool_store::Inputs> inputs;
 };
 
 // The body of the `record` closure the single-function version of this step
@@ -1524,41 +1529,6 @@ step6_check_tool_self_request(PrepareState& state, HostToolCtx& ctx) {
     return {};
 }
 
-// The dependency closure a host tool's own build resolves (mcpp#874): its
-// package's `[dependencies]`, transitively, read from the manifests. A path
-// package is its version and the digest of its tree's content (mcpp#974), and
-// is walked into; a git or index package is what the manifest asks for.
-// Dev-dependencies are never in it: the tool's build builds no tests.
-static std::vector<std::string> tool_upstream_keys(PrepareState& state, const std::filesystem::path& root,
-                                                   const mcpp::manifest::Manifest& manifest) {
-    namespace fs = std::filesystem;
-    std::vector<std::string> keys;
-    std::set<fs::path> seen{mcpp::libs::path_identity::resolved(root)};
-    std::vector<std::pair<fs::path, mcpp::manifest::Manifest>> work{{root, manifest}};
-    while (!work.empty()) {
-        auto [dir, m] = std::move(work.back());
-        work.pop_back();
-        for (auto const& [name, spec] : m.dependencies) {
-            if (!spec.git.empty()) {
-                keys.push_back(std::format("{}@git.{}#{}", name, spec.git, spec.gitRev));
-                continue;
-            }
-            if (spec.path.empty()) {
-                keys.push_back(std::format("{}@{}", name, spec.version));
-                continue;
-            }
-            const auto at = mcpp::libs::path_identity::given(dir / spec.path);
-            auto dm = mcpp::manifest::load(at / "mcpp.toml", {.insideWorkspace = true});
-            keys.push_back(std::format("{}@{}+path.{}", name, dm ? dm->package.version : std::string{},
-                                       tree_content_digest(state, at, dm ? *dm : mcpp::manifest::Manifest{}).substr(0, 16)));
-            if (dm && seen.insert(mcpp::libs::path_identity::resolved(at)).second) work.emplace_back(at, std::move(*dm));
-        }
-    }
-    std::ranges::sort(keys);
-    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
-    return keys;
-}
-
 // Returns true when the tool is already resolved (a valid store entry, or a
 // plan-only deferral), in which case the caller's per-tool work is done.
 static std::expected<bool, std::string>
@@ -1651,8 +1621,8 @@ step6_resolve_tool_key(PrepareState& state, HostToolCtx& ctx) {
     // `mcpp build`), and a root's dev-dependencies are walked while its tests
     // are built. Either way the key changed between commands, the tool's path
     // with it, and every action that ran the tool ran again.
-    ctx.key.upstreamKeys = tool_upstream_keys(state, state.packages[ctx.depIdx].root,
-                                              state.packages[ctx.depIdx].manifest);
+    ctx.sources = tool_closure(state, state.packages[ctx.depIdx].root, state.packages[ctx.depIdx].manifest);
+    ctx.key.upstreamKeys = ctx.sources.keys;
     if (ctx.groupBound)
         for (auto const& [name, version] : state.platformGroup)
             ctx.key.upstreamKeys.push_back(std::format("{}@={} (the version group of {})", name, version,
@@ -1665,10 +1635,13 @@ step6_resolve_tool_key(PrepareState& state, HostToolCtx& ctx) {
     ctx.binOut    = mcpp::build::tool_store::bin_path(
         ctx.entry, ctx.toolName, exeSuffix);
 
-    if (mcpp::build::tool_store::entry_valid(ctx.entry, ctx.key, ctx.toolName,
-                                             exeSuffix)) {
+    ctx.tree = tool_source_tree(state, ctx.depIdx);
+    if (auto entry = mcpp::build::tool_store::find_entry(ctx.cacheRoot, ctx.key, ctx.sources.shape, ctx.tree, exeSuffix)) {
+        ctx.entry  = std::move(*entry);
+        ctx.binOut = mcpp::build::tool_store::bin_path(ctx.entry, ctx.toolName, exeSuffix);
         mcpp::build::tool_store::touch(ctx.entry);
-        mcpp::build::tool_store::add_user(ctx.entry, ctx.key, tool_source_tree(state, ctx.depIdx));
+        mcpp::build::tool_store::add_user(ctx.entry, ctx.key, ctx.tree);
+        note_tool_reads(state, ctx.entry, ctx.tree);
         state.usedCacheRecords.insert((ctx.entry / "entry.json").string());
         step6_record_tool_provision(state, ctx, ctx.binOut);
         return true;
@@ -1733,7 +1706,8 @@ step6_build_tool(PrepareState& state, HostToolCtx& ctx) {
     // path the sub-build writes, and on Windows those paths
     // crossed the 260-character limit (mcpp#641, item 3).
     sub.work_dir     = mcpp::build::tool_store::scratch_dir(
-        ctx.cacheRoot, ctx.entry, state.workRoot);
+        ctx.cacheRoot, mcpp::build::tool_store::entry_dir(ctx.cacheRoot, mcpp::build::tool_store::without_contents(ctx.key)),
+        state.workRoot);
     sub.target_triple = "";            // HOST — the whole point
     sub.host_target   = true;
     sub.toolchain     = ctx.toolTcSpec;
@@ -1857,6 +1831,7 @@ step6_build_tool(PrepareState& state, HostToolCtx& ctx) {
     ctx.goal = goal;
     ctx.subOutputDir = subCtx->plan.outputDir;
     ctx.sharedObjects = tool_shared_objects(subCtx->plan, goal);
+    if (!ctx.tree.empty()) ctx.inputs = tool_inputs(state, subCtx->plan, ctx.sources, ctx.tree, sub.work_dir);
     return {};
 }
 
@@ -1899,6 +1874,15 @@ step6_publish_tool(PrepareState& state, HostToolCtx& ctx) {
             "host tool '{}:{}' built but '{}' is missing",
             ctx.depName, ctx.toolName, produced.string()));
     }
+    // An entry is never written over with a tool of other inputs: another checkout may be running the one it holds.
+    // Where the key's own directory holds such a one, what this build read is of this one's key.
+    if (ctx.inputs)
+        if (const auto held = mcpp::build::tool_store::stated_inputs(ctx.entry);
+            held && mcpp::build::tool_store::digest_of(*held) != mcpp::build::tool_store::digest_of(*ctx.inputs)) {
+            ctx.key.observed = mcpp::build::tool_store::digest_of(*ctx.inputs);
+            ctx.entry  = mcpp::build::tool_store::entry_dir(ctx.cacheRoot, ctx.key);
+            ctx.binOut = ctx.entry / "bin" / ctx.binOut.filename();
+        }
     std::filesystem::create_directories(ctx.binOut.parent_path(), cpEc);
     if (auto staged = mcpp::build::stage::stage_file(produced, ctx.binOut); !staged) {
         return std::unexpected(std::format(
@@ -1917,8 +1901,10 @@ step6_publish_tool(PrepareState& state, HostToolCtx& ctx) {
         programs.push_back("bin/" + published.back());
     }
     mcpp::build::tool_store::record_shared_objects(ctx.entry, published);
+    if (ctx.inputs) mcpp::build::tool_store::state_inputs(ctx.entry, *ctx.inputs);
     // A path package's tree, so that its superseded entries are collected.
-    mcpp::build::tool_store::write_entry(ctx.entry, ctx.key, programs, tool_source_tree(state, ctx.depIdx));
+    mcpp::build::tool_store::write_entry(ctx.entry, ctx.key, programs, ctx.tree);
+    note_tool_reads(state, ctx.entry, ctx.tree);
     state.usedCacheRecords.insert((ctx.entry / "entry.json").string());
     // The sub-build tree is large (protoc is several hundred
     // objects) and the key covers every input, so a hit never

@@ -40,6 +40,7 @@ mcpp.manifest        = { path = "../manifest" }
 mcpp.source-kind     = { path = "../source-kind" }
 mcpp.upgrade         = { path = "../upgrade" }
 mcpp.toolchain-model = { path = "../toolchain-model" }
+mcpp.unit-cache      = { path = "../unit-cache" }   # the rule by which a file that was read is compared
 
 [dev-dependencies]
 mcpplibs.mtest = "0.11.3"

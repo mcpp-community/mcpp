@@ -14,6 +14,9 @@ import mcpp.libs.entry_payloads;
 import mcpp.libs.entry_users;
 import mcpp.log;
 import mcpp.build.source_digest;
+import mcpp.build.unit_reads;
+import mcpp.libs.path_identity;
+import mcpplibs.os.fs;
 import nlohmann.json;
 import mcpp.manifest;
 import mcpp.toolchain.cppfly;
@@ -624,7 +627,13 @@ static void serve_or_fill(PrepareState& state, BuildContext& ctx, std::size_t i,
                                                     : std::filesystem::path(depIdent->sourceRef);
         task.treeRows = tree_digest_rows(task.treeRoot);
         task.treeNamed = named_paths(task.treeRoot, pkgRoot.manifest);
-        task.treeDigest = tree_content_digest(state, task.treeRoot, pkgRoot.manifest);
+        task.treeDigest = tree_digest(state, task.treeRoot, pkgRoot.manifest).content;
+        task.treeUnits = unitIdx;
+        for (std::size_t p = 1; p < state.packages.size(); ++p) {
+            if (p - 1 >= state.dep_cache_identities.size() || state.dep_cache_identities[p - 1].sourceKind != "path") continue;
+            task.knownTrees.push_back(state.packages[p].root);
+            task.knownHeaders.append_range(named_header_directories(state.packages[p].root, state.packages[p].manifest));
+        }
     }
     ctx.depsToPopulate.push_back(std::move(task));
 }
@@ -668,16 +677,44 @@ std::expected<void, std::string> step13_dependency_cache(PrepareState& state, Bu
     return {};
 }
 
+// A file the compiles of a `path` package read and no name of its key covers: a header behind a link the tree's digest
+// does not follow, or one a quoted include finds outside every package (mcpp#1174).
+static std::optional<std::filesystem::path>
+unnamed_read(const BuildContext& ctx, const BuildContext::CacheTask& task, const unit_reads::DepsLog& deps) {
+    // What a version names, and what this build wrote.
+    auto named = ctx.plan.immutableRoots;
+    named.insert(named.end(), {mcpp::home::root(), ctx.projectRoot / "target", ctx.outputDir});
+    const auto covered = [&](const std::filesystem::path& file) {
+        return path_is_under_any(file, named)
+            || std::ranges::any_of(task.knownHeaders, [&](auto const& d) { return mcpplibs::os::fs::within(file, d.lexically_normal()); })
+            || std::ranges::any_of(task.knownTrees, [&](auto const& d) { return mcpp::libs::path_identity::within(file, d); });
+    };
+    for (auto u : task.treeUnits) {
+        const auto& unit = ctx.plan.compileUnits[u];
+        for (auto const& file : unit_reads::reads_of(ctx.outputDir, unit.object, unit.source, deps).value_or({}))
+            if (!covered(file)) return file;
+    }
+    return std::nullopt;
+}
+
 void populate_dependency_cache(BuildContext& ctx) {
     if (ctx.cacheMode != CacheMode::Global) ctx.depsToPopulate.clear();
+    std::optional<unit_reads::DepsLog> deps;
     for (auto& task : ctx.depsToPopulate) {
         if (!task.treeRoot.empty()) {
-            if (mcpp::build::source_tree_digest(task.treeRoot, task.treeRows, task.treeNamed) != task.treeDigest) {
+            if (mcpp::build::source_tree_digest(task.treeRoot, task.treeRows, task.treeNamed).content != task.treeDigest) {
                 const auto tree = task.treeRoot.lexically_normal().generic_u8string();
                 mcpp::diag::degraded("build/cache", std::format(
                     "the sources of {} changed while it was built ({}), so its build was not stored in the global cache",
                     task.key.packageName, std::string(tree.begin(), tree.end())),
                     "the next build compiles it again, from the sources it then finds");
+                continue;
+            }
+            // Another project would be served it after the file changed.
+            if (!deps) deps = unit_reads::ninja_deps(ctx.outputDir / ".ninja_deps");
+            if (const auto file = unnamed_read(ctx, task, *deps)) {
+                mcpp::log::verbose("cache", std::format("{} {} not stored [unnamed-read]: its compile read {}, which its key does not name",
+                                                        task.key.packageName, task.key.version, file->generic_string()));
                 continue;
             }
         }

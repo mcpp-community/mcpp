@@ -556,6 +556,69 @@ int main() {
         expect(s::has_line(s::text(b), "Building.*host tool")) << "a new source of the tool was not seen: " << s::text(b);
     };
 
+    "a tool is built again for what it read and for nothing else"_test[s::gcc] = [] {
+        // mcpp#1174: a header reached through a link was not of the digest that names a `path`
+        // package, so its tool stayed as it was; and an edit anywhere below the tool's directories
+        // of headers built it again, from the first unit on.
+        const s::options home{.where = s::home::linked};
+        const s::project p{s::case_dir() / "app", {
+            {"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\ngen = { path = \"tools/gen\", tools = [\"gen\"] }\n"},
+            {"tools/gen/mcpp.toml", "[package]\nname    = \"gen\"\nversion = \"0.1.0\"\n\n[build]\nsources = [\"main.cpp\", \"part.cpp\"]\n"
+                                    "include_dirs = [\"inc\", \"../../src\"]\n\n[targets.gen]\nkind = \"bin\"\nmain = \"main.cpp\"\n"},
+            {"tools/gen/main.cpp", "#include <cstdio>\n#include \"shared/value.h\"\n#include \"near/value.h\"\n#include \"support/value.h\"\nint part();\n"
+                                   "int main(int, char** argv) {\n    std::FILE* f = std::fopen(argv[1], \"w\");\n"
+                                   "    std::fprintf(f, \"int generated() { return %d; }\\n\", part() + SHARED + NEAR + SUPPORT);\n    std::fclose(f);\n}\n"},
+            {"tools/gen/part.cpp", "int part() { return 1000; }\n"},
+            {"shared/value.h", "#define SHARED 1\n"}, {"near/value.h", "#define NEAR 10\n"},
+            {"src/support/value.h", "#define SUPPORT 100\n"}, {"src/own.h", "#define OWN 0\n"},
+            {"build.mcpp", runner({}, "gen", "gen")},
+            {"src/main.cpp", "#include <cstdio>\n#include \"own.h\"\nint generated();\nint main() { std::printf(\"ANSWER=%d\\n\", generated() + OWN); }\n"}}};
+        // One link below a directory of headers, one beside the source that reads through it.
+        fs::create_directories(p.at("tools/gen/inc"));
+        fs::create_directory_symlink("../../../shared", p.at("tools/gen/inc/shared"));
+        fs::create_directory_symlink("../../near", p.at("tools/gen/near"));
+        const auto record = s::case_dir() / "record.ndjson";
+        struct Answer { std::string text; bool built = false; };
+        const auto answer = [&] {
+            fs::remove(record);
+            const auto b = p.mcpp({"build"}, {.where = s::home::linked, .env = {{"MCPP_BUILD_RECORD", record.string()}}});
+            expect(fatal(e2e::succeeded(b))) << s::text(b);
+            return Answer{s::last_starting(s::text(p.mcpp({"run"}, home)), "ANSWER="), s::text(b).contains("host tool gen:gen")};
+        };
+        const auto tools = [&] { return s::find_files(s::case_home(s::home::linked) / "build-cache/v1/tool", R"(entry\.json)"); };
+        auto a = answer();
+        expect(a.built && a.text == "ANSWER=1111") << a.text;
+        const auto entry = tools();
+        expect(fatal(entry.size() == 1u));
+        a = answer();
+        expect(!a.built && a.text == "ANSWER=1111") << a.text;
+        // Read by the project and not by the tool, whose directory of headers it is in.
+        p.write("src/own.h", "#define OWN 5\n");
+        a = answer();
+        expect(!a.built) << "a header the tool does not read built it again";
+        expect(eq(a.text, std::string("ANSWER=1116")));
+        expect(tools() == entry) << "the tool is where it was, and what it wrote is current";
+        // Each file it reads, by the way it reads it; the unit that reads none of them is placed.
+        for (const auto& [file, text, want] : std::vector<std::array<std::string, 3>>{
+                 {"src/support/value.h", "#define SUPPORT 200\n", "ANSWER=1216"},
+                 {"shared/value.h", "#define SHARED 2\n", "ANSWER=1217"},
+                 {"near/value.h", "#define NEAR 20\n", "ANSWER=1227"}}) {
+            p.write(file, text);
+            a = answer();
+            expect(a.built) << file << ": the tool was not built again";
+            expect(eq(a.text, want)) << file;
+            for (const auto& l : s::json_lines(s::read_file(record)))
+                if (const auto out = l.value("output", ""); out.ends_with("part.o"))
+                    expect(l.value("served", false)) << file << ": " << out << " was compiled again";
+        }
+        a = answer();
+        expect(!a.built && a.text == "ANSWER=1227") << a.text;
+        // From the store alone, which a project without its `target/` asks.
+        p.remove("target");
+        a = answer();
+        expect(!a.built && a.text == "ANSWER=1227") << a.text;
+    };
+
     "a new source outside src is compiled by the next build"_test = [] {
         // The record of the last build was replayed: its check walked `src/` alone, whatever the
         // manifest selects, and a file that is new has no edge in the graph (mcpp#1169).

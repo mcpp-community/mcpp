@@ -21,6 +21,22 @@
 - `mcpp info mcpplibs.mtest --agent-skill-doc` prints the sheet where the program `xim:mtest` of the same version is
   installed. A package of the default namespace was looked for by its short name, so the program's directory was taken
   for the library's, and the command said that the payload was incomplete. Builds were not affected.
+- A `path` host tool is built again when a file its build read changes, wherever the file lies: one behind a link below a
+  directory of headers left the tool as it was, and removing `target/` did not help. An entry of the tool store states
+  what its build read, and serves while that holds; the entries of an earlier mcpp are built again once. A `path`
+  library whose compile read a file its key does not name is not kept for other projects (SPEC-001 §10.4; mcpp#1174).
+- The unit cache serves a home whose `registry` is a link. The compiler's path had the link followed and the store's had
+  not, so no compile was kept, and nothing said so (mcpp#1174).
+
+### Performance
+
+- A plan costs less in a home that has been used for a while. It parsed the home's `.xlings.json`, which grows with every
+  version installed, up to five times, and does so up to three times now. In a home of 2,778 versions a project of one
+  file builds in 190 ms after an edit, where it took 220 ms (mcpp#1174).
+- `mcpp build --release` with nothing to do ends as fast as `mcpp build`: a command that names a profile planned from the
+  start, whatever was recorded. `mcpp run --release` and `mcpp test --profile <name>` do the same (mcpp#1174).
+- An edit of a header a `path` host tool does not read no longer builds the tool, nor runs the actions that run it. An
+  edit of one it reads compiles the units that read it; every unit was compiled again (mcpp#1174).
 
 ## [2026.12.29.1] - 2026-12-29
 

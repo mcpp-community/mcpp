@@ -177,10 +177,13 @@ main = "src/main.cpp"
         expect(fatal(s::lacks(b1, "\x1b"))) << "R1: the log holds an escape sequence";
 
         expect(fatal(s::has_line(b1, R"(^ *build\.mcpp cli +ran [0-9])"))) << "R2: the program's line does not state that it ran\n" << b1;
-        r = root.mcpp_in("ws", {"build", "--workspace", "--profile", "dev"});
+        // Newer manifests are what asks for a plan again: a build with nothing to do is replayed, whatever profile it names.
+        s::touch(root.at("ws/cli/mcpp.toml"));
+        r = root.mcpp_in("ws", {"build", "--workspace"});
         expect(fatal(e2e::succeeded(r))) << "the planned rebuild failed\n" << s::text(r);
         expect(fatal(s::lacks(s::text(r), "build.mcpp"))) << "R2: a reused program has a line without --verbose\n" << s::text(r);
-        r = root.mcpp_in("ws", {"build", "--workspace", "--profile", "dev", "-v"});
+        s::touch(root.at("ws/cli/mcpp.toml"));
+        r = root.mcpp_in("ws", {"build", "--workspace", "-v"});
         expect(fatal(e2e::succeeded(r))) << "the verbose rebuild failed\n" << s::text(r);
         expect(fatal(s::has_line(s::text(r), R"(^ *build\.mcpp cli +cached)"))) << "R2: --verbose does not state the reused program\n" << s::text(r);
 

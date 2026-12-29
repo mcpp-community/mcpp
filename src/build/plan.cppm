@@ -2453,8 +2453,16 @@ trim_map(const std::vector<mcpp::modgraph::PackageRoot>& packages,
          const std::filesystem::path& outputDir,
          const std::vector<std::filesystem::path>& storeRoots,
          const std::vector<char>& keep) {
+    // A store is renamed under the spelling it was given: the second one of a store behind a link is what a path is
+    // compared with, and the graph does not name a home by where its link leads (SPEC-020 §2).
+    std::vector<std::filesystem::path> given;
+    std::set<std::filesystem::path> led;
+    for (auto const& store : storeRoots) {
+        if (!led.contains(store)) given.push_back(store);
+        if (auto real = mcpp::libs::path_identity::resolved(store); real != store) led.insert(std::move(real));
+    }
     std::vector<std::pair<std::filesystem::path, std::string>> out;
-    for (auto& r : mcpp::build::roots::of_build(packages, tc, outputDir, storeRoots, keep))
+    for (auto& r : mcpp::build::roots::of_build(packages, tc, outputDir, given, keep))
         out.emplace_back(std::move(r.path), std::move(r.name));
     std::ranges::stable_sort(out, {}, [](auto const& e) { return e.first.native().size(); });
     return out;

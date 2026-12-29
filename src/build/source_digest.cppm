@@ -29,6 +29,18 @@
 // headers this walk does not reach, outside the root or in another package's
 // directory, is read with the tree (mcpp#1169).
 //
+// A LINK TO A DIRECTORY is followed below a directory of headers, where a
+// compiler follows it, and nowhere else: a package's directory may hold a link
+// to anything, a data set or another disk among it. What a compile reads
+// through any other link is not of the digest; the record of what a build read
+// names it (the tool store's `Inputs`, a build program's `reads`).
+//
+// TWO NAMES FOR ONE TREE. `content` is every file with its bytes. `shape` is
+// every file's name, and the bytes of each but the C and C++ sources and
+// headers: such a file changes a build only through a compile that read it,
+// which the compile's record names, and any other file may be read by any step.
+// Equal shapes with equal reads are one build (mcpp#1174).
+//
 // ONE IDENTITY FOR A TREE WITHOUT A VERSION (mcpp#974). The build programs'
 // identity, the tool store's key and the dependency cache's key all name a
 // `path` package by this digest: a content, not a time, so an edit and its
@@ -43,6 +55,7 @@ export module mcpp.build.source_digest;
 
 import std;
 import mcpp.manifest;
+import mcpp.source_kind;
 
 export namespace mcpp::build {
 
@@ -60,20 +73,28 @@ std::vector<std::filesystem::path> named_header_directories(const std::filesyste
 std::vector<std::filesystem::path> named_paths(const std::filesystem::path& root,
                                                const mcpp::manifest::Manifest& manifest);
 
+struct TreeDigest {
+    std::string content, shape;
+};
+
 // The digest of the tree below `root`, and of the files and directories `named`
 // that the tree does not hold. `statCache` is where the previous walk's
 // `(path, size, mtime, hash)` rows are kept; it is read when present and
 // rewritten when anything moved. An unreadable cache is a cold walk.
-std::string source_tree_digest(const std::filesystem::path& root,
-                               const std::filesystem::path& statCache,
-                               std::span<const std::filesystem::path> named = {});
+// `extensions` is the package's own table, by which `shape` tells its sources.
+TreeDigest source_tree_digest(const std::filesystem::path& root,
+                              const std::filesystem::path& statCache,
+                              std::span<const std::filesystem::path> named = {},
+                              const mcpp::ExtensionTable& extensions = mcpp::extension_table_for({}));
 
 } // namespace mcpp::build
 
 module :private;
 
+import mcpp.libs.path_identity;
 import mcpp.toolchain.fingerprint;   // hash_file / hash_string
 import mcpp.modgraph.scanner;        // select_sources, expand_dir_glob
+import mcpplibs.os.fs;
 
 namespace mcpp::build {
 
@@ -116,6 +137,17 @@ std::map<std::string, Row> read_cache(const fs::path& file) {
     return rows;
 }
 
+// Whether the link to a directory `link` names one the walk that began at
+// `start` is in: following it would walk that directory again, without end.
+bool leads_back(const fs::path& link, const fs::path& start) {
+    const auto to = mcpp::libs::path_identity::object(link);
+    if (!to) return true;
+    for (auto at = link.parent_path();; at = at.parent_path()) {
+        if (mcpp::libs::path_identity::object(at) == to) return true;
+        if (at == start || at == at.parent_path()) return false;
+    }
+}
+
 }  // namespace
 
 std::vector<fs::path> named_sources(const fs::path& root, const mcpp::manifest::Manifest& m) {
@@ -154,12 +186,12 @@ std::vector<fs::path> named_paths(const fs::path& root, const mcpp::manifest::Ma
     return out;
 }
 
-std::string source_tree_digest(const fs::path& root, const fs::path& statCache,
-                               std::span<const fs::path> named) {
+TreeDigest source_tree_digest(const fs::path& root, const fs::path& statCache, std::span<const fs::path> named,
+                              const mcpp::ExtensionTable& extensions) {
     const auto previous = read_cache(statCache);
     const auto base = root.lexically_normal();
     std::map<std::string, Row> now;
-    std::set<fs::path> entered;
+    std::set<fs::path> entered, links;   // the directories walked; the links to one that were not followed
     bool moved = false;
     std::error_code ec;
 
@@ -182,35 +214,51 @@ std::string source_tree_digest(const fs::path& root, const fs::path& statCache,
         }
         now.emplace(rel, std::move(r));
     };
-    const auto walk = [&](const fs::path& directory) {
+    const auto walk = [&](const fs::path& directory, bool follow) {
         entered.insert(directory.lexically_normal());
-        fs::recursive_directory_iterator it(directory, fs::directory_options::skip_permission_denied, ec);
+        auto options = fs::directory_options::skip_permission_denied;
+        if (follow) options |= fs::directory_options::follow_directory_symlink;
+        fs::recursive_directory_iterator it(directory, options, ec);
         for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
             std::error_code tec;
             if (it->is_directory(tec)) {
                 const auto name = utf8(it->path().filename());
+                const bool link = it->symlink_status(tec).type() != fs::file_type::directory;
                 if (name == "target" || name == ".git" || name == ".mcpp"
-                    || fs::exists(it->path() / "mcpp.toml", tec))
+                    || fs::exists(it->path() / "mcpp.toml", tec) || (link && follow && leads_back(it->path(), directory)))
                     it.disable_recursion_pending();
-                else
+                else if (link && !follow) {
+                    it.disable_recursion_pending();
+                    links.insert(it->path().lexically_normal());
+                } else
                     entered.insert(it->path().lexically_normal());
                 continue;
             }
             if (it->is_regular_file(tec) && it->path().filename() != "compile_commands.json") read(*it);
         }
     };
-    walk(root);
+    walk(root, /*follow=*/false);
     for (auto const& path : named) {
         std::error_code tec;
         const fs::directory_entry entry(path, tec);
         if (entry.is_regular_file(tec)) read(entry);
-        else if (entry.is_directory(tec) && !entered.contains(path.lexically_normal())) walk(path);
+        if (!entry.is_directory(tec)) continue;
+        const auto directory = path.lexically_normal();
+        if (!entered.contains(directory)) { walk(directory, /*follow=*/true); continue; }
+        const auto below = links;   // `walk` adds none, and takes none
+        for (auto const& link : below)
+            if (!entered.contains(link) && mcpplibs::os::fs::within(link, directory) && !leads_back(link, directory))
+                walk(link, /*follow=*/true);
     }
     if (now.size() != previous.size()) moved = true;
 
-    std::string text;
-    for (auto const& [rel, r] : now) text += std::format("{}\t{}\n", rel, r.hash);
-    const auto digest = mcpp::toolchain::hash_string(text);
+    std::string content, shape;
+    for (auto const& [rel, r] : now) {
+        content += std::format("{}\t{}\n", rel, r.hash);
+        const bool compiled = mcpp::affects_graph_shape(mcpp::classify(mcpplibs::os::fs::from_utf8(rel), extensions));
+        shape += std::format("{}\t{}\n", rel, compiled ? std::string_view{} : std::string_view(r.hash));
+    }
+    const TreeDigest digest{mcpp::toolchain::hash_string(content), mcpp::toolchain::hash_string(shape)};
 
     // The rows a later walk may trust: those settled before this one.
     const auto settled = static_cast<long long>(

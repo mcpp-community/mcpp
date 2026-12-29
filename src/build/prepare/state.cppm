@@ -51,6 +51,8 @@ import mcpp.build.linkage_form;   // #519 — which form each dependency takes
 import mcpp.build.plan;
 import mcpp.build.flags;          // compute_flags — the per-role contracts (#418)
 import mcpp.build.graph_shape;  // #407: the graph says which mode wrote it
+import mcpp.build.source_digest;   // TreeDigest
+import mcpp.build.tool_store;      // Key, Inputs
 import mcpp.build.build_program;
 import mcpp.build.directives;   // directive table: mark / fold_private_tail
 import mcpp.build.dep_graph;    // queries over the resolved edge graph
@@ -910,8 +912,8 @@ struct PrepareState {
     std::vector<std::unique_ptr<mcpp::manifest::Manifest>> dep_manifests;
     std::vector<DepCacheIdentity> dep_cache_identities;
     // The content digest of each tree that can change in place, once per
-    // preparation (`tree_content_digest`, mcpp#974).
-    std::map<std::string, std::string> treeDigests;
+    // preparation (`tree_digest`, mcpp#974).
+    std::map<std::string, TreeDigest> treeDigests;
     std::map<std::string, GitLockIdentity> root_git_lock_identities;
     // Git dependencies reached through another package, by qualified
     // identity; written to mcpp.lock beside the root's and read back as their
@@ -1030,6 +1032,9 @@ struct PrepareState {
     // package's, a host tool's), so that a build that replays the graph without
     // planning still counts as their use (design 2026-10-31 §4.6).
     std::set<std::string> usedCacheRecords;
+    // The files the builds of the `path` packages' host tools read, whichever build
+    // that was (UTF-8, absolute): an edit of one plans again (mcpp#1174).
+    std::set<std::string> toolReads;
     std::function<void(mcpp::build::BuildProgramEnv&, const mcpp::manifest::Manifest&,
                         std::size_t)> fillXpkgDirs;
     std::function<void(mcpp::build::BuildProgramEnv&, std::size_t,
@@ -1448,11 +1453,11 @@ void name_store_payloads(PrepareState& state);
 std::optional<std::string> payload_replaced(const PrepareState& state, std::string_view record);
 // That record, `was` with what this build read.
 std::string payloads_text(const PrepareState& state, std::string_view was);
-// The content digest of a tree that can change in place, once per tree in a
+// The digest of a tree that can change in place, once per tree in a
 // preparation; the stat rows that spare reading unchanged files are kept under
 // the home, shared by every project that reaches the tree.
-std::string tree_content_digest(PrepareState& state, const std::filesystem::path& root,
-                                const mcpp::manifest::Manifest& manifest);
+const TreeDigest& tree_digest(PrepareState& state, const std::filesystem::path& root,
+                              const mcpp::manifest::Manifest& manifest);
 // Where those stat rows are kept for `root`.
 std::filesystem::path tree_digest_rows(const std::filesystem::path& root);
 // Where the build program of package `i` keeps its files: its cache, its
@@ -1723,6 +1728,20 @@ std::vector<std::filesystem::path> stated_tool_dirs(PrepareState& state,
 // The tree a `path` tool package is read from, a user of its store entry
 // (mcpp#1025); empty for any other package.
 std::filesystem::path tool_source_tree(const PrepareState& state, std::size_t depIdx);
+// The packages a host tool is built from: how its key names them, and the ones
+// whose trees can change in place, the tool's own among them.
+struct ToolClosure {
+    std::vector<std::string> keys;
+    std::vector<std::pair<std::filesystem::path, mcpp::manifest::Manifest>> trees;
+    std::string shape;   // of the trees
+};
+ToolClosure tool_closure(PrepareState& state, const std::filesystem::path& root,
+                         const mcpp::manifest::Manifest& manifest);
+std::optional<mcpp::build::tool_store::Inputs>
+tool_inputs(PrepareState& state, const mcpp::build::BuildPlan& plan, const ToolClosure& closure,
+            const std::filesystem::path& tree, const std::filesystem::path& scratch);
+// The files the tool of `entry` was built from, for the check of the graph planned over it.
+void note_tool_reads(PrepareState& state, const std::filesystem::path& entry, const std::filesystem::path& tree);
 // The shared objects of the graph a tool sub-build's `goal` loads, relative to
 // its output directory: published beside the tool (mcpp#535).
 std::vector<std::filesystem::path> tool_shared_objects(const mcpp::build::BuildPlan& plan,

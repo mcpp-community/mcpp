@@ -37,3 +37,15 @@ UTest a_string_is_escaped_as_the_library_writes_it{"JsonFields/AStringIsEscapedA
     expect(fatal(back.is_string()));
     expect(eq(back.get<std::string>(), std::string("a\xef\xbf\xbd" "b")));
 }};
+
+UTest a_string_at_a_path_is_read_no_further_than_it{"JsonFields/AStringAtAPathIsReadNoFurtherThanIt", [] {
+    // What follows the answer is no JSON: reading on would meet it.
+    expect(eq(jf::text_at(R"({"a": {"glibc": "no"}, "b": [{"runtime": {"glibc": "no"}}], "runtime": {"x": 1, "glibc": "2.44"}, !!)", {"runtime", "glibc"}),
+              std::string("2.44")));
+    expect(eq(jf::text_at(R"({"mirror": "CN", !!)", {"mirror"}), std::string("CN")));
+    // Where the path ends without a string, it is not read on either.
+    for (const std::string_view text : {R"({"runtime": {"musl": "1.2"}, "runtime": {"glibc": "2.44"}})", R"({"runtime": "glibc", "x": {"glibc": "2.44"}})",
+                                        R"({"runtime": ["glibc", {"glibc": "2.44"}]})", R"({"runtime": {"glibc": {"glibc": "2.44"}}})",
+                                        R"({"runtime": {"glibc": 2}})", R"([{"runtime": {"glibc": "2.44"}}])", R"("glibc")", "{", ""})
+        expect(eq(jf::text_at(text, {"runtime", "glibc"}), std::string{})) << text;
+}};

@@ -2248,7 +2248,10 @@ package by its `name@version`, a `git` dependency by its resolved commit, and a
 relative path and content below the dependency's root, except `target/`,
 `.git/`, `.mcpp/`, `compile_commands.json` and a subdirectory with its own
 `mcpp.toml`. The sources and the header directories the dependency's manifest
-names are covered wherever they lie, `../shared/*.cpp` as well *(2026.12.29.1+)*.
+names are covered wherever they lie, `../shared/*.cpp` as well *(2026.12.29.1+)*,
+and a link to a directory below one of those header directories is followed
+*(2026.12.29.2+)*. A link elsewhere in the package is not: when a compile read a
+file no name covers, the entry is not written, and `-v` names the file.
 Two projects that reach one library through `path`, a clean build,
 and a CI run that restores `$MCPP_HOME/build-cache` reuse one entry while the
 library's sources are the same, wherever its tree is checked out; an edit is a
