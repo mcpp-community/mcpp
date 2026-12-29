@@ -51,10 +51,18 @@ int main(int argc, char* argv[]) {
     } catch (const std::system_error& e) {
         // A print to a standard output whose reader is gone: mcpp ends as the
         // system ends such a program, in the order an interrupt does (design
-        // 2026-10-26 §25.5). Where the system has no such ending, mcpp goes on.
-        if (e.code() == std::errc::broken_pipe) mcpp::run::end_for_closed_output();
-        mcpp::ui::error(std::format("internal: unhandled exception: {}", e.what()));
-        rc = 70;
+        // 2026-10-26 §25.5). libc++ throws `ferror`'s value as the code, so the
+        // stream is asked (the release form said "internal: unhandled exception"
+        // of `mcpp cache list | head`). Where the system has no such ending, the
+        // command says why it ends: it is no defect of mcpp.
+        if (e.code() == std::errc::broken_pipe || mcpp::ui::output_closed()) {
+            mcpp::run::end_for_closed_output();
+            mcpp::ui::error("the reader of mcpp's standard output has ended");
+            rc = 1;
+        } else {
+            mcpp::ui::error(std::format("internal: unhandled exception: {}", e.what()));
+            rc = 70;
+        }
     } catch (const std::exception& e) {
         // Last-resort boundary: without it an escaped exception is
         // std::terminate — on Windows a silent 0xC0000409 that git-bash

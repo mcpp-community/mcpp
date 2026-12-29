@@ -790,11 +790,13 @@ bool output_closed() {
         && libc::errno() == static_cast<int>(std::errc::broken_pipe))
         return true;
     if (!std::ferror(libc::stdout())) return false;
-    // An earlier write failed and its reason is gone with its errno. A write
-    // to a pipe is refused only when the pipe has no reader, so a standard
-    // output that is a pipe and has refused a write has lost its reader.
-    std::error_code ec;
-    return std::filesystem::status("/dev/stdout", ec).type() == std::filesystem::file_type::fifo;
+    // An earlier write failed and its reason is gone with its errno, so the
+    // stream is asked again, with the end of a line. The kind of `/dev/stdout`
+    // does not tell: it is not this program's output in an ok image.
+    std::clearerr(libc::stdout());
+    libc::errno() = 0;
+    return (std::fputs("\n", libc::stdout()) == std::char_traits<char>::eof() || std::fflush(libc::stdout()) != 0)
+        && libc::errno() == static_cast<int>(std::errc::broken_pipe);
 }
 
 void set_line_buffered() {

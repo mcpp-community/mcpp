@@ -88,6 +88,20 @@ got=$(env -u MCPP_HOME "$prefix/bin/mcpp$exe" --version)
 # Read whole, not through a reader that stops early: a closed pipe ends the writer.
 env -u MCPP_HOME "$prefix/bin/mcpp$exe" self env > "$work/self-env.txt"
 home=$(awk -F'= *' '/^ *MCPP_HOME/ {print $2; exit}' "$work/self-env.txt")
+if [[ "$os" != windows ]]; then
+  # And it ends it as the system ends a program (141 to a shell), with nothing to say: the image of
+  # 2026.12.29.1 answered `mcpp cache list | head` with an internal error, 70.
+  mkfifo "$work/reader"
+  true < "$work/reader" & reader=$!
+  exec 3> "$work/reader"
+  wait "$reader"
+  code=0
+  env -u MCPP_HOME "$prefix/bin/mcpp$exe" cache list >&3 2> "$work/reader.err" || code=$?
+  exec 3>&-
+  [[ "$code" == 141 && ! -s "$work/reader.err" ]] \
+    || { cat "$work/reader.err"; fail "a command whose reader is gone ended with $code, not 141"; }
+  echo "candidate: a command ends quietly when its reader is gone"
+fi
 [[ -d "$home" ]] || fail "self env names no home: '$home'"
 [[ "$(cd "$home" && pwd -P)" == "$(cd "$prefix" && pwd -P)" ]] || fail "the home is $home, not the unpacked tree $prefix"
 if [[ $builds == 0 ]]; then

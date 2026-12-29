@@ -811,6 +811,8 @@ void end_for_closed_output() {
     if (os::host() == os::platform::windows) return;   // the write is refused and mcpp goes on
     finish();
     os::interrupt::end_as_output_closed();
+    // An ok image has no signal to end by. The starter reads the same number: 128 + SIGPIPE.
+    std::_Exit(141);
 }
 
 // ─── Starting a program ──────────────────────────────────────────────────
