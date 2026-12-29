@@ -1233,14 +1233,15 @@ bool writes_state(std::string_view capability) {
 static bool runtime_in_force(const Env& env, std::string_view runtimeId) {
     const auto read = [&](std::string_view name) {
         std::ifstream in(env.home / name, std::ios::binary);
-        return nlohmann::json::parse(std::string{std::istreambuf_iterator<char>(in), {}}, nullptr, false);
+        return std::string{std::istreambuf_iterator<char>(in), {}};
     };
     const auto at = runtimeId.find('@');
     if (at == std::string_view::npos) return false;
-    const auto home = read(".xlings.json"), reached = read("abi.json");
-    const auto pinned = mcpp::libs::json_fields::text(home.is_object() ? home.value("runtime", nlohmann::json{}) : home,
-                                                      std::string(runtimeId.substr(0, at)));
-    if (pinned != runtimeId.substr(at + 1) || !reached.is_object()) return false;
+    // The home's file holds a record of every version installed, megabytes after a year, and this is asked by every plan.
+    if (mcpp::libs::json_fields::text_at(read(".xlings.json"), {"runtime", runtimeId.substr(0, at)}) != runtimeId.substr(at + 1))
+        return false;
+    const auto reached = nlohmann::json::parse(read("abi.json"), nullptr, false);
+    if (!reached.is_object()) return false;
     const auto families = reached.value("families", nlohmann::json::object());
     for (auto family = families.begin(); family != families.end(); ++family) {
         if (mcpp::libs::json_fields::text(*family, "libc") != runtimeId) continue;
@@ -1475,7 +1476,7 @@ call(const Env& env, std::string_view capability,
         auto tail = stderr_error_tail(ran.error_output);
         result.stderrTail.insert(result.stderrTail.end(), tail.begin(), tail.end());
         if (auto missed = not_found_record(result.dataEvents);
-            missed && (!result.error || result.error->code == "E_INTERNAL"))
+            missed && (!result.error || std::ranges::contains(kRefusedErrors, result.error->code)))
             result.error = ErrorEvent{"E_NOT_FOUND", *missed, {}, false};
         if (auto declared = declaration_record(result.dataEvents)) result.error = std::move(*declared);
     }

@@ -677,7 +677,8 @@ member that several members use is compiled once.
   copy (when `[build] compile_commands` names one) once, as the union of their
   databases (2026.9.29.5+).
 - **No-op builds.** A command repeated with nothing changed is answered by one
-  check per configuration, without planning.
+  check per configuration, without planning, also when it names a profile
+  (`--release`, `--profile <name>`; 2026.12.29.2+).
 - **Module names.** A module name is unique within one program, not within one
   graph (2026.9.30.2+). Two members that share no program may each provide a
   module of the same name, and one `--workspace` command builds both; a member

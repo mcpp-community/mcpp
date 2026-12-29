@@ -5,10 +5,10 @@
 | **规范编号** | SPEC-004 |
 | **标题** | `mcpp.toml` 的平面划分、条件化形状、解析轴与命名规约 |
 | **状态** | **草案(Draft)** |
-| **版本** | 1.48 |
-| **最后修改** | 2026-12-28 |
+| **版本** | 1.49 |
+| **最后修改** | 2026-12-29 |
 | **最低实现版本** | 条件化形状:mcpp **2026.8.29.1**(`[target.<selector>.build-dependencies]` 起齐备);目标轴:mcpp **2026.9.6.4** |
-| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38 至 v1.40 条款 mcpp >= 2026.12.22.1;v1.41 条款 mcpp >= 2026.12.22.3;v1.42 条款 mcpp >= 2026.12.24.1;v1.43 条款 mcpp >= 2026.12.26.1;v1.45 条款 mcpp >= 2026.12.29.1;v1.46 至 v1.48 条款 mcpp >= 2026.12.29.1 |
+| **对应实现** | 索引中的累积版本;§8.2 与 §9 第 15、17、18 条 mcpp >= 2026.12.9.1;§8.3 与 §12 第 3 条 mcpp >= 2026.12.18.1;v1.36 条款 mcpp >= 2026.12.20.1;v1.38 至 v1.40 条款 mcpp >= 2026.12.22.1;v1.41 条款 mcpp >= 2026.12.22.3;v1.42 条款 mcpp >= 2026.12.24.1;v1.43 条款 mcpp >= 2026.12.26.1;v1.45 条款 mcpp >= 2026.12.29.1;v1.46 至 v1.48 条款 mcpp >= 2026.12.29.1;v1.49 条款 mcpp >= 2026.12.29.2 |
 | **作者/维护** | mcpp-community |
 | **相关设计文档** | `.agents/docs/2026-09-07-mcpp-toml-unified-semantics-design.md`<br>`.agents/docs/2026-06-04-manifest-schema-ownership.md`<br>`.agents/docs/2026-09-03-xlings-workspace-as-the-one-table.md`<br>`.agents/docs/2026-09-25-issue-690-workspace-build-inheritance-consistency.md`<br>`.agents/docs/2026-09-27-eight-reports-by-home-and-one-optimisation-plan.md`<br>`.agents/docs/2026-10-05-std-module-pair-msvc-lto-and-export-discovery-design.md`<br>`.agents/docs/2026-10-06-windows-x86-arch-vocabulary-and-rc-follow-ups-design.md`<br>`.agents/docs/2026-10-10-one-source-one-meaning-design.md`<br>`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`<br>`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`<br>`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md`(§24)<br>`.agents/docs/2026-12-06-cli-surface-people-and-agents-design.md`(§4.6、§4.8)<br>`.agents/docs/2026-12-08-package-identity-defines-and-program-env-design.md`(§8.2、§9 第 18 条) |
 | **相关使用文档** | [docs/04 —— mcpp.toml 字段参考](../04-mcpp-toml.md) |
@@ -938,7 +938,8 @@ mcpp 2026.10.10.1,#785、#786;第 14 至 16 条与第 13 条的依赖位置为 m
   传给子构建,并写入工具库的键,因此键与产物不会不一致。
 - 工具库键中的源树摘要不包含带有自己 `mcpp.toml` 的子目录:工作空间根作为工具包时,其成员
   的改动不使工具重建。工具包的清单写明的源文件与头文件目录属于它,位于其目录之外时同样使工具重建
-  (SPEC-001 §10.4 第 1 条)。
+  (SPEC-001 §10.4 第 1 条)。条目陈述构建所读的文件,工具在所读内容改变时重建,在其他源文件与头文件改变时
+  不重建(SPEC-001 §10.4 第 11 条,mcpp >= 2026.12.29.2)。
 
 **状态:已实现**(mcpp#355;工具链的决定与源树摘要自 mcpp 2026.9.27.1,mcpp#710、#705)。
 
@@ -1315,4 +1316,5 @@ mcpp 2026.12.29.1,mcpp#1157;此前 `mcpp test` 编译包列出的全部受特性
 | 1.45 | 2026-12-28 | mcpp 2026.12.29.1:§9 第 17 条:选择的计划有自己的终点,没有构建记录写明且窗口内未被使用的计划被删除;计划写明它使用的包实例,保留的计划写明的实例不论窗口都保留;清理时排他持有构建目录锁(mcpp#1159)。 |
 | 1.46 | 2026-12-28 | mcpp 2026.12.29.1:§19 第 5、6 条:特性的源文件在 `mcpp build` 与 `mcpp test` 中同样只在特性激活时编译,包提供的 `main` 只链接到没有自己的 `main` 的测试;特性的集合按名字排序(mcpp#1157)。 |
 | 1.47 | 2026-12-28 | mcpp 2026.12.29.1:§9 第 25 条:层的头文件目录按层由上至下排列,与依赖边的次序无关。 |
+| 1.49 | 2026-12-29 | mcpp 2026.12.29.2:§10.1 宿主工具在构建所读的内容改变时重建,在其他源文件与头文件改变时不重建(mcpp#1174)。 |
 | 1.48 | 2026-12-28 | mcpp 2026.12.29.1(设计 2026-12-28 §2、§4):§9 第 26 条产物的路径由目标与 profile 的名字决定,引擎的目录移到 `target/.build/`;第 27 条 `[build] reproducibility` 的三级;第 28 条构建缓存中相同的内容只存一份,`[cache] max_size` 缺省 50 GiB(mcpp#1156、#1163、#1153)。 |

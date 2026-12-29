@@ -45,6 +45,7 @@ export module mcpp.build.tool_store;
 
 import std;
 import nlohmann.json;
+import mcpp.build.unit_cache;   // Stamp
 import mcpp.libs.entry_payloads;
 import mcpp.manifest;
 
@@ -94,6 +95,9 @@ struct Key {
     // but a PATH dependency can, and then a change two levels down leaves the
     // tool's direct list untouched.
     std::vector<std::string> upstreamKeys;
+    // Empty, but for an entry whose key another one of other inputs holds already: the
+    // digest of what its build read (`Inputs`).
+    std::string observed;
     // Beside the key, not in it (mcpp.libs.entry_payloads): the tool package's
     // payload, where it was packaged again under its version (mcpp#1140).
     mcpp::libs::entry_payloads::Payloads payloads;
@@ -110,7 +114,59 @@ nlohmann::json to_json(const Key& k);
 // <cacheRoot>/tool/<index>/<pkg>@<ver>/<keyHex>/
 std::filesystem::path entry_dir(const std::filesystem::path& cacheRoot, const Key& k);
 
+// WHAT THE TOOL OF A `path` PACKAGE WAS BUILT FROM, beside its key (mcpp#1174).
+//
+// The key names the package's tree by content, which is known before a build
+// and is not what the build reads: more, since an edit of a header no unit of
+// the tool includes is another tree, and less, since a unit may include a file
+// the tree does not hold. What the compiles read is known once they ran, and
+// the entry states it, as the unit cache's manifests and a build program's
+// record do. A tool is served from an entry whose files hold what they held;
+// and the entry of an earlier content of the tree serves the present one when
+// the trees have one shape (mcpp.build.source_digest) and those files hold.
+struct Inputs {
+    // A file, and its content. In a tree of the tool's packages, or in a
+    // directory their manifests name: relative to the tool's package, so that
+    // another checkout compares its own.
+    struct Read {
+        std::string file;   // UTF-8, `/` separators
+        mcpp::build::unit_cache::Stamp stamp;
+    };
+    // Every step of the build was a compile or a link and stated what it read.
+    // A build program, an action or a resource script reads what no record
+    // names, so the entry of such a build serves its own tree alone.
+    bool              whole = false;
+    std::string       shape;    // of the trees of the tool's packages
+    std::vector<Read> reads;
+};
+
+// Written before `write_entry`; an entry of a path package without them (an
+// engine before 2026.12.29.2 wrote it) is built again.
+void state_inputs(const std::filesystem::path& entryDir, const Inputs& inputs);
+std::optional<Inputs> stated_inputs(const std::filesystem::path& entryDir);
+// Whether every file read holds the content it held, `tree` being the tool's package here.
+bool hold(const Inputs& inputs, const std::filesystem::path& tree);
+// The files read, absolute.
+std::vector<std::filesystem::path> files_of(const Inputs& inputs, const std::filesystem::path& tree);
+// The digest of what was read, for `Key::observed`.
+std::string digest_of(const Inputs& inputs);
+
+// The key of `k` with each path package named without its content: the same for
+// every content of the trees.
+Key without_contents(Key k);
+
+// An entry that serves `k`, the tool's package being at `tree` with the shape
+// `shape`: `k`'s own directory, else one of an earlier content of the trees
+// (the one `tree` uses, where several serve). nullopt: the tool is built.
+std::optional<std::filesystem::path>
+find_entry(const std::filesystem::path& cacheRoot, const Key& k, std::string_view shape,
+           const std::filesystem::path& tree, std::string_view exeSuffix);
+
 // <cacheRoot>/tool/.build/<16 hex>/ -- where one consumer builds one entry.
+//
+// NAMED WITHOUT THE CONTENT OF THE TREES (`without_contents`): the units of a
+// tool are compiled in one directory whatever was edited, and the unit cache,
+// whose key holds that directory, places those that read none of the edit.
 //
 // A SIBLING OF THE ENTRIES, NOT A CHILD OF ONE. The sub-build's own layout
 // (`target/<triple>/<fingerprint>/obj/...`) is appended to this path, and the
@@ -197,6 +253,7 @@ import mcpp.invocation;
 import mcpp.libs.entry_sizes;
 import mcpp.libs.entry_users;
 import mcpp.toolchain.fingerprint;
+import mcpplibs.os.fs;
 
 namespace mcpp::build::tool_store {
 
@@ -231,6 +288,7 @@ nlohmann::json to_json(const Key& k) {
     j["profile"]           = k.profile;
     j["features"]          = k.features;
     j["upstream_keys"]     = k.upstreamKeys;
+    if (!k.observed.empty()) j["observed"] = k.observed;
     return j;
 }
 
@@ -270,28 +328,159 @@ void record_shared_objects(const fs::path& entryDir, const std::vector<std::stri
     for (auto const& n : names) os << n << '\n';
 }
 
-bool entry_valid(const fs::path& entryDir, const Key& k,
-                 std::string_view toolName, std::string_view exeSuffix) {
+namespace {
+
+// The record of an entry whose programs are there and undamaged, made against the payloads there
+// are now; a value that is no object otherwise.
+nlohmann::json sound_record(const fs::path& entryDir, const Key& k,
+                            std::string_view toolName, std::string_view exeSuffix) {
     // Each program and shared object there, and of the size it was published with: a machine that
     // stopped then leaves an empty file under its name (mcpp#1132).
     std::vector<std::string> programs{std::format("bin/{}{}", toolName, exeSuffix)};
     if (std::ifstream so(entryDir / "shared-objects"); so)
         for (std::string name; std::getline(so, name);)
             if (!name.empty()) programs.push_back("bin/" + name);
-    if (!mcpp::libs::entry_sizes::damaged(entryDir, programs).empty()) return false;
-    if (!mcpp::libs::entry_payloads::made_against(entryDir, entryDir / programs.front(), k.payloads)) return false;
+    if (!mcpp::libs::entry_sizes::damaged(entryDir, programs).empty()) return {};
+    if (!mcpp::libs::entry_payloads::made_against(entryDir, entryDir / programs.front(), k.payloads)) return {};
     std::ifstream is(entryDir / "entry.json");
-    if (!is) return false;
-    try {
-        nlohmann::json recorded;
-        is >> recorded;
-        // Field-by-field, not hash-vs-hash: a directory named by a hash proves
-        // only that someone once computed that hash. This is the same rule
-        // bmi_cache follows and for the same reason.
-        return recorded == to_json(k);
-    } catch (...) {
-        return false;
+    return is ? nlohmann::json::parse(is, nullptr, false) : nlohmann::json{};
+}
+
+// `<version>+path.<digest>`, the digest dropped.
+std::string without_content(std::string version) {
+    constexpr std::string_view kPath = "+path.";
+    if (const auto at = version.find(kPath); at != std::string::npos) version.resize(at + kPath.size());
+    return version;
+}
+
+// A record without what names the contents of trees, to be compared with another's.
+nlohmann::json without_contents(nlohmann::json record) {
+    if (!record.is_object() || !record.value("version", nlohmann::json{}).is_string()
+        || !record.value("upstream_keys", nlohmann::json{}).is_array())
+        return {};
+    record["version"] = without_content(record["version"].get<std::string>());
+    for (auto& up : record["upstream_keys"])
+        if (up.is_string()) up = without_content(up.get<std::string>());
+    record.erase("observed");
+    return record;
+}
+
+} // namespace
+
+bool entry_valid(const fs::path& entryDir, const Key& k,
+                 std::string_view toolName, std::string_view exeSuffix) {
+    // Field-by-field, not hash-vs-hash: a directory named by a hash proves
+    // only that someone once computed that hash. This is the same rule
+    // bmi_cache follows and for the same reason.
+    return sound_record(entryDir, k, toolName, exeSuffix) == to_json(k);
+}
+
+Key without_contents(Key k) {
+    k.version = without_content(std::move(k.version));
+    for (auto& up : k.upstreamKeys) up = without_content(std::move(up));
+    k.observed.clear();
+    return k;
+}
+
+namespace {
+constexpr std::string_view kInputsFile = "inputs.tsv", kInputsHead = "mcpp-tool-inputs-v1";
+
+fs::path file_at(const std::string& file, const fs::path& tree) {
+    const auto p = mcpplibs::os::fs::from_utf8(file);
+    return p.is_absolute() ? p : (tree / p).lexically_normal();
+}
+}
+
+void state_inputs(const fs::path& entryDir, const Inputs& inputs) {
+    std::error_code ec;
+    fs::create_directories(entryDir, ec);
+    std::ofstream out(entryDir / kInputsFile, std::ios::binary | std::ios::trunc);
+    out << std::format("{}\t{}\t{}\n", kInputsHead, inputs.whole ? "whole" : "part", inputs.shape);
+    for (auto const& r : inputs.reads)
+        out << std::format("{}\t{}\t{}\t{}\n", r.stamp.size, r.stamp.mtime, r.stamp.digest, r.file);
+}
+
+std::optional<Inputs> stated_inputs(const fs::path& entryDir) {
+    std::ifstream in(entryDir / kInputsFile, std::ios::binary);
+    std::string line;
+    const auto fields = [&](std::size_t count) {
+        std::vector<std::string_view> out;
+        std::string_view rest = line;
+        for (; out.size() + 1 < count; ) {
+            const auto tab = rest.find('\t');
+            if (tab == std::string_view::npos) return std::vector<std::string_view>{};
+            out.push_back(rest.substr(0, tab));
+            rest.remove_prefix(tab + 1);
+        }
+        out.push_back(rest);
+        return out;
+    };
+    if (!std::getline(in, line)) return std::nullopt;
+    const auto head = fields(3);
+    if (head.empty() || head[0] != kInputsHead) return std::nullopt;
+    Inputs inputs{.whole = head[1] == "whole", .shape = std::string(head[2])};
+    while (std::getline(in, line)) {
+        const auto row = fields(4);
+        if (row.empty()) return std::nullopt;
+        Inputs::Read r{.file = std::string(row[3]), .stamp = {.digest = std::string(row[2])}};
+        std::from_chars(row[0].data(), row[0].data() + row[0].size(), r.stamp.size);
+        std::from_chars(row[1].data(), row[1].data() + row[1].size(), r.stamp.mtime);
+        inputs.reads.push_back(std::move(r));
     }
+    return inputs;
+}
+
+bool hold(const Inputs& inputs, const fs::path& tree) {
+    return std::ranges::all_of(inputs.reads, [&](const Inputs::Read& r) {
+        return mcpp::build::unit_cache::unchanged(file_at(r.file, tree), r.stamp);
+    });
+}
+
+std::vector<fs::path> files_of(const Inputs& inputs, const fs::path& tree) {
+    std::vector<fs::path> out;
+    for (auto const& r : inputs.reads) out.push_back(file_at(r.file, tree));
+    return out;
+}
+
+std::string digest_of(const Inputs& inputs) {
+    std::string text;
+    for (auto const& r : inputs.reads) text += std::format("{}\t{}\n", r.file, r.stamp.digest);
+    return mcpp::toolchain::hash_string(text);
+}
+
+std::optional<fs::path> find_entry(const fs::path& cacheRoot, const Key& k, std::string_view shape,
+                                   const fs::path& tree, std::string_view exeSuffix) {
+    const auto own = entry_dir(cacheRoot, k);
+    const bool sound = entry_valid(own, k, k.targetName, exeSuffix);
+    // A versioned package's key names what it is made of.
+    if (tree.empty()) return sound ? std::optional(own) : std::nullopt;
+    if (sound)
+        if (const auto inputs = stated_inputs(own); inputs && hold(*inputs, tree)) return own;
+    // The entries of the package's trees: `<package>@<version>+path.<digest>/<key>/`.
+    const auto prefix = std::format("{}@{}", k.packageName, without_content(k.version));
+    const auto wanted = to_json(without_contents(k));
+    const auto mine = to_json(k);
+    std::vector<fs::path> serve;
+    std::error_code ec, dec;
+    for (auto const& content : fs::directory_iterator(own.parent_path().parent_path(), ec)) {
+        if (!mcpplibs::os::fs::generic_utf8(content.path().filename()).starts_with(prefix)) continue;
+        for (auto const& entry : fs::directory_iterator(content.path(), dec)) {
+            const auto inputs = stated_inputs(entry.path());
+            if (!inputs) continue;
+            auto record = sound_record(entry.path(), k, k.targetName, exeSuffix);
+            if (without_contents(record) != wanted) continue;
+            record.erase("observed");
+            if ((record == mine || (inputs->whole && inputs->shape == shape)) && hold(*inputs, tree))
+                serve.push_back(entry.path());
+        }
+    }
+    if (serve.empty()) return std::nullopt;
+    const auto at = tree.lexically_normal().generic_u8string();
+    const std::string user(at.begin(), at.end());
+    const auto used = std::ranges::find_if(serve, [&](const fs::path& entry) {
+        return std::ranges::contains(mcpp::libs::entry_users::users(entry), user);
+    });
+    return used != serve.end() ? *used : std::ranges::min(serve);
 }
 
 void write_entry(const fs::path& entryDir, const Key& k, std::span<const std::string> programs,

@@ -2738,16 +2738,16 @@ bool sources_newer_than(const std::filesystem::path& projectRoot,
 }
 
 // What a dependency's manifest names and the walk of its tree does not reach,
-// because it lies outside the tree or in another package's directory
-// (mcpp#1169). Its library's edges read such a file and its tool's do not: the
+// because it lies outside the tree, in another package's directory or behind a
+// link to a directory (mcpp#1169, mcpp#1174). Its library's edges read such a file and its tool's do not: the
 // tool is built apart, under the digest that holds the file
-// (mcpp.build.source_digest). A package that holds no other (`nested`) and
-// whose manifest writes no `..` names nothing beyond its tree, and costs a read
-// of that text.
-bool named_beyond_newer_than(const std::filesystem::path& root, bool nested,
+// (mcpp.build.source_digest). A package that holds no other package and no link
+// to a directory (`apart`: one it holds) and whose manifest writes no `..` names
+// nothing beyond its tree, and costs a read of that text.
+bool named_beyond_newer_than(const std::filesystem::path& root, bool apart,
                              std::filesystem::file_time_type ninjaTime, const mcpp::ExtensionTable& extTable) {
     namespace fs = std::filesystem;
-    if (!nested) {
+    if (!apart) {
         std::ifstream in(root / "mcpp.toml", std::ios::binary);
         const std::string text((std::istreambuf_iterator<char>(in)), {});
         if (!text.contains("..")) return false;
@@ -2761,7 +2761,7 @@ bool named_beyond_newer_than(const std::filesystem::path& root, bool nested,
         std::error_code ec;
         auto directory = base;
         for (auto const& part : below.parent_path())
-            if (directory /= part; fs::exists(directory / "mcpp.toml", ec)) return false;
+            if (directory /= part; fs::exists(directory / "mcpp.toml", ec) || fs::is_symlink(directory, ec)) return false;
         return true;
     };
     const auto newer = [&](const fs::path& f) {
@@ -2773,7 +2773,8 @@ bool named_beyond_newer_than(const std::filesystem::path& root, bool nested,
     for (auto const& f : mcpp::build::named_sources(root, *m))
         if (!reached(f) && newer(f)) return true;
     for (auto const& directory : mcpp::build::named_header_directories(root, *m))
-        if (!reached(directory) && std::ranges::any_of(mcpp::modgraph::expand_glob(directory, "**/*"), newer)) return true;
+        for (auto const& f : mcpp::modgraph::expand_glob(directory, "**/*"))
+            if (!reached(f) && newer(f)) return true;
     return false;
 }
 
@@ -2832,14 +2833,14 @@ export bool dep_sources_newer_than(const std::vector<DepSourceRoot>& depSourceRo
         auto it = std::filesystem::recursive_directory_iterator(
             depRoot, std::filesystem::directory_options::skip_permission_denied, ec);
         if (ec) { ec.clear(); return true; }
-        bool nested = false;
+        bool apart = false;
         for (; it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
             if (ec) { ec.clear(); return true; }
             const auto& path = it->path();
             if (it->is_directory(ec)) {
                 const auto name = path.filename().string();
                 const bool package = std::filesystem::exists(path / "mcpp.toml", ec);
-                nested = nested || package;
+                apart = apart || package || it->is_symlink(ec);
                 if (name.starts_with(".") || name == "target" || package)
                     it.disable_recursion_pending();
                 ec.clear();
@@ -2849,7 +2850,7 @@ export bool dep_sources_newer_than(const std::vector<DepSourceRoot>& depSourceRo
             auto ft = std::filesystem::last_write_time(path, ec);
             if (ec || ft > ninjaTime) return true;
         }
-        if (named_beyond_newer_than(depRoot, nested, ninjaTime, extTable)) return true;
+        if (named_beyond_newer_than(depRoot, apart, ninjaTime, extTable)) return true;
     }
     return false;
 }
@@ -3098,13 +3099,20 @@ struct FastPathIdentity {
 
 std::optional<FastPathIdentity>
 fast_path_identity(const std::filesystem::path& projectRoot,
-                   std::string_view profileOverride = "",
+                   std::string_view profileOverride,
                    std::string_view featuresRequested = "") {
     // The effective manifest: `target` is inheritable from `[workspace.build]`
     // (#690, W4).
     auto effective = mcpp::project::load_effective_manifest(projectRoot);
     if (!effective) return std::nullopt;
     const auto* m = &effective->manifest;
+    // A stated job count or memory threshold that says neither a number nor `auto` is said on
+    // every command, and the plan is what says it: a replay took it for a default in silence.
+    bool unreadable = false;
+    const auto unread = [&](std::string_view) { unreadable = true; };
+    (void)mcpp::build::schedule::resolve_jobs(*m, unread, 1);
+    (void)mcpp::build::schedule::resolve_memory_threshold(*m, "", unread);
+    if (unreadable) return std::nullopt;
     return FastPathIdentity{
         mcpp::build::resolve_profile_name(*m, profileOverride),
         std::string(mcpp::build::cache_mode_name(
@@ -3255,6 +3263,19 @@ export void publish_workspace_compile_commands(
     } else if (result->foreignEntries > 0) {
         mcpp::diag::warning("build", mcpp::build::foreign_entries_warning(result->foreignEntries));
     }
+}
+
+// The files the build of a path package's tool read (`uses.list`, `read <file>`)
+// are there and no newer than the graph planned over it. No edge of the graph
+// reads them, and the sweeps of the trees do not reach one that a quoted
+// include or a link names outside them (mcpp#1174).
+bool tool_reads_newer_than(const BuildCacheEntry& e, std::filesystem::file_time_type ninjaTime) {
+    const auto list = std::filesystem::path(e.outputDir) / e.planState / "uses.list";
+    return std::ranges::any_of(mcpp::build::uses_of(list, "read"), [&](const std::string& file) {
+        std::error_code ec;
+        const auto at = std::filesystem::last_write_time(mcpplibs::os::fs::from_utf8(file), ec);
+        return ec || at > ninjaTime;
+    });
 }
 
 // Every xlings payload the entry's build read is still installed (#716). A
@@ -3490,6 +3511,8 @@ admit_recorded_build(const BuildCacheEntry& e, const ReplayAsk& ask) {
         return std::unexpected("the recorded build predates the location of the project's compile database");
     if (dep_sources_newer_than(e.depSourceRoots, ninjaTime))
         return std::unexpected(std::format("{} manifest or source is newer than {}", ask.treesName, ask.graphFile));
+    if (tool_reads_newer_than(e, ninjaTime))
+        return std::unexpected(std::format("a file the build of a host tool read is newer than {}", ask.graphFile));
     if (!xlings_payloads_present(e)) return std::unexpected("a recorded xlings payload is missing");
     if (!payloads_unchanged(e)) return std::unexpected("a payload the recorded build read was packaged again");
     if (!local_toolchain_unchanged(e.outputDir))
@@ -3513,11 +3536,14 @@ admit_recorded_build(const BuildCacheEntry& e, const ReplayAsk& ask) {
     return ReplayableBuild{outputDir, stateDir, ninjaPath, std::move(ninjaProgram), std::move(*validated)};
 }
 
+// `profile` is the one the command names, empty for the project's own: a record
+// names the profile it was planned with, so `mcpp build --release` with nothing
+// to do is replayed as `mcpp build` is (mcpp#1174).
 // `programs`, when given, receives the recorded build's programs (name, path)
 // on success; a record that names none declines, so the caller builds them by
 // the full path and learns them from its plan.
 export std::optional<int> try_fast_build(const std::filesystem::path& projectRoot,
-                                  bool verbose, bool no_cache,
+                                  std::string_view profile, bool verbose, bool no_cache,
                                   std::string_view currentTarget = "",
                                   std::vector<std::pair<std::string, std::string>>* programs = nullptr) {
     if (no_cache) return fast_path_declined("build", "the build cache is off (--no-cache)");
@@ -3543,7 +3569,7 @@ export std::optional<int> try_fast_build(const std::filesystem::path& projectRoo
     // The full path refuses a denied write and names it (design 2026-10-26 §5.5).
     if (mcpp::effects::effect_denied("write-project"))
         return fast_path_declined("build", "the caller denied write-project");
-    auto want = fast_path_identity(projectRoot);
+    auto want = fast_path_identity(projectRoot, profile);
     if (!want) return fast_path_declined("build", "the manifest or the request could not be read");
     if (want->strict) return fast_path_declined("build", "reproducibility = \"strict\" asks for the inputs to be checked");
 
@@ -3649,7 +3675,7 @@ export std::optional<int> try_fast_build(const std::filesystem::path& projectRoo
 export std::optional<int> try_fast_workspace_build(
         const std::filesystem::path& wsRoot,
         const std::vector<std::vector<std::string>>& groups,
-        bool verbose, bool no_cache) {
+        std::string_view requestedProfile, bool verbose, bool no_cache) {
     if (no_cache) return fast_path_declined("workspace", "the build cache is off (--no-cache)");
     if (mcpp::effects::effect_denied("write-project"))
         return fast_path_declined("workspace", "the caller denied write-project");
@@ -3681,12 +3707,12 @@ export std::optional<int> try_fast_workspace_build(
     const auto wsToml = std::filesystem::last_write_time(wsRoot / "mcpp.toml", ec);
     if (ec) return fast_path_declined("workspace", "the workspace's mcpp.toml cannot be read");
     for (auto const& g : groups) {
-        auto want = fast_path_identity(wsRoot / g.front());
+        auto want = fast_path_identity(wsRoot / g.front(), requestedProfile);
         if (!want) return fast_path_declined("workspace", "a member's manifest could not be read");
         if (want->strict)
             return fast_path_declined("workspace", "reproducibility = \"strict\" asks for the inputs to be checked");
         for (auto const& mp : g) {
-            auto w = mp == g.front() ? want : fast_path_identity(wsRoot / mp);
+            auto w = mp == g.front() ? want : fast_path_identity(wsRoot / mp, requestedProfile);
             if (!w) return fast_path_declined("workspace", "a member's manifest could not be read");
             if (w->hooksActive)
                 return fast_path_declined("workspace", "a member declares [hooks], which run on every build");
@@ -3879,7 +3905,7 @@ recorded_launch(const std::filesystem::path& outputDir, const std::filesystem::p
     return record;
 }
 
-std::optional<int> try_fast_run(const std::filesystem::path& projectRoot,
+std::optional<int> try_fast_run(const std::filesystem::path& projectRoot, std::string_view profile,
                                 const std::optional<std::string>& targetName,
                                 std::span<const std::string> passthrough) {
     // Same reason as try_fast_build's: this path skips resolution, and
@@ -3894,7 +3920,7 @@ std::optional<int> try_fast_run(const std::filesystem::path& projectRoot,
         return fast_path_declined("run", "MCPP_MANAGED_ONLY asks for the sources to be checked");
     if (mcpp::effects::effect_denied("write-project"))
         return fast_path_declined("run", "the caller denied write-project");
-    auto want = fast_path_identity(projectRoot);
+    auto want = fast_path_identity(projectRoot, profile);
     if (!want) return fast_path_declined("run", "the manifest or the request could not be read");
     if (want->strict) return fast_path_declined("run", "reproducibility = \"strict\" asks for the inputs to be checked");
 
@@ -4534,9 +4560,10 @@ export int build_run_target(const std::optional<std::string>& targetName,
     // last time; a `-p` filter always needs prepare_build's member switch,
     // so skip the fast path in that case (mirrors cmd_build's fast-path
     // bypass whenever ov.package_filter is set).
-    // A --cache/--no-cache override also bypasses the fast path, for the same
-    // reason --profile does: the cached build.ninja was generated under the
-    // previous mode, so reusing it would silently ignore the flag.
+    // A --cache/--no-cache override also bypasses the fast path: the cached
+    // build.ninja was generated under the previous mode, so reusing it would
+    // silently ignore the flag. `--profile` does not: a record names its
+    // profile, and one of another profile is no match.
     // `--no-runner` bypasses it too: the fast path executes the artifact bare,
     // and it only takes an entry that records no runner (see runnerDeclared),
     // so with the flag there is nothing for it to ignore — and it has no
@@ -4544,10 +4571,10 @@ export int build_run_target(const std::optional<std::string>& targetName,
     if (package_filter.empty() && cache_mode.empty() && !no_cache
         && target.empty() && !no_runner
         // AND NEITHER NEW AXIS IS SET. The cached entry was written for
-        // whichever feature set and profile the last build used; taking it
-        // here would silently ignore the flag, which is the same reason
-        // `--cache` and `--profile` bypass it in `cmd_build`.
-        && features.empty() && profile.empty() && accel.empty()
+        // whichever feature set the last build used; taking it here would
+        // silently ignore the flag, which is the same reason `--cache`
+        // bypasses it in `cmd_build`.
+        && features.empty() && accel.empty()
         // THE FAST PATH IS `run`'s, AND ONLY `run`'s.
         //
         // It exec's the cached artefact directly — that IS its definition — so
@@ -4564,7 +4591,7 @@ export int build_run_target(const std::optional<std::string>& targetName,
         // the link output, which is not that file.
         && format.empty()) {
         if (auto root = mcpp::project::find_manifest_root(std::filesystem::current_path())) {
-            if (auto rc = try_fast_run(*root, targetName, passthrough)) {
+            if (auto rc = try_fast_run(*root, profile, targetName, passthrough)) {
                 return *rc;
             }
         }
@@ -7758,7 +7785,7 @@ void write_test_plan(const TestBuild& tb, std::string_view targetOverride) {
 
 // The tests of an unchanged project, from the record; nullopt: the full path.
 std::optional<std::vector<TestRunnable>>
-fast_test_plan(const std::filesystem::path& projectRoot, const TestOptions& testOpts,
+fast_test_plan(const std::filesystem::path& projectRoot, std::string_view profile, const TestOptions& testOpts,
                const std::vector<std::string>& discovered, std::span<const std::string> passthrough,
                const std::vector<std::pair<std::string, std::string>>& programEnv,
                BuildContext& ctx) {
@@ -7773,7 +7800,7 @@ fast_test_plan(const std::filesystem::path& projectRoot, const TestOptions& test
     if (mcpp::invocation::get("MCPP_LOCKED").value_or("") == "1") return declined("MCPP_LOCKED=1 asks for a locked resolution");
     if (auto v = mcpp::invocation::get("MCPP_MANAGED_ONLY"); v && *v != "0") return declined("MCPP_MANAGED_ONLY asks for the sources to be checked");
     if (mcpp::effects::effect_denied("write-project")) return declined("the caller denied write-project");
-    auto want = fast_path_identity(projectRoot);
+    auto want = fast_path_identity(projectRoot, profile);
     if (!want) return declined("the manifest or the request could not be read");
     if (want->hooksActive) return declined("the project declares [hooks]");
     if (want->testFiles) return declined("the tests have run files ([test] files)");
@@ -8000,9 +8027,9 @@ export int run_tests(std::span<const std::string> passthrough,
     // whose tests ran its own executable had to be built first by hand.
     std::vector<std::pair<std::string, std::string>> programEnv;
     // The conditions under which `mcpp build` takes its fast path (cmd_build):
-    // no override that the recorded graphs were not planned with.
+    // no override that the recorded graphs do not name.
     const bool fastPossible = overrides.target_triple.empty() && !overrides.force_static
-        && overrides.profile.empty() && overrides.features.empty() && !overrides.strict
+        && overrides.features.empty() && !overrides.strict
         && overrides.capabilities.empty() && overrides.package_filter.empty()
         && overrides.cache_mode.empty() && overrides.accel.empty();
     {
@@ -8030,7 +8057,7 @@ export int run_tests(std::span<const std::string> passthrough,
         } programsTime{summary, tPrograms};
         std::vector<std::pair<std::string, std::string>> fastPrograms;
         if (hasPrograms && fastPossible && !testOpts.noPrograms) {
-            if (auto rc = try_fast_build(testRoot, mcpp::log::is_verbose(), false, "", &fastPrograms)) {
+            if (auto rc = try_fast_build(testRoot, overrides.profile, mcpp::log::is_verbose(), false, "", &fastPrograms)) {
                 if (*rc != 0) return *rc;
                 hasPrograms = false;
                 for (auto const& [name, exe] : fastPrograms) {
@@ -8078,7 +8105,7 @@ export int run_tests(std::span<const std::string> passthrough,
         std::vector<std::string> names;
         for (auto const& t : testTargets) names.push_back(t.name);
         BuildContext fastCtx;
-        if (auto runs = fast_test_plan(testRoot, testOpts, names, passthrough, programEnv, fastCtx)) {
+        if (auto runs = fast_test_plan(testRoot, overrides.profile, testOpts, names, passthrough, programEnv, fastCtx)) {
             TestBuild tb;
             tb.ctx.emplace(std::move(fastCtx));
             // The record serves the host only and no runner: the target a

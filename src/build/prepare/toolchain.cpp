@@ -460,6 +460,12 @@ static std::expected<void, std::string> step1_define_early_toolchain_closures(Pr
         // The engine interface's package: written once per mcpp version and
         // never edited, like a payload (mcpp#797).
         roots.push_back(mcpp::build::engine::root());
+        // A HOME REACHED THROUGH A LINK HAS TWO SPELLINGS: the one it was given, and the one a program that
+        // followed the link answers, as the provider does of a payload. A path of either is a store's; with the
+        // given one alone, the unit cache kept no compile and said nothing of it (mcpp#1174).
+        for (std::size_t i = 0, given = roots.size(); i < given; ++i)
+            if (auto real = mcpp::libs::path_identity::resolved(roots[i]); std::ranges::find(roots, real) == roots.end())
+                roots.push_back(std::move(real));
         return roots;
     }();
 

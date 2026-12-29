@@ -860,6 +860,10 @@ export struct BuildContext {
         std::filesystem::path           treeRoot, treeRows;
         std::vector<std::filesystem::path> treeNamed;
         std::string                     treeDigest;
+        // Its units in the plan, and what the key names of files that can change in place: the directory of
+        // each `path` package, and the directories of headers their manifests name, whose links are followed.
+        std::vector<std::size_t>        treeUnits;
+        std::vector<std::filesystem::path> knownTrees, knownHeaders;
         // The entries of the module interfaces it imports, read after they
         // are filled: `key.imports` records each one's digest (SPEC-001 §10.4
         // item 7).

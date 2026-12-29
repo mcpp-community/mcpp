@@ -114,6 +114,29 @@ E2E entries{"entries", s::home_fixture, [] {
             expect(placed == !object.contains("main")) << "B: " << object << (placed ? " was placed" : " was compiled");
     };
 
+    "a home whose store is reached through a link keeps units too"_test[s::gcc] = [] {
+        // mcpp#1174: the compiler's path had the link followed and the store's roots had not, so
+        // the unit cache took no compile and nothing said so.
+        const s::project p{{"mcpp.toml", "[package]\nname = \"linked\"\nversion = \"0.1.0\"\n\n[targets.linked]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+                           {"src/main.cpp", "int main() { return 0; }\n"}};
+        expect(fatal(fs::is_symlink(s::case_home(s::home::linked) / "registry"))) << "the case's store is not reached through a link";
+        const auto record = s::case_dir() / "record.ndjson";
+        for (const bool again : {false, true}) {
+            fs::remove(record);
+            p.remove("target");
+            const auto r = p.mcpp({"build"}, {.where = s::home::linked, .env = {{"MCPP_BUILD_RECORD", record.string()}}});
+            expect(fatal(e2e::succeeded(r))) << s::text(r);
+            if (!again) continue;
+            bool seen = false;
+            for (const auto& l : s::json_lines(s::read_file(record)))
+                if (const auto out = l.value("output", ""); out.ends_with("main.o")) {
+                    seen = true;
+                    expect(l.value("served", false)) << out << " was compiled again";
+                }
+            expect(seen) << "the record names no object of main.cpp\n" << s::read_file(record);
+        }
+    };
+
     "172 build cache cross project"_test[s::gcc][s::fresh_sandbox] = [] {
         // The global build cache saves work across projects: a dependency's key carries no
         // consumer identity, and the second project has zero compile edges for it (read from

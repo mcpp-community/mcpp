@@ -63,6 +63,18 @@ UTest still_finds_index_prefixed_legacy_layout{"FallbackLegacyDirs/StillFindsInd
     std::filesystem::remove_all(base);
 }};
 
+UTest a_default_namespace_package_is_not_a_tool_of_its_name{"FallbackLegacyDirs/ADefaultNamespacePackageIsNotAToolOfItsName", [] {
+    // The qualified name of `mcpplibs.mtest` is `mtest`: it names no namespace, so the prefix decides.
+    auto base = make_xpkgs({"xim-x-mtest"});
+    auto hit = mcpp::compat::scan_legacy_install_dirs(base, "mtest", "mtest", {"mcpplibs"});
+    expect(!hit.has_value()) << "returned '" << hit.value_or("") << "' for mcpplibs:mtest";
+    std::filesystem::create_directories(base / "mcpplibs-x-mtest");
+    hit = mcpp::compat::scan_legacy_install_dirs(base, "mtest", "mtest", {"mcpplibs"});
+    expect(fatal(hit.has_value()));
+    expect(eq(*hit, "mcpplibs-x-mtest"));
+    std::filesystem::remove_all(base);
+}};
+
 UTest qualified_suffix_needs_no_prefix_allowance{"FallbackLegacyDirs/QualifiedSuffixNeedsNoPrefixAllowance", [] {
     // `-x-<ns>.<name>` carries the namespace in the suffix itself, so it is
     // accepted whatever the prefix is — that is the legacy FQN layout.

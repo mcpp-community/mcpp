@@ -172,12 +172,18 @@ windows = "llvm@{0}"
         r = p.mcpp({"build", "--release", "--jobs", "bogus"});
         expect(fatal(e2e::succeeded(r))) << "a bad --jobs value should warn, not fail the build:\n" << s::text(r);
         expect(fatal(s::contains_nocase(s::text(r), "invalid job count"))) << "a bad --jobs value was accepted silently";
+        // A build with nothing to do says it as well: it was replayed without a word where no profile is named.
+        (void)p.mcpp({"build"});
+        r = p.mcpp({"build", "--jobs", "bogus"});
+        expect(fatal(e2e::succeeded(r) && s::contains_nocase(s::text(r), "invalid job count"))) << s::text(r);
         r = p.mcpp({"run", "--", "-j", "bogus"});
         expect(fatal(e2e::succeeded(r))) << "run with trailing program args failed:\n" << s::text(r);
         expect(fatal(s::has_line(s::text(r), "^-j$"))) << "'-j' did not reach the program";
         expect(fatal(s::has_line(s::text(r), "^bogus$"))) << "'bogus' did not reach the program";
         expect(fatal(s::lacks(lower(s::text(r)), "invalid job count"))) << "mcpp consumed a flag that belonged to the program";
 
+        // What a replayed build says does not name the toolchain: a plan is made again.
+        s::touch(p.at("mcpp.toml"));
         const auto own = resolved(s::text(p.mcpp({"build", "--release"})));
         expect(fatal(!own.empty())) << "could not learn this platform's toolchain";
         r = p.mcpp({"build", "--release", "--toolchain", own});

@@ -264,6 +264,8 @@ void record_build_dir(const PrepareState& state, const BuildPlan& plan, const st
     // The payloads of this plan, which the fast path compares (mcpp#1140).
     for (auto const& p : state.storePayloads)
         uses += std::format("payload {}\t{}\n", p.dir.generic_string(), p.revision);
+    // What the builds of its path packages' tools read, which no edge of the graph does (mcpp#1174).
+    for (auto const& file : state.toolReads) uses += "read " + file + "\n";
     // Its package instances, in the configuration's directory (mcpp#1159).
     for (auto const& [_, dir] : plan.instanceDirs) uses += std::format("instance {}\n", dir);
     std::error_code uec;

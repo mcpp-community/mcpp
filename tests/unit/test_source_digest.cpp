@@ -26,7 +26,7 @@ struct Tree {
         std::filesystem::create_directories((root / rel).parent_path());
         std::ofstream(root / rel, std::ios::binary | std::ios::trunc) << text;
     }
-    std::string digest() { return mcpp::build::source_tree_digest(root, cache); }
+    std::string digest() { return mcpp::build::source_tree_digest(root, cache).content; }
 };
 }  // namespace
 
@@ -103,13 +103,13 @@ UTest what_the_manifest_names_beyond_the_tree_is_part_of_it{"SourceDigest/WhatTh
     t.write("include/value.h", "#define V 1\n");
     const std::vector<std::filesystem::path> named{package / "main.cpp", package / "inner/part.cpp",
                                                    package / "../../shared/value.cpp", package / "../../include"};
-    const auto digest = [&] { return mcpp::build::source_tree_digest(package, cache, named); };
-    const auto alone = mcpp::build::source_tree_digest(package, cache);
+    const auto digest = [&] { return mcpp::build::source_tree_digest(package, cache, named).content; };
+    const auto alone = mcpp::build::source_tree_digest(package, cache).content;
     const auto a = digest();
     expect(ne(a, alone));
     expect(eq(digest(), a)) << "nothing changed";
     // A name inside the tree is the tree's file, read once.
-    expect(eq(mcpp::build::source_tree_digest(package, cache, std::array{package / "main.cpp", package}), alone));
+    expect(eq(mcpp::build::source_tree_digest(package, cache, std::array{package / "main.cpp", package}).content, alone));
     for (const auto& [file, text, first] : std::vector<std::array<std::string_view, 3>>{
              {"shared/value.cpp", "int value() { return 2; }\n", "int value() { return 1; }\n"},
              {"tools/gen/inner/part.cpp", "int part() { return 2; }\n", "int part() { return 1; }\n"},
@@ -121,4 +121,56 @@ UTest what_the_manifest_names_beyond_the_tree_is_part_of_it{"SourceDigest/WhatTh
     }
     t.write("include/more.h", "");
     expect(ne(digest(), a)) << "a header added to the directory";
+}};
+
+// A LINK TO A DIRECTORY BELOW A DIRECTORY OF HEADERS is followed, as a compiler follows it (mcpp#1174); one elsewhere in
+// the package is not: it may lead to anything.
+UTest a_link_below_a_directory_of_headers_is_followed{"SourceDigest/ALinkBelowADirectoryOfHeadersIsFollowed", [] {
+    Tree t;
+    const auto package = t.root / "tools/gen", cache = t.root / "rows.tsv";
+    t.write("tools/gen/main.cpp", "int main() {}\n");
+    t.write("tools/gen/inc/own.h", "#define OWN 1\n");
+    t.write("shared/value.h", "#define V 1\n");
+    t.write("wide/data.h", "#define D 1\n");
+    std::error_code ec;
+    std::filesystem::create_directory_symlink("../../../shared", package / "inc/shared", ec);
+    if (ec) skip("this account makes no links");
+    std::filesystem::create_directory_symlink("../../wide", package / "wide", ec);
+    std::filesystem::create_directory_symlink("../../shared", package / "headers", ec);   // the directory itself a link
+    std::filesystem::create_directory_symlink(".", t.root / "shared/back", ec);           // to what the walk is in
+    const std::vector<std::filesystem::path> named{package / "inc", package / "headers"};
+    const auto digest = [&] { return mcpp::build::source_tree_digest(package, cache, named).content; };
+    const auto a = digest();
+    expect(eq(digest(), a)) << "nothing changed";
+    t.write("wide/data.h", "#define D 2\n");
+    expect(eq(digest(), a)) << "a link no manifest names was followed";
+    t.write("shared/value.h", "#define V 2\n");
+    expect(ne(digest(), a)) << "a header behind the link";
+    t.write("shared/value.h", "#define V 1\n");
+    expect(eq(digest(), a)) << "as it was";
+}};
+
+// THE SHAPE: every file by name, and by content each that is no C or C++ source or header (mcpp#1174).
+UTest the_shape_leaves_out_what_a_compile_states{"SourceDigest/TheShapeLeavesOutWhatACompileStates", [] {
+    Tree t;
+    const auto shape = [&] { return mcpp::build::source_tree_digest(t.root, t.cache).shape; };
+    t.write("mcpp.toml", "[package]\n");
+    t.write("src/a.cppm", "export module a;\n");
+    t.write("src/v.h", "#define V 1\n");
+    t.write("src/table.inc", "1, 2\n");
+    const auto first = shape();
+    t.write("src/a.cppm", "export module a; // edited\n");
+    t.write("src/v.h", "#define V 2\n");
+    expect(eq(shape(), first)) << "the content of a source and of a header";
+    t.write("src/w.h", "");
+    expect(ne(shape(), first)) << "a header added: an include may find it first";
+    std::filesystem::remove(t.root / "src/w.h");
+    expect(eq(shape(), first));
+    for (const std::string_view file : {"src/table.inc", "mcpp.toml"}) {
+        std::string was;
+        { std::ifstream in(t.root / file, std::ios::binary); was.assign(std::istreambuf_iterator<char>(in), {}); }
+        t.write(file, was + "# edited\n");
+        expect(ne(shape(), first)) << file << " may be read by any step";
+        t.write(file, was);
+    }
 }};

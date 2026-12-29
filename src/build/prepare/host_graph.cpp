@@ -337,12 +337,12 @@ fs::path tree_digest_rows(const fs::path& root) {
          / (mcpp::toolchain::hash_string(path_text(root)).substr(0, 16) + ".tsv");
 }
 
-std::string tree_content_digest(PrepareState& state, const fs::path& root, const mcpp::manifest::Manifest& m) {
+const TreeDigest& tree_digest(PrepareState& state, const fs::path& root, const mcpp::manifest::Manifest& m) {
     const auto key = path_text(root);
     if (auto it = state.treeDigests.find(key); it != state.treeDigests.end()) return it->second;
-    auto digest = mcpp::build::source_tree_digest(root, tree_digest_rows(root), named_paths(root, m));
-    state.treeDigests.emplace(key, digest);
-    return digest;
+    return state.treeDigests.emplace(key, mcpp::build::source_tree_digest(
+        root, tree_digest_rows(root), named_paths(root, m),
+        mcpp::extension_table_for(m.buildConfig.moduleExtensions, m.buildConfig.deviceExtensions))).first->second;
 }
 
 std::string revision_suffix(int revision) { return revision > 0 ? std::format("+r{}", revision) : std::string{}; }
@@ -353,7 +353,7 @@ std::string source_identity_suffix(PrepareState& state, std::size_t pkgIdx) {
     if (id.sourceKind == "git" && !id.sourceRef.empty()) return "+git." + id.sourceRef;
     if (id.sourceKind != "path") return {};
     const fs::path root = id.sourceRef.empty() ? state.packages[pkgIdx].root : fs::path(id.sourceRef);
-    return "+path." + tree_content_digest(state, root, state.packages[pkgIdx].manifest).substr(0, 16);
+    return "+path." + tree_digest(state, root, state.packages[pkgIdx].manifest).content.substr(0, 16);
 }
 
 namespace {
@@ -381,7 +381,7 @@ std::string program_identity(PrepareState& state, std::size_t i, const ProgramSo
         // in place, the packaging revision of an index package's payload; a
         // pinned git checkout is named by its commit.
         if (!ident || (ident->sourceKind != "version" && ident->sourceKind != "git"))
-            tree = tree_content_digest(state, pkg.root, pkg.manifest);
+            tree = tree_digest(state, pkg.root, pkg.manifest).content;
         else if (ident->sourceKind == "version") tree = revision_suffix(pkg.manifest.package.payloadRevision);
         const auto& f = d < state.buildProgramFeaturesByPackage.size()
             ? state.buildProgramFeaturesByPackage[d] : std::vector<std::string>{};
@@ -1250,15 +1250,20 @@ namespace {
 // Of the files a program's compile read, those no package identity covers. A
 // file of the home (the store: the toolchain, an index package, a git
 // checkout, the engine's interface) or of a library of the program's closure
-// is named by that package's identity already.
+// is named by that package's identity already. A link of the package that leads
+// out of its directory is not followed by that identity, and the file read
+// through it is one of these.
 std::vector<fs::path> uncovered_reads(PrepareState& state, std::size_t i,
                                       const std::vector<fs::path>& reads) {
     std::vector<fs::path> roots = state.storeRoots;
     roots.push_back(mcpp::home::root());
-    for (auto d : program_closure(state, i)) roots.push_back(state.packages[d].root);
+    std::vector<fs::path> packages;
+    for (auto d : program_closure(state, i)) packages.push_back(state.packages[d].root);
     std::vector<fs::path> out;
     for (auto const& f : reads)
-        if (!path_is_under_any(f, roots)) out.push_back(f);
+        if (!path_is_under_any(f, roots)
+            && std::ranges::none_of(packages, [&](const fs::path& p) { return mcpp::libs::path_identity::within(f, p); }))
+            out.push_back(f);
     return out;
 }
 

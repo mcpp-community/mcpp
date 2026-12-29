@@ -6,13 +6,37 @@
 
 ## [Unreleased]
 
+## [2026.12.29.2] - 2026-12-29
+
 ### Fixed
 
+- A version newer than the local index is found again where mcpp reuses the machine's xlings of 2026.12.29.1. That
+  release ends a refused install with another error code, which mcpp took for the end: `dep = "1.0.1"` against an index of
+  before 1.0.1 failed until `mcpp index update`, and the index is refreshed for it now, as before (SPEC-010 §5).
 - `mcpp index update` fails where an index was not refreshed, and names each such index with the reason. With libxlings
   in mcpp's process, a refresh in which no source answered for the xim index ended as `refresh complete`; every other
   failure said `index update failed` and no more, below a row that said `done` (SPEC-010 §5; mcpp#1172).
 - `mcpp cache list | head` ends quietly. The released program answered a command that prints on its own, when the reader
   of its output had ended, with `internal: unhandled exception` and 70 (SPEC-003 §3.8).
+- `mcpp info mcpplibs.mtest --agent-skill-doc` prints the sheet where the program `xim:mtest` of the same version is
+  installed. A package of the default namespace was looked for by its short name, so the program's directory was taken
+  for the library's, and the command said that the payload was incomplete. Builds were not affected.
+- A `path` host tool is built again when a file its build read changes, wherever the file lies: one behind a link below a
+  directory of headers left the tool as it was, and removing `target/` did not help. An entry of the tool store states
+  what its build read, and serves while that holds; the entries of an earlier mcpp are built again once. A `path`
+  library whose compile read a file its key does not name is not kept for other projects (SPEC-001 §10.4; mcpp#1174).
+- The unit cache serves a home whose `registry` is a link. The compiler's path had the link followed and the store's had
+  not, so no compile was kept, and nothing said so (mcpp#1174).
+
+### Performance
+
+- A plan costs less in a home that has been used for a while. It parsed the home's `.xlings.json`, which grows with every
+  version installed, up to five times, and does so up to three times now. In a home of 2,778 versions a project of one
+  file builds in 190 ms after an edit, where it took 220 ms (mcpp#1174).
+- `mcpp build --release` with nothing to do ends as fast as `mcpp build`: a command that names a profile planned from the
+  start, whatever was recorded. `mcpp run --release` and `mcpp test --profile <name>` do the same (mcpp#1174).
+- An edit of a header a `path` host tool does not read no longer builds the tool, nor runs the actions that run it. An
+  edit of one it reads compiles the units that read it; every unit was compiled again (mcpp#1174).
 
 ## [2026.12.29.1] - 2026-12-29
 

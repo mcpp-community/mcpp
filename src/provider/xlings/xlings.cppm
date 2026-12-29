@@ -72,9 +72,10 @@ inline constexpr std::array<std::string_view, 10> kRequiredCapabilities{
 
 // The refusals the provider states only as a `diagnostic` record (interface 1.20, §6.3.3) whose
 // meaning is the interface's E_NOT_FOUND: the index has the package and no version the request
-// accepts. The error that ends such a call says nothing of the cause (E_INTERNAL), and a version the
-// index predates is what the refresh policy answers (#648 A5).
+// accepts. The error that ends such a call says that it was refused and not why (E_INTERNAL; E_UNSUPPORTED
+// from xlings 2026.12.29.1), and a version the index predates is what the refresh policy answers (#648 A5).
 inline constexpr std::array<std::string_view, 1> kNotFoundDiagnostics{"xvm.constraint_unsatisfied"};
+inline constexpr std::array<std::string_view, 2> kRefusedErrors{"E_INTERNAL", "E_UNSUPPORTED"};
 // The refusals that are a person's file of the scope (its declaration, or a lock that does not satisfy
 // it: xlings.toml XT-24, xlings-lock XL-5, XL-9), which mcpp reads and never writes. Stated as the
 // port's E_DECLARATION, the record's summary and the command that settles it (design 2026-12-18 §5.7).

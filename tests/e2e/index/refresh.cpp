@@ -544,6 +544,40 @@ exit 0
         expect(fatal(s::has_line(a, "wire address tried: mcpplibs:laterpkg@1.0.1$"))) << "C: the refusal does not name the one address asked for: " << a;
     };
 
+    "a version a reused xlings refuses refreshes the index"_test[s::unix_shell][s::gcc] = [] {
+        // The machine's xlings is reused and the index is older than the version asked for. xlings 2026.12.29.1 ends
+        // such an install with E_UNSUPPORTED beside the record that says no version meets the request, where earlier
+        // ones ended with E_INTERNAL: mcpp 2026.12.29.1 took it for the end and refreshed nothing.
+        const auto tmp = s::case_dir();
+        const auto home = s::case_home(s::home::inherited);
+        const auto index = home / "indices/mcpplibs";
+        s::project(index, {{".xlings-index-version", "abc1234\n"}, {"pkgs/l/laterpkg.lua", R"(package = {
+    spec = "1", namespace = "mcpplibs", name = "laterpkg", description = "d", licenses = {"MIT"}, type = "package",
+    xpm = { linux = { ["1.0.0"] = { url = "https://example.invalid/laterpkg-1.0.0.tar.gz",
+        sha256 = "0000000000000000000000000000000000000000000000000000000000000000" } } },
+}
+)"}});
+        for (const std::string code : {"E_UNSUPPORTED", "E_INTERNAL"}) {
+            s::stand_in_xlings(tmp / "xlings-home", R"SH(case "${1:-}:${2:-}" in
+  interface:install_packages)
+    echo '{"kind":"data","dataKind":"diagnostic","payload":{"level":"error","code":"xvm.constraint_unsatisfied","summary":"no version of mcpplibs:laterpkg satisfies \"1.0.1\""}}'
+    echo '{"kind":"error","code":")SH" + code + R"SH(","message":"refused","recoverable":false}'
+    echo '{"kind":"result","exitCode":1}'
+    exit 1 ;;
+esac
+exit 0
+)SH");
+            reuse_stub(home, tmp / "xlings-home", "");
+            s::project(index, {{".mcpp-index-updated", ""}});
+            age(index / ".mcpp-index-updated", std::chrono::hours{24 * 30});
+            s::project app(tmp / code, {{"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nlaterpkg = \"1.0.1\"\n"},
+                                        {"src/main.cpp", "int main() { return 0; }\n"}});
+            const auto r = app.mcpp({"build"}, reused);
+            expect(fatal(r.started && r.status != 0)) << code << ": the build installed a version no index carries: " << s::text(r);
+            expect(s::has_line(s::text(r), "Refreshing +package index .*mcpplibs:laterpkg@1\\.0\\.1")) << code << ": " << s::text(r);
+        }
+    };
+
     "what a refresh brings is read by the command that made it"_test[s::gcc][s::fresh_sandbox] = [] {
         // The index of the home is of before the version asked for. The refused install refreshes it, and the
         // same command reads the new entry whole: the prebuilt package it names is taken (mcpp 2026.12.27.2;

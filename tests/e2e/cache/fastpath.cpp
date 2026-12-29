@@ -382,6 +382,52 @@ E2E fastpath{"fastpath", s::home_fixture, [] {
         expect(fatal(!names("engine-gone"))) << "E: a graph still names the engine that rewrote it";
     };
 
+    "a named profile with nothing to do is replayed"_test = [] {
+        // mcpp#1174: a command that names its profile planned from the start, whatever was
+        // recorded; a record names the profile it was planned with.
+        const std::string manifest = "[package]\nname = \"named\"\nversion = \"0.1.0\"\n\n[targets.named]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n";
+        const s::project app{{"mcpp.toml", manifest},
+                             {"src/main.cpp", "#include <cstdio>\nint main() {\n#ifdef NDEBUG\n    std::puts(\"KIND=release\");\n#else\n    std::puts(\"KIND=dev\");\n#endif\n}\n"},
+                             {"tests/one.cpp", "int main() { return 0; }\n"}};
+        struct Ran { std::string text; bool planned; };
+        const auto command = [&](std::vector<std::string> argv) {
+            const auto r = app.mcpp(argv);
+            expect(fatal(e2e::succeeded(r))) << s::text(r);
+            return Ran{s::text(r), s::text(r).contains("declined")};
+        };
+        for (const auto& argv : {std::vector<std::string>{"build", "--release", "-v"}, {"build", "-v"}, {"run", "--release", "-v"},
+                                 {"build", "--profile", "release", "-v"}, {"test", "--profile", "release", "-v"}}) {
+            std::string said;
+            for (const auto& a : argv) said += a + " ";
+            command(argv);
+            const auto again = command(argv);
+            expect(!again.planned) << said << "planned again: " << again.text;
+        }
+        // Each profile has its own record, and a command gets the program of the one it names.
+        expect(e2e::contains(command({"run", "--release"}).text, "KIND=release"));
+        expect(e2e::contains(command({"run"}).text, "KIND=dev"));
+        expect(e2e::contains(command({"run", "--release"}).text, "KIND=release"));
+        // An edit reaches both, a manifest's and a source's.
+        app.write("src/main.cpp", "#include <cstdio>\nint main() { std::puts(\"KIND=edited\"); }\n");
+        expect(e2e::contains(command({"run", "--release"}).text, "KIND=edited"));
+        app.write("mcpp.toml", manifest + "\n[profile.release]\ncxxflags = [\"-DNAMED\"]\n");
+        app.write("src/main.cpp", "#include <cstdio>\nint main() {\n#ifdef NAMED\n    std::puts(\"KIND=named\");\n#else\n    std::puts(\"KIND=plain\");\n#endif\n}\n");
+        expect(e2e::contains(command({"run", "--release"}).text, "KIND=named"));
+        expect(e2e::contains(command({"run"}).text, "KIND=plain"));
+        // A profile no manifest states is refused by name, as before.
+        const auto r = app.mcpp({"build", "--profile", "nosuch"});
+        expect(!e2e::succeeded(r) && e2e::contains(s::text(r), "nosuch")) << s::text(r);
+        // A workspace's groups, each recorded.
+        const s::project ws{s::case_dir() / "ws", {{"mcpp.toml", "[workspace]\nmembers = [\"a\", \"b\"]\n"},
+            {"a/mcpp.toml", "[package]\nname = \"a\"\nversion = \"0.1.0\"\n"}, {"a/src/main.cpp", "int main() { return 0; }\n"},
+            {"b/mcpp.toml", "[package]\nname = \"b\"\nversion = \"0.1.0\"\n"}, {"b/src/main.cpp", "int main() { return 0; }\n"}}};
+        for (int i = 0; i < 2; ++i) {
+            const auto w = ws.mcpp({"build", "--release", "-v"});
+            expect(fatal(e2e::succeeded(w))) << s::text(w);
+            if (i == 1) expect(!e2e::contains(s::text(w), "declined")) << s::text(w);
+        }
+    };
+
     "879 a providers module extension reaches the fast path"_test[s::unix_shell] = [] {
         s::own_home();
         // #756: the sweep classifies a path dependency's files with that package's own extension

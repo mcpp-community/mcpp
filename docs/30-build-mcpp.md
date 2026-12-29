@@ -1985,6 +1985,25 @@ cache clean` empties the store, which lives at
 under every `--cache` mode: `local` and `off` apply to the dependencies a tool's
 build compiles, not to where the tool is kept.
 
+**An entry also states what the tool's build read (2026.12.29.2+).** The digest
+of a `path` tool is taken before the build and is not what the build reads: it
+holds the headers no unit of the tool includes, and does not hold one behind a
+link outside the directories of headers. The entry lists the files the compiles
+read, with their contents, and is served while they hold them.
+
+- A file among them that changed builds the tool again, wherever it lies and
+  however it was reached. The units that did not read it are placed from the
+  unit cache.
+- An edit of any other C or C++ source or header leaves the entry in use. The
+  tool keeps its path, so an action that runs it does not run again.
+- A file added, removed or renamed in the package's tree, and an edit of a file
+  of any other kind, build the tool again.
+
+Where the tool's build runs a build program, an action or a resource script,
+no record names what that step read, and the entry serves the digest it was
+built under alone. The entries of an earlier mcpp are built again once
+(mcpp#1174).
+
 **An entry holds the tool and the shared objects it loads (2026.11.27.1+).** A
 tool whose link reads a shared library its own build produced -- a package of
 its graph linked `shared` -- loads that library from its own directory, which
@@ -1995,9 +2014,11 @@ again. Before, the store published the executable alone, and such a tool failed
 to start from the store (mcpp#535).
 
 **The paths a tool build writes are bounded (2026.9.15.2+).** The sub-build
-runs in `<mcpp cache dir>/tool/.build/<hash>/`, a directory named by the entry
+runs in `<mcpp cache dir>/tool/.build/<hash>/`, a directory named by the tool
 and the consuming project rather than nested inside the entry, and it is
-removed once the binary is published. A source that a build program selects
+removed once the binary is published. The name does not hold the content of a
+`path` tool's sources (2026.12.29.2+), so the unit cache, which keys a unit by
+the directory it is compiled in, serves the next build of an edited tool. A source that a build program selects
 from outside its own package, such as a file under a dependency's root named
 with `mcpp::source`, is compiled to
 `obj/<package>/__pkg/<owning package>/<path inside that package>`, or to

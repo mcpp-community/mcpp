@@ -33,6 +33,12 @@ std::optional<std::uint64_t> count(const nlohmann::json& j, std::string_view key
 // empty as for `text`.
 std::vector<std::string> texts(const nlohmann::json& j, std::string_view key);
 
+// The string at `path`, a key of the outermost object and of each object it
+// leads to, of the JSON text `json`; empty as for `text`. Read no further than
+// the answer, and nothing else is built: a file that has grown by megabytes
+// answers a question about its head in the time of its head (mcpp#1174).
+std::string text_at(std::string_view json, std::initializer_list<std::string_view> path);
+
 // `s` as the inside of a JSON string, the quotes left to the caller: the
 // library's escaping, with bytes that are not UTF-8 replaced (U+FFFD) rather
 // than refused.
@@ -52,7 +58,58 @@ const nlohmann::json* field(const nlohmann::json& j, std::string_view key) {
     return it == j.end() ? nullptr : &*it;
 }
 
+// Follows one path of keys through the events of a parse, and stops it, by the
+// `false` a handler answers, at the value there or where an object of the path
+// ends without it.
+class StringAt final : public nlohmann::json::json_sax_t {
+public:
+    explicit StringAt(std::span<const std::string_view> path) : path_(path) {}
+    std::string found;
+
+    bool null() override { return !answer(); }
+    bool boolean(bool) override { return !answer(); }
+    bool number_integer(number_integer_t) override { return !answer(); }
+    bool number_unsigned(number_unsigned_t) override { return !answer(); }
+    bool number_float(number_float_t, const string_t&) override { return !answer(); }
+    bool binary(binary_t&) override { return !answer(); }
+    bool string(string_t& s) override {
+        if (!answer()) return true;
+        found = std::move(s);
+        return false;
+    }
+    bool key(string_t& k) override {
+        if (open_ == along_) here_ = k == path_[open_ - 1];
+        return true;
+    }
+    bool start_object(std::size_t) override {
+        if (answer()) return false;
+        if (open_ == along_ && (open_ == 0 || here_)) ++along_;
+        ++open_;
+        return true;
+    }
+    bool start_array(std::size_t) override { return !answer() && ++open_; }
+    bool end_object() override { return leave(); }
+    bool end_array() override { return leave(); }
+    bool parse_error(std::size_t, const std::string&, const nlohmann::json::exception&) override { return false; }
+
+private:
+    // Whether the value at hand is the one the whole path names.
+    bool answer() const { return open_ == along_ && here_ && open_ == path_.size(); }
+    bool leave() { return open_-- != along_; }
+
+    std::span<const std::string_view> path_;
+    std::size_t open_ = 0;    // the containers around the value at hand
+    std::size_t along_ = 0;   // how many of them, from the outermost, are the path's objects
+    bool here_ = false;       // the last key met in the innermost of those is the path's
+};
+
 } // namespace
+
+std::string text_at(std::string_view json, std::initializer_list<std::string_view> path) {
+    StringAt at({path.begin(), path.size()});
+    (void)nlohmann::json::sax_parse(json, &at);
+    return std::move(at.found);
+}
 
 std::string text(const nlohmann::json& j, std::string_view key) {
     const auto* f = field(j, key);
