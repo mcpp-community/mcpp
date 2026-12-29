@@ -7,7 +7,7 @@
 | 状态 | 评审中 v1.4 |
 | 版本 | 1.4 |
 | 最后修改 | 2026-12-29 |
-| 对应实现 | mcpp >= 2026.9.1.1;`5` 与信号(§3.6、§3.7)mcpp >= 2026.10.26.1;ok 镜像中程序的信号状态(§3.7)mcpp >= 2026.12.20.2;读者已经结束(§3.8)mcpp >= 2026.12.30.1 |
+| 对应实现 | mcpp >= 2026.9.1.1;`5` 与信号(§3.6、§3.7)mcpp >= 2026.10.26.1;ok 镜像中程序的信号状态(§3.7)mcpp >= 2026.12.20.2;读者已经结束(§3.8)mcpp >= 2026.12.29.2 |
 | 相关设计文档 | `.agents/docs/2026-08-08-machine-readable-output-protocol-design.md` §R4、`.agents/docs/2026-08-31-issue540-seven-audit-findings.md` §4、`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md` §5.4、§5.5(D23) |
 | 相关 issue | #379、#540、#839 |
 
@@ -134,7 +134,7 @@ Windows 上,Ctrl-C 与 Ctrl-Break 由控制台处理器结束受管的作业、�
 `cancelled` 记录,然后交给系统的默认处理;进程的状态是系统给出的
 `STATUS_CONTROL_C_EXIT`(`0xC000013A`)。
 
-### 3.8 标准输出的读者已经结束 已实现(mcpp >= 2026.12.30.1)
+### 3.8 标准输出的读者已经结束 已实现(mcpp >= 2026.12.29.2)
 
 `mcpp <命令> | head` 中,读者先于 mcpp 结束时,mcpp 按系统结束这样的程序的方式结束,**禁止**输出诊断:POSIX 上由
 SIGPIPE 结束,shell 读到 `141`;ok 镜像没有信号,以退出码 `141` 结束。Windows 没有这一结束方式,命令写明读者已经结束并返回 `1`。这不是 mcpp 的缺陷,

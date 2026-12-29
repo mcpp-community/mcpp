@@ -1475,7 +1475,7 @@ call(const Env& env, std::string_view capability,
         auto tail = stderr_error_tail(ran.error_output);
         result.stderrTail.insert(result.stderrTail.end(), tail.begin(), tail.end());
         if (auto missed = not_found_record(result.dataEvents);
-            missed && (!result.error || result.error->code == "E_INTERNAL"))
+            missed && (!result.error || std::ranges::contains(kRefusedErrors, result.error->code)))
             result.error = ErrorEvent{"E_NOT_FOUND", *missed, {}, false};
         if (auto declared = declaration_record(result.dataEvents)) result.error = std::move(*declared);
     }

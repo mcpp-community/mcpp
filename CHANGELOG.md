@@ -6,8 +6,13 @@
 
 ## [Unreleased]
 
+## [2026.12.29.2] - 2026-12-29
+
 ### Fixed
 
+- A version newer than the local index is found again where mcpp reuses the machine's xlings of 2026.12.29.1. That
+  release ends a refused install with another error code, which mcpp took for the end: `dep = "1.0.1"` against an index of
+  before 1.0.1 failed until `mcpp index update`, and the index is refreshed for it now, as before (SPEC-010 §5).
 - `mcpp index update` fails where an index was not refreshed, and names each such index with the reason. With libxlings
   in mcpp's process, a refresh in which no source answered for the xim index ended as `refresh complete`; every other
   failure said `index update failed` and no more, below a row that said `done` (SPEC-010 §5; mcpp#1172).
