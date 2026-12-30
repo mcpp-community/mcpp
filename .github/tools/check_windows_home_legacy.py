@@ -7,6 +7,9 @@ import sys
 
 if os.name != 'nt':
     raise SystemExit('This check requires Windows')
+# What mcpp and its tests print is UTF-8; a pipe of this Python has the machine's code page.
+sys.stdout.reconfigure(encoding='utf-8')
+sys.stderr.reconfigure(encoding='utf-8')
 root = Path(__file__).resolve().parents[2]
 manifest = root / 'mcpp.toml'
 original = manifest.read_bytes()
