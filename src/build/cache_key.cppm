@@ -751,6 +751,10 @@ void fill_package_config(PackageAxes&                              out,
         std::filesystem::path gp(g);
         if (gp.has_root_directory() || gp.has_root_name()) g = relativize(gp);
     }
+    // A prebuilt library's module units lie in a tree the package's identity says
+    // nothing of: another build system installs it again under one path.
+    for (auto const& unit : bc.prebuiltInterfaces)
+        out.sources.push_back(relativize(unit) + "#" + mcpp::toolchain::hash_file(unit));
 }
 
 } // namespace mcpp::build::cache_key

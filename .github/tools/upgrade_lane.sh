@@ -29,8 +29,11 @@
 # succeeds and downloads nothing but the bootstrap tools this commit pins; a second run
 # downloads nothing at all; `mcpp self doctor`
 # in the project installs nothing and names the toolchain the build uses.
-# snapshot: `mcpp index update` names the newer packagings, the run after it
-# still downloads nothing, and `mcpp toolchain list` offers the new one.
+# snapshot: `mcpp index update` names the newer packagings and which installed
+# ones are below the index's floor (`floor` of a version's revisions: those
+# before it do not work); the run after it replaces these and nothing else, and
+# `mcpp toolchain list` then has none to replace. A payload at or above the
+# floor is kept, and offered: tests/e2e/918.
 # orphan: `mcpp toolchain install` replaces the payload, and the dangling
 # record is reported as repaired instead of refusing the replacement.
 # plain, and back: the previous release, run again in the home this commit used,
@@ -141,8 +144,9 @@ TOOLS=$(awk '
     /^use *=/ { gsub(/"/, "", $3); if (of != "toolchain") print "Downloading xim:" $3 }
 ' "$(dirname "$0")/../../modules/toolchain-model/data/builtin.toml")
 echo "$TOOLS" | grep -q "xim:ninja@" || { echo "::error::upgrade lane: the pinned ninja is not read from builtin.toml"; exit 1; }
+BELOW=''   # the payloads the index says are below its floor, as the run after says it takes them (snapshot)
 any_download() { grep -o "Downloading [^ ]*" "$W/$1.log" | sort -u | tr '\n' ' '; }
-downloads() { grep -o "Downloading [^ ]*" "$W/$1.log" | grep -vxF -f <(echo "$TOOLS") | sort -u | tr '\n' ' '; }
+downloads() { grep -o "Downloading [^ ]*" "$W/$1.log" | grep -vxF -f <(printf '%s\n' "$TOOLS" "${BELOW:-$TOOLS}") | sort -u | tr '\n' ' '; }
 new_project() {  # <dir> <bin>
   (cd "$W" && "$2" new "$1" > /dev/null 2>&1) || mkdir -p "$W/$1"
   printf '\n[toolchain]\ndefault = "%s"\n' "$TC" >> "$W/$1/mcpp.toml"
@@ -250,13 +254,19 @@ if [ "$VARIANT" = snapshot ]; then
   run new-index-update "$W" "$NEW" index update || fail "index update failed"
   grep -q "newer packagings" "$W/new-index-update.log" \
     || fail "index update does not name the newer packagings of installed payloads"
+  BELOW=$(sed -n "s/^ *\([^ ]*@[^ ]*\) (packaging revision .*below the index's floor.*/Downloading xim:\1/p" "$W/new-index-update.log")
 fi
 new_project p-new "$NEW"
 run new-run1 "$W/p-new" "$NEW" run || fail "the first run of the new mcpp failed"
 [ -z "$(downloads new-run1)" ] || fail "the first run downloaded: $(downloads new-run1)"
 # A payload replaced names its package (`Updating llvm@23.1.3  packaging
 # revision 0 → 1`); the vendored xlings update is not one.
-grep -Eq "^\s*(Updating|Reinstalling) [^ ]+@" "$W/new-run1.log" && fail "the first run replaced a payload"
+if [ -z "$BELOW" ]; then
+  grep -Eq "^\s*(Updating|Reinstalling) [^ ]+@" "$W/new-run1.log" && fail "the first run replaced a payload"
+elif grep -qxF "Downloading xim:$TC" <<<"$BELOW"; then
+  grep -q "Updating $TC .*below the index's floor" "$W/new-run1.log" || fail "the first run does not say why it replaced $TC"
+fi
+BELOW=''
 run new-run2 "$W/p-new" "$NEW" run || fail "the second run failed"
 [ -z "$(any_download new-run2)" ] || fail "the second run downloaded: $(any_download new-run2)"
 run new-run-old-project "$W/p-old" "$NEW" run || fail "the project the previous release made does not run"
@@ -278,8 +288,8 @@ fi
 
 if [ "$VARIANT" = snapshot ]; then
   run new-toolchain-list "$W" "$NEW" toolchain list || fail "toolchain list failed"
-  grep -q "packaging revision .* available" "$W/new-toolchain-list.log" \
-    || fail "toolchain list does not offer the newer packaging"
+  grep -q "packaging revision\|below the index's floor" "$W/new-toolchain-list.log" \
+    && fail "toolchain list has a packaging to replace after the run that replaced it"
 fi
 if [ "$VARIANT" = modules ]; then
   # A BMI of another spelling is not read: the dependency is rebuilt once (its

@@ -63,7 +63,7 @@ E2E commands{"commands", s::home_fixture, [] {
         expect(fatal(out.starts_with("mcpp " + expected))) << "Version mismatch: mcpp.toml=" << expected << ", --version='" << out << "'";
         // The help itself is the command tree's (tests/e2e/cli/usage.cpp).
         r = s::mcpp({"--help"}, here);
-        for (std::string_view w : {"Project:", "\n  new ", "\n  build ", "Packages:", "Machine:"})
+        for (std::string_view w : {"Project\n", "\n   new ", "\n   build ", "Packages\n", "Machine\n"})
             expect(fatal(e2e::contains(r.out, w))) << "--help missing '" << w << "'";
         e2e::expect_diagnostic("unknown command 'doesnotexist'");
         r = s::mcpp({"doesnotexist"}, here);
@@ -252,7 +252,7 @@ xpm = { linux = { ["1.0.0"] = { url = "https://example.invalid/w.tar.gz", sha256
         expect(fatal(e2e::exited(r, 127))) << "an unknown subcommand";
         r = p.mcpp({"index"});
         expect(fatal(e2e::exited(r, 2))) << "a command without its subcommand";
-        expect(fatal(e2e::contains(r.err, "a subcommand is required"))) << r.err;
+        expect(fatal(e2e::contains(r.err, "`mcpp index` takes a command: list, add,"))) << r.err;
         expect(fatal(r.out.empty())) << "a usage error wrote to stdout: " << r.out;
         r = p.mcpp({"xpkg", "parse", "./no-such-descriptor.lua", "--format", "json"});
         expect(fatal(e2e::exited(r, 1))) << "xpkg parse on a missing file";

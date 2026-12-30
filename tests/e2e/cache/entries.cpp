@@ -656,7 +656,8 @@ E2E entries{"entries", s::home_fixture, [] {
         r = p.mcpp({"cache", "gc", "--older-than", "3650d", "--dry-run"}, home);
         expect(fatal(e2e::succeeded(r))) << "B: " << s::text(r);
         for (const auto& h : held)
-            expect(fatal(s::lacks(s::text(r), "would remove xpkgs/" + h + " "))) << "B: the collection lists a held payload " << h << "\n" << s::text(r);
+            expect(fatal(s::lacks(s::text(r), h.substr(0, h.find('/')) + "@" + h.substr(h.find('/') + 1))))
+                << "B: the collection lists a held payload " << h << "\n" << s::text(r);
         const auto first = held.front();
         const auto aged = roots / (first.substr(0, first.find('/')) + "@" + first.substr(first.find('/') + 1));
         expect(fatal(e2e::succeeded(e2e::run({.argv = {"touch", "-h", "-t", "200001010000", aged.string()}})))) << "C: the root could not be aged";

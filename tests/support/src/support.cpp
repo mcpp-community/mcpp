@@ -169,6 +169,7 @@ bool provides(std::string_view c) {
     }
     if (c == "mingw") return payload("xim-x-mingw-gcc/*/bin/g++.exe");
     if (c == "nasm") return on_path("nasm") || payload("xim-x-nasm/*/nasm", false) || payload("xim-x-nasm/*/bin/nasm", false);
+    if (c == "cmake") return cmake_program().has_value();
     if (c == "scan-deps")
         return on_path("clang-scan-deps") || payload("xim-x-llvm/*/bin/clang-scan-deps", false) ||
                payload("xim-x-llvm/*/bin/clang-scan-deps.exe", false);
@@ -231,6 +232,12 @@ fs::path payload_root(std::string_view package, std::string_view version) {
     if (std::error_code ec; fs::exists(mine, ec))
         return mine;
     return user_dir() / ".xlings/data/xpkgs" / package / version;
+}
+
+std::optional<fs::path> cmake_program() {
+    const auto version = newest_payload("xim-x-cmake", "bin/cmake");
+    if (!version || version_less(*version, "4.3")) return std::nullopt;
+    return payload_root("xim-x-cmake", *version) / "bin/cmake";
 }
 
 // ---- mcpp ----------------------------------------------------------------------------------------

@@ -1900,14 +1900,6 @@ int install_from(const Env& env, const std::filesystem::path& dir, std::span<con
                                                {"yes", true}, {"bundle", dir.string()}});
 }
 
-int collect_store(const Env& env, bool dryRun) {
-    // A collection removes payloads an install of another process may be
-    // about to name: it holds the turn every writer of the home's state holds.
-    std::optional<mcpp::home::Turn> turn;
-    if (!dryRun && !hold_state_turn(turn, env, "collecting the store")) return 1;
-    return run_capability_shown(env, "collect_store", nlohmann::json{{"dry_run", dryRun}});
-}
-
 std::expected<nlohmann::json, std::string>
 capability_record(const Env& env, std::string_view capability, const nlohmann::json& args, std::string_view kind) {
     auto r = call(env, capability, args.dump(), nullptr);
@@ -1921,6 +1913,23 @@ capability_record(const Env& env, std::string_view capability, const nlohmann::j
         if (j.is_object()) return j;
     }
     return std::unexpected(std::format("the provider's `{}` answered no `{}` record", capability, kind));
+}
+
+std::expected<mcpp::provider::StoreCollection, std::string> collect_store(const Env& env, bool dryRun) {
+    // A collection removes payloads an install of another process may be
+    // about to name: it holds the turn every writer of the home's state holds.
+    std::optional<mcpp::home::Turn> turn;
+    if (!dryRun) {
+        turn.emplace(state_dir(env), mcpp::provider::kStateTurn,
+                     mcpp::home::LockRequest{.resource = "the install state of this home", .doing = "collecting the store"});
+        if (auto why = refused_turn(turn); !why.empty()) return std::unexpected(std::move(why));
+    }
+    const auto record = capability_record(env, "collect_store", nlohmann::json{{"dry_run", dryRun}}, "store_collected");
+    if (!record) return std::unexpected(record.error());
+    mcpp::provider::StoreCollection out{.bytes = record->value("bytes", std::uintmax_t{0})};
+    for (const auto& p : record->value("removed", nlohmann::json::array()))
+        out.payloads.push_back({p.value("name", std::string{}), p.value("version", std::string{}), p.value("bytes", std::uintmax_t{0})});
+    return out;
 }
 
 std::string adopt_index_snapshot(const Env& env, std::string_view name, const std::filesystem::path& snapshot) {
@@ -2253,7 +2262,7 @@ void ensure_init(const Env& env, bool quiet) {
     std::filesystem::create_directories(env.home, ec);
 
     if (!quiet)
-        print_status("Initialize", "mcpp sandbox layout (one-time)");
+        print_status("Initializing", "mcpp's registry (one-time)");
     mcpp::log::ScopedTimer _t_init("init", "sandbox layout (xlings self init)");
     // `self init` initialises the global sandbox, so it runs in global mode
     // whatever the caller's project directory is.
@@ -2302,7 +2311,7 @@ void ensure_patchelf(const Env& env, bool quiet,
     }
 
     if (!quiet)
-        print_status("Bootstrap", "patchelf into mcpp sandbox (one-time)");
+        print_status("Installing", "patchelf into mcpp's registry (one-time)");
     mcpp::log::ScopedTimer _t_pe("init", std::format("bootstrap patchelf@{}", pinned::kPatchelfVersion));
     int rc = install_with_progress(env,
         std::format("xim:patchelf@{}", pinned::kPatchelfVersion), cb, quiet);
@@ -2376,7 +2385,7 @@ void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& 
             .contains(std::format("[\"{}\"]", pinned::kOkrunVersion));
         int rc = 1;
         if (kept.empty() || (listed && !asked)) {
-            if (!quiet) print_status("Bootstrap", "okrun, the entry of mcpp's registry (one-time)");
+            if (!quiet) print_status("Installing", "okrun, the entry of mcpp's registry (one-time)");
             mcpp::log::ScopedTimer _t("init", std::format("bootstrap okrun@{}", pinned::kOkrunVersion));
             rc = install_with_progress(env, std::format("xim:okrun@{}", pinned::kOkrunVersion), cb, quiet);
             runner = program();
@@ -2452,8 +2461,8 @@ void ensure_ninja(const Env& env, bool quiet,
     // it leaves as it is (design 2026-12-18 §5.13): nothing is replaced.
     const bool owners = !env.binary.empty();
     if (!quiet)
-        print_status(other.empty() || owners ? "Bootstrap" : "Updating",
-            other.empty() ? std::string("ninja into mcpp sandbox (one-time)")
+        print_status(other.empty() || owners ? "Installing" : "Updating",
+            other.empty() ? std::string("ninja into mcpp's registry (one-time)")
             : owners      ? std::format("ninja {} (for build programs) beside the home's ninja {}, whose selection stays",
                                         pinned::kNinjaVersion, other)
                           : std::format("ninja {} -> {} (for build programs, through xlings)", other, pinned::kNinjaVersion));

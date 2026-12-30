@@ -58,6 +58,8 @@ import mcpp.modgraph.glob;
 import mcpp.scaffold;               // a package's templates
 import mcpp.toolchain.platform;
 import mcpp.ui;
+import mcpp.ui.terminal;
+import mcpplibs.cliui;
 import mcpp.diag;
 import mcpp.wire;
 
@@ -509,102 +511,81 @@ int package_info(const std::string& spelling, const InfoOptions& o) {
         return 0;
     }
 
-    using mcpp::ui::Role;
-    using mcpp::ui::styled;
-    constexpr std::size_t kKey = 15;
-    // A terminal shows a row whole or cut at its edge with `...`, as `search` does; a pipe and an
-    // agent read it whole. A value that carries its style is short and is not cut.
-    const auto columns = mcpp::ui::result_columns();
-    const auto fitted = [&](std::string_view value, std::string_view aside) -> std::string {
-        const std::size_t used = 2 + kKey + (aside.empty() ? 0 : 3 + mcpp::ui::display_width(aside));
-        if (columns == 0 || value.find('\x1b') != std::string_view::npos || columns < used + 8
-            || used + mcpp::ui::display_width(value) <= columns)
-            return std::string(value);
-        return std::string(value.substr(0, columns - used - 3)) + "...";
+    // The package on a row of its own and what it is; what the index says of it; what its manifest declares; what
+    // this project states; and the two commands a reader of it goes on with.
+    using namespace mcpplibs::cliui;
+    const auto field = [](std::string label, std::string value, std::string remark = {}) {
+        Field out{.label = std::move(label), .value = {{std::move(value)}}};
+        if (!remark.empty()) out.remark = {{std::move(remark), Role::Muted}};
+        return out;
     };
-    const auto row = [&](std::string_view key, std::string_view value, std::string_view aside = {}) {
-        std::println("  {}{}{}{}", styled(Role::Field, key), std::string(kKey - std::min(kKey - 1, key.size()), ' '),
-                     fitted(value, aside), aside.empty() ? std::string{} : "   " + styled(Role::Aside, aside));
-    };
-    const auto more = [&](std::string_view value, std::string_view aside = {}) {
-        std::println("  {}{}{}", std::string(kKey, ' '), fitted(value, aside),
-                     aside.empty() ? std::string{} : "   " + styled(Role::Aside, aside));
-    };
-    const auto list = [&](std::string_view key, const std::vector<std::string>& values) {
-        if (values.empty()) { row(key, "none"); return; }
-        row(key, values.front());
-        for (std::size_t i = 1; i < values.size(); ++i) more(values[i]);
+    const auto listed = [&](std::vector<Field>& to, std::string label, const std::vector<std::string>& values, bool folded = false) {
+        if (values.empty()) { to.push_back(field(std::move(label), "none")); return; }
+        Field out{.label = std::move(label), .folded = folded, .more = "… {} more"};
+        for (const auto& value : values) out.list.push_back({{value, Role::Plain, false, true}});
+        to.push_back(std::move(out));
     };
 
-    mcpp::ui::result_block();
-    std::println("{} {}   {}", styled(Role::Literal, p.named.identity), version, join(p.d.catalog.licenses));
-    if (!p.hit.description.empty()) std::println("{}", printable(p.hit.description));
-    std::println("");
-    row("versions", p.d.versions.empty() ? std::string("none published")
-                    : std::format("{} ({})", mcpp::manifest::join_versions_desc(p.d.versions, mcpp::manifest::kVersionsShown),
-                                  p.d.versions.size()));
-    row("systems", systems.empty() ? std::string("none") : join(systems));
-    if (!p.d.catalog.repo.empty()) row("repository", p.d.catalog.repo);
-    row("index", index);
+    std::vector<Field> published, declared, stated;
+    listed(published, "versions", p.d.versions, /*folded=*/true);
+    listed(published, "systems", systems);
+    if (!p.d.catalog.licenses.empty()) published.push_back(field("license", join(p.d.catalog.licenses)));
+    if (!p.d.catalog.repo.empty()) published.push_back(field("repository", p.d.catalog.repo));
+    published.push_back(field("index", index));
     if (tool) {
-        row("kind", "tool or runtime", "(the project environment, [xlings.dependencies])");
+        published.push_back(field("kind", "tool or runtime", "of the project environment, [xlings.dependencies]"));
     } else if (c.state != "not-fetched") {
-        std::println("");
-        if (!heldVersion.empty())
-            std::println("  {}", styled(Role::Aside, std::format("from {}, the version this home holds ({}: --fetch)",
-                                                                 heldVersion, version)));
+        if (!heldVersion.empty()) declared.push_back(field("read from", heldVersion, std::format("the version this home holds; --fetch reads {}", version)));
         if (c.state == "unreadable") {
-            row("manifest", "unreadable", c.error);
+            declared.push_back(field("manifest", "unreadable", c.error));
         } else {
-            row("kind", c.kind);
+            declared.push_back(field("kind", c.kind));
+            std::vector<std::string> names;
             if (c.files) {
-                if (c.modules.empty()) row("modules", "none");
-                for (std::size_t i = 0; i < c.modules.size(); ++i) {
-                    const auto aside = c.modules[i].second.empty() ? std::string{}
-                                     : std::format("(feature {})", c.modules[i].second);
-                    if (i == 0) row("modules", c.modules[i].first, aside);
-                    else more(c.modules[i].first, aside);
-                }
+                for (auto const& [name, feature] : c.modules)
+                    names.push_back(feature.empty() ? name : std::format("{} (feature {})", name, feature));
+                listed(declared, "modules", names);
             }
-            if (c.features.empty()) row("features", "none");
-            for (std::size_t i = 0; i < c.features.size(); ++i) {
-                const auto& ft = c.features[i];
-                const auto text = ft.isDefault ? ft.name + " (default)" : ft.name;
-                if (i == 0) row("features", text, printable(ft.description));
-                else more(text, printable(ft.description));
-            }
-            std::vector<std::string> lines;
-            for (auto const& [name, requirement] : c.dependencies) lines.push_back(std::format("{} {}", name, requirement));
-            list("dependencies", lines);
-            lines.clear();
-            for (auto const& [name, reexport] : c.buildDependencies)
-                lines.push_back(reexport ? std::format("{} (re-exported)", name) : name);
-            list("build deps", lines);
+            // A feature has a sentence of its own, so each has a row.
+            if (c.features.empty()) declared.push_back(field("features", "none"));
+            for (const auto& ft : c.features)
+                declared.push_back(field(&ft == &c.features.front() ? "features" : "", ft.isDefault ? ft.name + " (default)" : ft.name, printable(ft.description)));
+            names.clear();
+            for (auto const& [name, requirement] : c.dependencies) names.push_back(std::format("{} {}", name, requirement));
+            listed(declared, "dependencies", names);
+            names.clear();
+            for (auto const& [name, reexport] : c.buildDependencies) names.push_back(reexport ? std::format("{} (re-exported)", name) : name);
+            listed(declared, "build deps", names);
             if (c.files) {
-                list("templates", c.templates);
+                listed(declared, "templates", c.templates);
                 if (c.sheet.state == "present") {
                     const auto shown = c.sheet.lines ? *c.sheet.lines : c.sheet.stated ? c.sheet.total : kInferredLines;
-                    row("skill doc", std::format("{}, {} lines{}", c.sheet.path, c.sheet.total,
-                                                 c.sheet.description.empty() ? std::string{} : ": " + c.sheet.description),
-                        shown < c.sheet.total ? std::format("(the first {} printed)", shown) : std::string{});
+                    declared.push_back(field("skill doc", std::format("{}, {} lines{}", c.sheet.path, c.sheet.total,
+                                                                      c.sheet.description.empty() ? std::string{} : ": " + c.sheet.description),
+                                             shown < c.sheet.total ? std::format("the first {} are printed", shown) : std::string{}));
                 } else {
-                    row("skill doc", "none");
+                    declared.push_back(field("skill doc", "none"));
                 }
             }
         }
     }
-    if (!here.table.empty()) {
-        std::println("");
-        row("this project", std::format("[{}] {}", here.table, here.stated),
-            here.locked.empty() ? std::string{} : std::format("locked {}", here.locked));
-    }
-    std::println("");
-    if (!add.empty() && here.table.empty()) row("add", styled(Role::Literal, add));
-    if (!tool) row("usage", styled(Role::Literal, usage));
+    if (!here.table.empty())
+        stated.push_back(field("this project", std::format("[{}] {}", here.table, here.stated),
+                               here.locked.empty() ? std::string{} : std::format("locked at {}", here.locked)));
+    Message next;
+    if (!add.empty() && here.table.empty()) next.next.push_back({add, "adds it to this project"});
+    if (!tool) next.next.push_back({usage, "how it is used"});
     // What `--fetch` adds, when something is unread and no other version stands in.
-    if (!tool && heldVersion.empty())
-        if (const auto rows = unread_rows(c); !rows.empty())
-            mcpp::diag::closing("info", std::format("mcpp info {} --fetch adds {}", p.named.identity, rows));
+    const auto unread = !tool && heldVersion.empty() ? unread_rows(c) : std::string{};
+    const bool person = mcpp::ui::in_blocks(mcpp::ui::terminal::Stream::Out);
+    if (!unread.empty() && person) next.next.push_back({std::format("mcpp info {} --fetch", p.named.identity), "adds " + unread});
+    auto title = prose::qualified_name(std::format("{}@{}", p.named.identity, version));
+    show(Fields{.title = std::move(title), .about = {{printable(p.hit.description)}},
+                .groups = {std::move(published), std::move(declared), std::move(stated)}},
+         screen::Kind::Fields);
+    show(next, screen::Kind::Message);
+    if (!unread.empty() && !person)
+        mcpp::diag::closing("info", std::format("`mcpp info {} --fetch` adds {}", p.named.identity, unread));
     return 0;
 }
 

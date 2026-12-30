@@ -563,7 +563,7 @@ std::string local_include_flags(const CompileUnit& cu,
     // and silences them with `/external:W0`; NASM has no such attribute.
     if (!cu.localIncludeDirsSystem.empty() && msvcDialect && !nasmUnit) flags += " /external:W0";
     for (auto const& inc : cu.localIncludeDirsSystem) {
-        std::string_view pfx = nasmUnit ? "-I" : (msvcDialect ? "/external:I" : "-isystem");
+        const std::string_view pfx = nasmUnit ? "-I" : d.systemIncludePrefix;
         flags += ' ';
         flags += mcpp::build::include_token(d, inc, pfx, mcpp::build::PathForm::Generic);
     }
@@ -3451,7 +3451,6 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     auto pick_rule = [](const mcpp::build::CompileUnit& cu) -> std::string {
         if (cu.uses_module_rule()) return "cxx_module";
         switch (cu.kind) {
-            case mcpp::SourceKind::ModuleInterface: return "cxx_module";
             case mcpp::SourceKind::C:               return "c_object";
             case mcpp::SourceKind::GasAsm:
                 return cu.source.extension() == ".S" ? "asm_object"
@@ -4336,7 +4335,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         // spell the msvc case `foo.dll.lib`, i.e. a name nothing else in mcpp
         // agrees with — the name belongs to plan.cppm's import_library_for, and
         // this is how it gets to the command. The SPELLING belongs to the
-        // dialect table, same as `archiveRemoveArg`.
+        // dialect table.
         const bool sepLinker =
             dial.linkStyle == mcpp::toolchain::CommandDialect::LinkStyle::SeparateLinker;
         if (!lu.importLibrary.empty()) {
@@ -5695,10 +5694,15 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     const bool buildTimedOut = ran.timedOut;
     const bool reported = ran.reported;
     stage("ninja");
-    if (compilerRun) {
-        if (auto settled = compilerRun->finish(); !settled)
-            return std::unexpected(BuildError{settled.error(), plan.outputDir});
-    }
+    // A DEADLINE ENDS COMPILERS IN THE MIDDLE OF THEIR WORK, and one that was ended leaves no certificate: the run that
+    // is settled says so, and it is not why the build ended. Said as the reason, the deadline was reported as a compile
+    // that failed (macOS, by the moment at which the controller was ended).
+    std::string unsettled;
+    if (compilerRun)
+        if (auto settled = compilerRun->finish(); !settled) {
+            if (!buildTimedOut) return std::unexpected(BuildError{settled.error(), plan.outputDir});
+            unsettled = settled.error() + "\n";
+        }
     bool ok = (ninjaExit == 0) && !buildTimedOut;
     const auto bmiRun = mcpp::buildopt::keep::run_end(plan.outputDir);
     for (auto const& line : mcpp::buildopt::keep::summary(bmiRun))
@@ -5739,6 +5743,8 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
         std::string partial = !report ? out
             : reported || opts.verbose ? std::string{}
             : filter_ninja_output(out, command_prefixes(flags, plan));
+        if (!partial.empty() && !partial.ends_with('\n')) partial += '\n';
+        partial += unsettled;
         return std::unexpected(BuildError{
             std::format("build timed out after {}s", opts.buildTimeoutSecs),
             plan.outputDir / plan.graphFile, std::move(partial), /*timedOut=*/true});

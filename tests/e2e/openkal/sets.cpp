@@ -497,7 +497,7 @@ E2E sets{"sets", s::home_fixture, timeout{std::chrono::minutes{45}}, [] {
             expect(fatal(e2e::contains(text, flag))) << "E: " << flag << " is not among the common options: " << text;
         for (std::string_view flag : {"--compress", "--merge", "--no-universal"})
             expect(fatal(s::lacks(text, flag))) << "E: " << flag << " is in the compact help: " << text;
-        expect(fatal(e2e::contains(text, "more options: mcpp pack --help --all"))) << "E: the help does not count what it left out: " << text;
+        expect(fatal(e2e::contains(text, "mcpp pack --help --all"))) << "E: the help does not count what it left out: " << text;
         r = app.mcpp({"pack", "--help", "--all"});
         expect(fatal(e2e::succeeded(r))) << "E: pack --help --all: " << s::text(r);
         for (std::string_view flag : {"--compress", "--merge", "--no-universal"})

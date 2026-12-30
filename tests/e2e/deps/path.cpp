@@ -233,11 +233,11 @@ E2E path{"path", s::home_fixture, [] {
         expect(eq(r.status, 1)) << "remove nonexistent should exit 1: " << s::text(r);
         app.write("mcpp.lock", "version = 1\n[package.bar]\nversion = \"2.0.0\"\nsource  = \"mcpplibs+https://example.com\"\nhash    = \"sha256:placeholder\"\n");
         r = app.mcpp({"update", "bar"}, fresh);
-        expect(fatal(e2e::contains(s::text(r), "Updated bar in mcpp.lock"))) << "update bar: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "bar is no longer held by mcpp.lock"))) << "update bar: " << s::text(r);
         expect(s::lacks(app.read("mcpp.lock"), "bar")) << "update bar did not drop bar from the lock: " << app.read("mcpp.lock");
         app.write("mcpp.lock", "version = 1\n");
         r = app.mcpp({"update"}, fresh);
-        expect(fatal(e2e::contains(s::text(r), "every dependency: mcpp.lock cleared"))) << "update: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "No dependency is held by mcpp.lock any more"))) << "update: " << s::text(r);
         expect(!app.exists("mcpp.lock")) << "the lock was not removed";
     };
 

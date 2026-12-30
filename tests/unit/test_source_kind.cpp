@@ -49,6 +49,14 @@ UTest classifies_every_built_in_role{"SourceKind/ClassifiesEveryBuiltInRole", []
         expect(eq(mcpp::classify(r.path, t), r.want)) << r.path;
 }};
 
+UTest a_prebuilt_unit_is_compiled_and_not_linked{"SourceKind/APrebuiltUnitIsCompiledAndNotLinked", [] {
+    // Its importers read what it is compiled into; the library that was built with it holds its object.
+    const auto k = SourceKind::PrebuiltInterface;
+    expect(mcpp::produces_bmi(k) && mcpp::is_cxx_like(k) && mcpp::affects_graph_shape(k));
+    expect(!mcpp::links_unconditionally(k) && !mcpp::is_scan_exempt(k));
+    expect(eq(mcpp::to_string(k), "prebuilt-interface"));
+}};
+
 UTest case_is_never_folded{"SourceKind/CaseIsNeverFolded", [] {
     // `.S` and `.s` are DIFFERENT LANGUAGES here — `.S` goes through the C
     // preprocessor, `.s` does not. Any normalization that lowercases would

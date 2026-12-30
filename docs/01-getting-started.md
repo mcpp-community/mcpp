@@ -91,7 +91,7 @@ into the shell's own configuration, which mcpp does not edit:
 
 ```
 $ mcpp self completion bash
-       Wrote /home/user/.mcpp/config/shell/mcpp.bash
+✓  Wrote /home/user/.mcpp/config/shell/mcpp.bash
 source '/home/user/.mcpp/config/shell/mcpp.bash'   # in ~/.bashrc
 ```
 

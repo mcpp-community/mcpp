@@ -334,7 +334,7 @@ main = "main.cpp"
         r = s::mcpp({"cache", "gc", "--older-than", "1s"}, nowhere, quiet_home);
         expect(fatal(e2e::succeeded(r))) << "C: mcpp cache gc failed\n" << s::text(r);
         // The entry of the bundled module, beside the units the cache kept of the two builds.
-        expect(fatal(s::has_line(s::text(r), R"(Collected _engine/mcpp-build-module@)"))) << "C: gc did not collect the entry of the bundled module\n" << s::text(r);
+        expect(fatal(s::has_line(s::text(r), R"(_engine/mcpp-build-module@)"))) << "C: gc did not collect the entry of the bundled module\n" << s::text(r);
         fs::last_write_time(alpha.at("build.mcpp"), fs::file_time_type::clock::now());
         alpha.write("build.mcpp", alpha.read("build.mcpp") + "// edited\n");
         r = alpha.mcpp({"build"}, home);

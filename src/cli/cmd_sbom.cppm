@@ -35,6 +35,7 @@ int cmd_sbom(const mcpplibs::cmdline::ParsedArgs& parsed);
 
 module :private;
 
+import mcpp.diag;
 import mcpp.libs.json_fields;   // the document's strings
 
 import mcpp.lockfile;
@@ -129,7 +130,7 @@ int cmd_sbom(const mcpplibs::cmdline::ParsedArgs& parsed) {
         // which is a true answer. A project that has never been built also has
         // no lock, and that answer would be false. The note distinguishes them
         // for the reader, who is the only one who knows which case they are in.
-        mcpp::ui::info("note",
+        mcpp::diag::note("sbom",
             "no mcpp.lock: reporting the root package only. If this project has "
             "dependencies, build it once so the resolution is recorded.");
     }
@@ -234,8 +235,7 @@ int cmd_sbom(const mcpplibs::cmdline::ParsedArgs& parsed) {
             return 2;
         }
         f << out;
-        mcpp::ui::info("sbom", std::format("wrote {} ({} component{})", *o,
-            pkgs.size(), pkgs.size() == 1 ? "" : "s"));
+        mcpp::ui::done(std::format("Wrote {}", *o), std::format("{} component{}", pkgs.size(), pkgs.size() == 1 ? "" : "s"));
     } else {
         mcpp::ui::document(out);
     }

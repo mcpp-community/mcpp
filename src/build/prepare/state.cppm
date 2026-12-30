@@ -1948,6 +1948,7 @@ std::string effective_constraint(const PrepareState& state, const ResolvedKey& k
 std::string requests_of(const PrepareState& state, const ResolvedKey& key, const ResolvedRecord& r);
 // A version a resolution leaves: the requests it made there are withdrawn.
 void supersede_version(PrepareState& state, const ResolvedKey& key, const ResolvedRecord& r);
+void resume_version(PrepareState& state, const ResolvedKey& key, const std::string& version);
 // The build program of a version no slot holds any longer: its queued
 // requests leave the walk.
 void withdraw_program(PrepareState& state, const std::string& scope);

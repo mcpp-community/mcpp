@@ -1,6 +1,6 @@
 [package]
 name        = "mcpp"
-version     = "2026.12.29.2"
+version     = "2026.12.31.1"
 description = "Modern C++ build & package management tool"
 license     = "Apache-2.0"
 authors     = ["mcpp-community"]
@@ -64,16 +64,16 @@ nlohmann.json = "3.12.0"
 # §5), the same on every host and never looked for on PATH. One graph holds the collection or a
 # library's old package of the same module names, never both.
 mcpplibs.mwrap = { version = "2026.12.23.1", features = ["libc", "zlib", "zstd", "xz"] }
-mcpplibs.os = "0.4.26"
+mcpplibs.os = "0.4.27"
 # Where each system keeps its trusted roots, for the git a machine without one is given.
 mcpplibs.tinyhttps = "0.3.10"
 # xlings as a library: the provider's in-process transport (design 2026-12-18 D4, D5). Its own
 # packages (base's luban.*, xlings' modules) are its transitive dependencies. Two that mcpp uses
-# itself are named beside it: the pictures of the status row, of the same commit, and base's reader
-# of git repositories, at the commit that release of xlings names.
-xlings.libxlings = { git = "https://github.com/openxlings/xlings", rev = "13bb1756709d5dacdc6ba128148d519c79a09975" }
-xlings.dots      = { git = "https://github.com/openxlings/xlings", rev = "13bb1756709d5dacdc6ba128148d519c79a09975" }
-luban.git        = { git = "https://github.com/luban-os/base.git", rev = "4a30d78b2cb1e91a2b5d6d4d505e5859e41606b0" }
+# itself are named beside it, each at the commit that revision of xlings names: what a command shows
+# (its blocks, its help pages, the pictures of the status row), and base's reader of git repositories.
+xlings.libxlings = { git = "https://github.com/openxlings/xlings", rev = "c9878d5a569ab5a2252f2bbf132d79cd486ff5fe" }
+mcpplibs.cliui   = { git = "https://github.com/mcpplibs/cliui.git", rev = "bae905c835acfa135f224b6c49343bf11d8a3dfe", features = ["cmdline"] }
+luban.git        = { git = "https://github.com/luban-os/base.git", rev = "43b909b6eeddb90b4816907ee36b71c72a9ebbb1" }
 # The ninja that runs mcpp's build graphs, in its process (`import ninja;`, mcpp.build.graph_run).
 mcpplibs.ninja   = { git = "https://github.com/mcpp-community/ninja", rev = "5d5326f5e6a95d41341ad3f9cc8f38612ddd0498" }
 

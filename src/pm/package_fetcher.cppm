@@ -666,9 +666,7 @@ Fetcher::add_repo(std::string_view name, std::string_view url) {
     auto r = call("add_repo", args);
     if (!r) return std::unexpected(r.error());
     if (r->exitCode != 0) {
-        std::string msg = "add_repo failed";
-        if (r->error) msg += ": " + r->error->message;
-        return std::unexpected(CallError{msg});
+        return std::unexpected(CallError{r->error ? r->error->message : std::string("the index could not be added")});
     }
     return {};
 }
@@ -679,9 +677,7 @@ Fetcher::remove_repo(std::string_view name) {
     auto r = call("remove_repo", args);
     if (!r) return std::unexpected(r.error());
     if (r->exitCode != 0) {
-        std::string msg = "remove_repo failed";
-        if (r->error) msg += ": " + r->error->message;
-        return std::unexpected(CallError{msg});
+        return std::unexpected(CallError{r->error ? r->error->message : std::string("the index could not be removed")});
     }
     return {};
 }

@@ -448,6 +448,7 @@ reason platform-phase-directive
 reason platform-target-unserved
 reason platform-tool-absent
 reason platform-version-group
+reason product-directory-collision
 reason program-cxx-runtime-split
 reason provider-home-problem
 reason provider-not-owned

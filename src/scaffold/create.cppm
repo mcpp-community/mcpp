@@ -64,6 +64,7 @@ import mcpp.pm.index_refresh;   // a home without the index fetches it for the t
 import mcpp.toolchain.platform;
 import mcpp.pm.resolver;
 import mcpp.ui;
+import mcpplibs.cliui;
 import mcpp.diag;
 import mcpp.log;
 import mcpp.run;
@@ -119,20 +120,16 @@ fetch_template_package(const mcpp::scaffold::TemplateSpec& spec) {
     auto found = mcpp::pm::lookup_or_refresh(registryOnly, direct.candidates, *cfg, selector);
     if (!found.error.empty()) return std::unexpected(found.error);
     if (!found.hit) {
-        auto defaultNote = spec.package.namespace_
-            ? std::string{}
-            : std::format(" (namespace omitted means '{}')",
-                          mcpp::pm::kDefaultNamespace);
         auto namespaceHint = (!spec.package.namespace_ && spec.templateName)
             ? std::format(
-                " ':' selects a template inside package '{}'; if you intended "
-                "a namespace, write '{}.{}'.",
+                "\n  help: ':' names a template inside the package '{}'; a namespace is written '{}.{}'",
                 spec.package.name, spec.package.name, *spec.templateName)
             : std::string{};
         return std::unexpected(std::format(
-            "template package '{}'{} not found for exact identity ({}, {}) "
-            "in mcpp-index (check the selector, or run `mcpp index update`).{}",
-            selector, defaultNote, coordinate.namespace_, coordinate.shortName,
+            "no template package '{}' in the index: ({}, {}) is not found{}{}\n"
+            "  help: `mcpp index update` takes the index as it is now",
+            selector, coordinate.namespace_, coordinate.shortName,
+            spec.package.namespace_ ? std::string{} : std::format("\n  a name without a namespace is one of '{}'", mcpp::pm::kDefaultNamespace),
             namespaceHint));
     }
     auto lua = std::move(found.hit->lua);
@@ -190,15 +187,14 @@ fetch_template_package(const mcpp::scaffold::TemplateSpec& spec) {
 
 void print_template_listing(const FetchedTemplatePackage& pkg,
                             const std::vector<mcpp::scaffold::TemplateEntry>& entries) {
-    std::println("Templates in {}@{}:", pkg.selector, pkg.version);
-    for (auto& t : entries) {
-        std::println("  {:<14}{}{}", t.name,
-                     t.meta.isDefault ? "(default)  " : "           ",
-                     t.meta.description);
-    }
-    std::println("");
-    std::println("usage: mcpp new <name> --template {}[@ver][:<template>]",
-                 pkg.selector);
+    using namespace mcpplibs::cliui;
+    Rows rows{.columns = {{}, {Overflow::Wrap}, {}}};
+    for (auto& t : entries)
+        rows.rows.push_back({.cells = {{{t.name, Role::Plain, true}}, {{t.meta.description}},
+                                       {{t.meta.isDefault ? "default" : "", Role::Muted}}}});
+    show(rows, screen::Kind::Rows);
+    show(Message{.next = {{std::format("mcpp new <name> --template {}@{}:<template>", pkg.selector, pkg.version),
+                           "creates a package from one of them"}}}, screen::Kind::Message);
 }
 
 namespace {
@@ -326,14 +322,12 @@ std::string shown_path(const std::filesystem::path& dir) {
 }
 
 // THE TWO LINES `mcpp new` SAYS (design 2026-12-06 §4.4): what it made, where,
-// and the repository it made, as one verb line; then the next command, as the
-// closing `tip:`.
+// and the repository it made; then the next command, as the closing notice.
 int report_created(std::string_view what, const std::filesystem::path& dir, std::string_view next) {
     const auto vcs = init_vcs(dir);
     if (vcs.status != 0) return vcs.status;
-    mcpp::ui::status("Created", std::format("{} at {}{}", what, shown_path(dir),
-                                            vcs.branch.empty() ? std::string{}
-                                                               : std::format(" (git repository, branch {})", vcs.branch)));
+    mcpp::ui::done(std::format("Created {} in {}", what, shown_path(dir)),
+                   vcs.branch.empty() ? std::string{} : std::format("git repository, branch {}", vcs.branch));
     if (!next.empty()) mcpp::diag::closing("new", next);
     return 0;
 }
@@ -435,7 +429,7 @@ int new_from_package_template(
 
     if (const int rc = report_created(std::format("{} from {}@{}:{}", project.qualifiedName, pkg->selector,
                                                   pkg->version, chosen->name),
-                                      tx.final_path(), std::format("cd {} && mcpp build", project.directoryName));
+                                      tx.final_path(), std::format("`cd {} && mcpp build` builds it", project.directoryName));
         rc != 0)
         return rc;
     // Where the template came from, for a reader who asks (`-v`): the route
@@ -445,8 +439,10 @@ int new_from_package_template(
         pkg->id.namespace_, pkg->id.shortName, pkg->indexRoute,
         pkg->descriptorDigest,
         pkg->payloadDigest.empty() ? "unavailable" : pkg->payloadDigest));
-    if (!chosen->meta.postMessage.empty())
-        mcpp::ui::line(chosen->meta.postMessage);
+    if (!chosen->meta.postMessage.empty() && !mcpp::ui::is_quiet())
+        mcpplibs::cliui::screen::write(mcpplibs::cliui::screen::Stream::Err, mcpplibs::cliui::screen::Kind::Detail,
+                                       mcpplibs::cliui::draw_lines(mcpplibs::cliui::Mark::None, chosen->meta.postMessage,
+                                                                   mcpplibs::cliui::screen::room(mcpplibs::cliui::screen::Stream::Err)));
     return 0;
 }
 
@@ -741,7 +737,7 @@ UTest greeting{"hello greets by name", [] {
 
     return report_created(std::format("{} package {}", lib ? "lib" : gui ? "gui" : "bin", project.qualifiedName),
                           tx.final_path(),
-                          std::format("cd {} && mcpp {}", project.directoryName, lib ? "test" : "run"));
+                          std::format("`cd {} && mcpp {}` builds and {} it", project.directoryName, lib ? "test" : "run", lib ? "tests" : "runs"));
 }
 
 int create_platform_project(const mcpp::scaffold::PortableProjectName& project) {
@@ -816,7 +812,7 @@ driver = "compiler"
         return 1;
     }
     return report_created(std::format("platform package {}, defining {},", project.qualifiedName, triple),
-                          tx.final_path(), std::format("cd {} && mcpp why platform", project.directoryName));
+                          tx.final_path(), std::format("`cd {} && mcpp why platform` shows what it defines", project.directoryName));
 }
 
 } // namespace mcpp::scaffold

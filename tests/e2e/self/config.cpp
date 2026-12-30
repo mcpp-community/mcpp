@@ -98,7 +98,7 @@ E2E config{"config", s::home_fixture, [] {
         r = h.mcpp({"self", "config"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         for (std::string_view key : {"config ", "mirror ", "index ", "cache.unused_days ", "cache.max_size ", "build.keep_days ", "provider ",
-                                     "provider binary ", "provider home ", "upstreams ", "archives ", "provider state "})
+                                     "provider home ", "upstreams ", "archives ", "provider state "})
             expect(e2e::contains(r.out, std::string(key))) << "no " << key << "line: " << r.out;
         expect(fatal(s::lacks(r.out, "/a/private/project") && s::lacks(r.out, "xim:a-payload") && s::lacks(r.out, "knownProjects")))
             << "the provider's record was shown: " << r.out;
@@ -193,7 +193,7 @@ E2E config{"config", s::home_fixture, [] {
         expect(fatal(e2e::contains(xj, "\"name\": \"mcpplibs\""))) << ".xlings.json repo name was not migrated: " << xj;
         expect(fatal(s::lacks(xj, "\"name\": \"mcpp-index\""))) << ".xlings.json still contains the legacy index name: " << xj;
         r = s::mcpp({"self", "config"}, s::case_dir(), o);
-        expect(fatal(e2e::succeeded(r) && e2e::contains(r.out, "index               = mcpplibs "))) << "self config did not show mcpplibs: " << s::text(r);
+        expect(fatal(e2e::succeeded(r) && e2e::contains(r.out, "index mcpplibs      = http"))) << "self config did not show mcpplibs: " << s::text(r);
         expect(fatal(s::lacks(r.out, "mcpp-index "))) << "self config still shows the legacy index: " << r.out;
     };
 

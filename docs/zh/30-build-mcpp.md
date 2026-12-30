@@ -157,6 +157,8 @@ int main() {
 | `mcpp::define(s)` | `mcpp:cfg=`（即 `-D<s>`，对 `cl.exe` 为 `/D<s>`：按构建目标所用的工具链拼写，`link_lib` 与 `link_search` 同此） |
 | `mcpp::generated(p)` | `mcpp:generated=` |
 | `mcpp::source(p)` | `mcpp:source=` |
+| `mcpp::prebuilt_interface(p)` *(协议 24)* | `mcpp:prebuilt-interface=` —— 程序所链接的预编译库的一个模块单元；见下 |
+| `mcpp::source_cxxflag(p, s)` *(协议 24)* | `mcpp:source-cxxflag=<p>\t<s>` —— 只属于源文件 `p` 的 C++ 命令的一个词：为程序找到的路径写出的一条 `[build] flags` |
 | `mcpp::include_dir(d)` / `mcpp::include_dir_after(d)` | `mcpp:include-dir=` / `mcpp:include-dir-after=` |
 | `mcpp::rerun_if_changed(p)` / `mcpp::rerun_if_env_changed(v)` | 对应的 `rerun-*` 指令 |
 | `mcpp::rerun_if_changed_glob(pat)` *(2026.8.6.2+)* | `mcpp:rerun-if-changed-glob=` —— 匹配 `pat` 的文件**集合**发生变化时重跑（见下） |
@@ -174,7 +176,7 @@ int main() {
 | `mcpp::run_host(h)` *(协议 17)* | `mcpp:run-host=` —— `"same-arch"` 或 `"any"`；即 `runner.host` |
 | `mcpp::runner(tok)` *(2026.8.19.2+)* | `mcpp:runner=` —— 见下 |
 | `mcpp::runner_spec` *(协议 19)* | `mcpp:runner-spec=` —— 一条陈述的 runner，与数据中的表逐字段对应；见下 |
-| `mcpp::cps_package` *(协议 22)* | `mcpp:cps-package=` —— 以 CPS 描述声明的、由其他构建系统安装的包，以 `include-dir`、`cflag`、`cxxflag`、`link-flag`、`runtime-search-dir`、`rerun-if-changed` 应用；见下 |
+| `mcpp::cps_package` *(协议 22)* | `mcpp:cps-package=` —— 以 CPS 描述声明的、由其他构建系统安装的包，以 `include-dir`、`cflag`、`cxxflag`、`link-flag`、`runtime-search-dir`、`rerun-if-changed` 应用，其模块以 `prebuilt-interface`、`source`、`source-cxxflag` 应用；见下 |
 | `mcpp::place_products(dir)` *(协议 23)* | `mcpp:place-products=` —— 工程中的又一个目录，每次构建成功后把本包的产物放到那里；见下 |
 | `mcpp::xpkg_dir(ns, name)` / `mcpp::xpkg_dir(name)` *(2026.8.19+)* | `[xlings.workspace]` 里声明的包的载荷目录 —— 本 manifest 声明的，或编进本构建程序的某个依赖声明的（2026.9.6.6+）；没声明或没安装时返回 `""`（见下） |
 | `mcpp::xpkg_source(ns, name)` / `mcpp::xpkg_program(ns, name)` *(协议 15)* | 该载荷从哪里来 —— `payload`、`override`、`pending` 或 `""` —— 以及一条覆盖点名的程序 |
@@ -329,8 +331,21 @@ imaging.submit();
 `version` 要求一个版本，`configuration` 覆盖 profile 的偏好。引擎在各前缀中找到 `<name>.cps`，以构建的平台核对它的
 平台，按组件的要求闭合组件，并在应用与记录任何指令之前，把它们所陈述的作为上表中的指令应用：程序的记录持有这些
 指令，描述改变时程序重新运行。程序运行时前缀已经存在。查找、匹配、配置与拒绝（`cps-no-matching-package`、
-`cps-components-unstated`、`cps-component-not-found`、`cps-description-invalid`）见
+`cps-components-unstated`、`cps-component-not-found`、`cps-description-invalid`）以及包的模块（2026.12.31.1+）见
 [14 —— Common Package Specification](14-cps.md)。
+
+### `prebuilt_interface` —— 预编译库的模块（2026.12.31.1+，协议 24）
+
+```cpp
+mcpp::link_flag("/opt/geo/lib/libgeo.a");
+mcpp::prebuilt_interface("/opt/geo/modules/geo.cppm");
+mcpp::prebuilt_interface("/opt/geo/modules/shape.ixx");      // export module geo:shape;
+mcpp::source_cxxflag("/opt/geo/modules/geo.cppm", "-DGEO_DEPTH=3");
+```
+
+在别处构建的库持有其接口单元的目标文件，消费者只需为取得 BMI 编译这些单元。如此指名的单元以包的选项编译，按模块名导入，
+目标文件不进入任何映像。文件须声明一个模块，扩展名不限，并在程序结束时存在。没有库持有其目标文件的单元是 `source`。
+以 CPS 描述陈述接口的库用 `cps_package` 声明，由它写出这些指令。
 ：`toolchain_dir` / `sysroot_dir`（2026.8.19.4+）
 
 ```cpp

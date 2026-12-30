@@ -216,10 +216,10 @@ main = "src/main.cpp"
         expect(e2e::succeeded(r)) << "a consumer of the package did not build\n" << s::text(r);
     };
     "243 pack library interface closure"_test = [] {
-        // The interface closure decides what is published and what is dropped: an
-        // implementation partition's source is withheld and its object kept in the archive;
-        // the published units' objects leave it; a root that imports the partition publishes
-        // it with a warning; restoring the root withholds it again; the consumer links.
+        // The interface closure decides what is published: an implementation partition's
+        // source is withheld and its object kept in the archive, as every unit's is; a root
+        // that imports the partition publishes it with a warning; restoring the root withholds
+        // it again; the consumer links.
         const auto tmp = s::case_dir();
         s::project lib{tmp / "mathkit", {{"src/mathkit.cppm", R"cpp(export module mathkit;
 export import :api;
@@ -255,8 +255,10 @@ kind = "lib"
             std::string members;
             for (const auto& m : s::archive_members(archives.front())) members += m + "\n";
             expect(fatal(e2e::contains(members, "secret.m.o"))) << "the implementation partition's OBJECT was dropped; nothing would link\n" << members;
-            expect(fatal(s::lacks(members, "mathkit.m.o"))) << "a published interface unit's object is still in the archive";
-            expect(fatal(s::lacks(members, "api.m.o"))) << "a published interface unit's object is still in the archive";
+            // The library is whole (design 2026-12-30): a consumer that compiles the interface for its BMI alone
+            // links the published units' objects from here, and mcpp's names its own before the archive.
+            for (std::string_view unit : {"mathkit.m.o", "api.m.o"})
+                expect(fatal(e2e::contains(members, unit))) << "the object of a published interface unit is not in the archive\n" << members;
         }
         const auto root = lib.read("src/mathkit.cppm");
         lib.write("src/mathkit.cppm", root + "import :secret;\n");

@@ -265,6 +265,10 @@ enum class Code {
     VcsUnavailable,
     // A test program and an executable target of one package write one file.
     TestOutputCollision,
+    // A program of the workspace's own package is the file `bin/<name>`, and a
+    // selected member's products are in the directory of that name: the member
+    // has no namespace to qualify it by (mcpp#1176).
+    ProductDirectoryCollision,
     // A toolchain named by path has no archiver, in its tree or on PATH.
     ToolchainHasNoArchiver,
     // A unit declares or imports a module, and the compiler has no C++
@@ -399,6 +403,7 @@ constexpr std::string_view name(Code c) {
         case Code::LockUnavailable:      return "lock-unavailable";
         case Code::VcsUnavailable:       return "vcs-unavailable";
         case Code::TestOutputCollision:  return "test-output-collision";
+        case Code::ProductDirectoryCollision: return "product-directory-collision";
         case Code::ToolchainHasNoArchiver: return "toolchain-has-no-archiver";
         case Code::CompilerWithoutModules: return "compiler-without-modules";
         case Code::NotAPackageOfMcppPack: return "not-a-package-of-mcpp-pack";
@@ -437,11 +442,17 @@ constexpr std::string_view name(Code c) {
 // so a later successful run cannot inherit an earlier run's reason.
 void record(Code c);
 Code take();
-// The packages, by their roots, whose own `[dev-dependencies]` close a circle
-// the plan refused (`package-cycle`). A plan without one of them does not have
-// that circle: the tests of a package are built only where it is selected.
-void record_cycle(std::vector<std::filesystem::path> closing);
-std::vector<std::filesystem::path> take_cycle();
+// The members, by their roots, a plan of several was refused for: a plan without
+// one of them is not refused for this. Those of `package-cycle` are the packages
+// whose own `[dev-dependencies]` close the circle, since the tests of a package
+// are built only where it is selected; that of `product-directory-collision` is
+// the member whose directory is a file.
+struct Members {
+    Code code = Code::None;
+    std::vector<std::filesystem::path> roots;
+};
+void record_members(Code c, std::vector<std::filesystem::path> roots);
+Members take_members();
 // The reason of a refusal that happened: the code its site recorded, else `other`, a refusal
 // whose branch has no token yet -- never `none` beside a refusal. Taken as `take` is, and
 // `other` is recorded as used, as a site's own code is.
@@ -468,7 +479,7 @@ namespace {
 // shared deliberately; the outer refusal is recorded last and wins, which is
 // the one the user was asking about.
 thread_local Code g_last = Code::None;
-thread_local std::vector<std::filesystem::path> g_closing;
+thread_local Members g_members;
 } // namespace
 
 void record(Code c) {
@@ -483,12 +494,12 @@ void record(Code c) {
 
 Code take() { Code c = g_last; g_last = Code::None; return c; }
 
-void record_cycle(std::vector<std::filesystem::path> closing) {
-    record(Code::PackageCycle);
-    g_closing = std::move(closing);
+void record_members(Code c, std::vector<std::filesystem::path> roots) {
+    record(c);
+    g_members = {c, std::move(roots)};
 }
 
-std::vector<std::filesystem::path> take_cycle() { return std::exchange(g_closing, {}); }
+Members take_members() { return std::exchange(g_members, {}); }
 
 Code take_refused() {
     if (const Code c = take(); c != Code::None) return c;

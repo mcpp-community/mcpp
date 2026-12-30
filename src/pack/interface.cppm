@@ -24,12 +24,14 @@
 // no `export`) also produces a `.m.o`, and its source must NOT be published.
 // `.m.o` means "module unit", not "interface".
 //
-// The same closure has a SECOND use, and getting that one wrong was also
-// measured: the archive members to delete before shipping are the objects of
-// the units being published as source — not every `.m.o`. Dropping every
-// `.m.o` deletes the implementation partition's real code, and every target
-// then fails to link with `undefined reference` to a symbol that is nowhere
-// in the diagnostic's vicinity.
+// THE LIBRARY IS NOT TOUCHED. Its archive holds the object of every unit of the
+// package, a published one's too, as the archive of any other build system
+// does: a consumer that compiles the interface for its BMI alone (CMake) links
+// it from there. One that links the object it compiled (mcpp) names it before
+// the archive, and a linker takes a member only for a name nothing before it
+// defines. Until 2026.12.31.1 the published units' objects were deleted from
+// the archive, and whoever did not compile them met undefined references: a
+// function of the interface unit, a class's vtable, the module's initializer.
 //
 // Design: .agents/docs/2026-08-17-library-distribution-design.md §2.4.2.
 
@@ -81,6 +83,9 @@ struct InterfaceClosure {
     // different one: that list says "you are publishing your implementation",
     // this one says "mcpp cannot tell whether you are".
     std::vector<std::filesystem::path> publishedUndeterminedPartitions;
+    // The other packages whose modules the published units import: a consumer
+    // that compiles the units needs theirs.
+    std::set<std::string> importedPackages;
 };
 
 // Compute the closure for `packageName`, starting at the unit that provides
@@ -94,14 +99,6 @@ std::expected<InterfaceClosure, std::string>
 interface_closure(const mcpp::modgraph::Graph& graph,
                   std::string_view packageName,
                   std::string_view rootModule);
-
-// The archive members to delete before shipping: the objects of the units in
-// `closure.published`.
-//
-// Deliberately derived from the closure and not from a file extension — see
-// the header for what "delete every .m.o" cost when it was tried.
-std::vector<std::string> published_object_names(const InterfaceClosure& closure,
-                                                std::string_view objExt = ".o");
 
 } // namespace mcpp::pack
 
@@ -171,28 +168,27 @@ interface_closure(const mcpp::modgraph::Graph& graph,
                 if (ours) unresolved.insert(req.logicalName);
                 continue;
             }
-            if (!owned(graph.units[*found])) continue;   // a dependency's unit
+            if (!owned(graph.units[*found])) {           // a dependency's unit
+                out.importedPackages.insert(graph.units[*found].packageName);
+                continue;
+            }
+            // A unit of a prebuilt library: the package neither owns it
+            // nor names a package that does.
+            if (graph.units[*found].kind == mcpp::SourceKind::PrebuiltInterface) {
+                unresolved.insert(req.logicalName);
+                continue;
+            }
             if (!seen.contains(*found)) stack.push_back(*found);
         }
     }
 
     for (std::size_t i = 0; i < graph.units.size(); ++i) {
-        if (!owned(graph.units[i])) continue;
+        if (!owned(graph.units[i]) || graph.units[i].kind == mcpp::SourceKind::PrebuiltInterface) continue;
         if (seen.contains(i)) continue;
         out.withheld.push_back(graph.units[i].path);
     }
     out.unresolvedImports.assign(unresolved.begin(), unresolved.end());
     return out;
-}
-
-std::vector<std::string> published_object_names(const InterfaceClosure& closure,
-                                                std::string_view objExt)
-{
-    std::vector<std::string> names;
-    names.reserve(closure.published.size());
-    for (auto const& p : closure.published)
-        names.push_back(mcpp::object_filename_for(p, objExt));
-    return names;
 }
 
 } // namespace mcpp::pack

@@ -398,7 +398,8 @@ tree reads (SPEC-014 §6, §8.1): the tree's directories are `interface/`,
 `share/licenses/<package>/`, the root release files, `mcpp.toml` and
 `mcpp-package.json`; the `.pc` places `prefix=${pcfiledir}/../../..` and
 `libdir=${prefix}/lib/<triple>`, and the `.cps` paths begin
-`@prefix@/lib/<triple>/`. A provider rewriting those paths validates the shape
+`@prefix@/lib/<triple>/`, the one of the module list
+`@prefix@/interface/`. A provider rewriting those paths validates the shape
 and refuses a description that lacks it rather than installing staging paths.
 It installs `interface/<unit>` files from the metadata's `role = "interface"`
 entries into the distribution's module directory (for `dist-deb` and
@@ -435,16 +436,19 @@ component named after the package (`archive` or `dylib`, with the import
 library as `link_location` on PE), `@prefix@/include`, the `-l` words as
 `link_libraries`, the dependencies as requirements on their own components,
 the leg's platform (`isa`, `kernel`, the C and C++ run-time vendors) and the
-tag as `x_mcpp_abi`. CMake 4.3 and later finds it with
-`CMAKE_PREFIX_PATH=<package>/lib/<triple>` and links `<identity>::<name>`;
+tag as `x_mcpp_abi`. Since mcpp 2026.12.31.1 it names the package's module
+units in `interface/<identity>.modules.json` under a component of their own,
+`modules`, and a package of modules alone has a `.cps`. CMake 4.3 and later finds
+it with `CMAKE_PREFIX_PATH=<package>/lib/<triple>`, and a program links
+`<identity>::<name>` for the headers or `<identity>::modules` for the modules;
 [14 — The Common Package Specification](14-cps.md) states both directions. The
 entry gives the `.cps` its absolute prefix and places it into the
 environment's `usr/lib/cps/` with `relocate_cps` and `declare_cps`, as it does
 the `.pc`. `[pack] descriptions` selects which of the two are written
 (default both).
 
-Three limits hold. The `.pc` and the `.cps` describe the header interface: a
-package that publishes only module interfaces writes neither, noted as
+Three limits hold. The `.pc` describes the header interface: a package that
+publishes only module interfaces has none, noted as
 `pack/no-header-interface`. pkg-config and CMake have no ABI check: `mcpp_abi`
 and `x_mcpp_abi` are readable, and the check is mcpp's alone. A static library's package does not carry its dependencies' binaries: a
 consumer outside mcpp needs them and their descriptions in its environment,
@@ -919,7 +923,7 @@ The e2e suite gates each test on host capabilities, so "the suite is green" and
 | multi-target package, two legs one artifact name (`gnu` + `musl`) | yes | *impossible* | — |
 | multi-target package, two legs **two** artifact names (`msvc` + `mingw`) | — | *impossible* | yes |
 | multi-target package crossing an OS boundary (a PE leg) | yes | — | — |
-| `lib.exe /REMOVE:` really removing | — | — | yes |
+| CMake importing the modules of a package by its `.cps` | yes | — | — |
 | PE shared library: build, pack, link, run | (wine) | — | — |
 | Mach-O shared library relocating out of its build tree | — | yes | — |
 | MSVC refusing `kind = "shared"` for the export reason | — | — | yes |

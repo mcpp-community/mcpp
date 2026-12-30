@@ -69,13 +69,13 @@ E2E msvc{"msvc", s::home_fixture, [] {
         auto r = s::mcpp({"toolchain", "default", "msvc"}, cwd, home);
         auto out = s::text(r);
         expect(fatal(e2e::succeeded(r))) << "default msvc: " << out;
-        for (std::string_view word : {"Detected", "msvc ", "msvc@system", "cl:"}) expect(fatal(e2e::contains(out, word))) << "1: no '" << word << "': " << out;
+        for (std::string_view word : {"Detected msvc ", "msvc@system", "cl  "}) expect(fatal(e2e::contains(out, word))) << "1: no '" << word << "': " << out;
         const auto starred = [&] {
             const auto list = s::text(s::mcpp({"toolchain", "list"}, cwd, home));
-            return std::pair{list, std::regex_search(list, std::regex(R"(\*\s*msvc)"))};
+            return std::pair{list, std::regex_search(list, std::regex(R"(▸\s*msvc)"))};
         };
         auto [list, star] = starred();
-        expect(fatal(e2e::contains(list, "System:"))) << "2: no System section: " << list;
+        expect(fatal(e2e::contains(list, "Of this machine"))) << "2: no section of this machine: " << list;
         expect(fatal(star)) << "2: the msvc row is not starred as the default: " << list;
 
         // A toolset that is not installed fails: falling back to the machine's compiler is the
@@ -101,7 +101,7 @@ E2E msvc{"msvc", s::home_fixture, [] {
         (void)s::mcpp({"toolchain", "default", "msvc"}, cwd, home);
         r = s::mcpp({"toolchain", "install", "msvc"}, cwd, home);
         expect(fatal(e2e::succeeded(r))) << "4: install msvc (present) should succeed: " << s::text(r);
-        expect(fatal(e2e::contains(s::text(r), "does not manage it"))) << "4: install msvc message: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "which mcpp does not manage"))) << "4: install msvc message: " << s::text(r);
 
         r = s::mcpp({"new", "hello_msvc"}, cwd, home);
         expect(fatal(e2e::succeeded(r))) << s::text(r);

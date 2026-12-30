@@ -86,7 +86,7 @@ std::expected<void, std::string> step4b_cycle_check(PrepareState& state) {
                 path += " [dev-dependencies]";
                 closing.push_back(state.packages[ring[i]].root);
             }
-            refusal::record_cycle(std::move(closing));
+            refusal::record_members(refusal::Code::PackageCycle, std::move(closing));
             return std::unexpected(std::format(
                 "dependency cycle: {}.\n"
                 "       A package cannot reach itself through its own dependencies.\n"

@@ -125,7 +125,7 @@ int cmd_emit_surface(const cl::App& app, const cl::ParsedArgs& parsed) {
         return 2;
     }
     f << text;
-    mcpp::ui::info("surface", std::format("wrote {} ({} items)", *o, items.size()));
+    mcpp::ui::done(std::format("Wrote {}", *o), std::format("{} items", items.size()));
     return 0;
 }
 

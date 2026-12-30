@@ -97,6 +97,8 @@ jobs:
         shell: bash
         run: |
           # The tests as the step above built them (profile ci).
+          # Fetched here: a job run again runs the tests that failed, and with none it builds nothing before this step.
+          "$MCPP_SELF" fetch
           MCPP="$MCPP_SELF" MCPP_TEST_PROFILE=ci python .github/tools/check_windows_home_legacy.py
 
       # WS8: this row has Visual Studio, so its answer is the "Windows with
@@ -404,7 +406,7 @@ jobs:
           grep -q "msvc@system"  <<<"$out"
 
           "$MCPP_SELF" toolchain list | tee tc-list.txt
-          grep -E '\*\s*msvc' tc-list.txt
+          grep -E '^▸ +msvc ' tc-list.txt   # the one in use
 
           "$MCPP_SELF" self doctor 2>&1 | tee doctor.txt || true
           grep -qi "msvc" doctor.txt

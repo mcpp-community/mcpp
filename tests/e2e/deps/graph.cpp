@@ -396,6 +396,76 @@ int main() {
         expect(fatal(s::has_line(lock, R"re(^\[package\."(acme\.)?fam"\])re") && e2e::contains(lock, "version = \"1.0.0\""))) << "the build program of the version kept was not resolved: " << lock;
         expect(fatal(!e2e::contains(lock, "version = \"1.2.0\""))) << "the build program of the version that left was resolved: " << lock;
     };
+
+    // Packages of an index whose entries are here already, and libraries beside the project. A package or a library
+    // is a module that imports the modules it asks for.
+    struct part { std::string_view name, version, asks; };
+    const auto workspace = [](const std::filesystem::path& tmp, std::initializer_list<part> packages, std::initializer_list<part> libraries, std::string_view asks) {
+        std::map<std::string, std::string> files;
+        const auto imports = [](std::string_view table) {
+            std::string out;
+            for (const auto line : std::views::split(table, '\n'))
+                if (const std::string_view row(line); row.contains(" = ")) {
+                    auto name = row.substr(0, row.find(" = "));
+                    out += std::format("import {};\n", name.starts_with("acme.") ? name.substr(5) : name);
+                }
+            return out;
+        };
+        const auto module = [&](const part& p, std::string_view at, std::string_view manifest) {
+            files[std::format("{}/mcpp.toml", at)] = std::format("[package]\n{}name = \"{}\"\nversion = \"{}\"\n\n[targets.{}]\nkind = \"lib\"\n\n{}[dependencies]\n{}", manifest.empty() ? "namespace = \"acme\"\n" : "", p.name, p.version, p.name, manifest, p.asks);
+            files[std::format("{}/src/{}.cppm", at, p.name)] = std::format("export module {};\n{}export constexpr const char* {}_version = \"{}\";\n", p.name, imports(p.asks), p.name, p.version);
+        };
+        std::map<std::string_view, std::string> versions;
+        for (const auto& p : packages) {
+            versions[p.name] += std::format("[\"{}\"] = {{ url = \"u\", sha256 = \"0\" }}, ", p.version);
+            module(p, std::format("proj/.mcpp/.xlings/data/xpkgs/acme.{}/{}", p.name, p.version), "");
+        }
+        for (const auto& [name, list] : versions)
+            files[std::format("proj/local-index/pkgs/a/acme.{}.lua", name)] = std::format(
+                "package = {{\n    spec = \"1\", namespace = \"acme\", name = \"acme.{}\", type = \"package\",\n    description = \"merge fixture\", licenses = {{\"MIT\"}},\n"
+                "    mcpp = \"mcpp.toml\",\n    xpm = {{ linux = {{ {} }}, macosx = {{ {} }} }},\n}}\n", name, list, list);
+        for (const auto& p : libraries) module(p, p.name, "[indices]\nacme = { path = \"../proj/local-index\" }\n\n");
+        files["proj/src/main.cpp"] = imports(asks) + "int main() { return 0; }\n";
+        files["proj/mcpp.toml"] = std::format("[package]\nname = \"proj\"\nversion = \"0.1.0\"\n\n[indices]\nacme = {{ path = \"local-index\" }}\n\n[dependencies]\n{}", asks);
+        s::project all{tmp, {}};
+        for (const auto& [at, text] : files) all.write(at, text);
+    };
+    const s::options inherited{.where = s::home::inherited};
+
+    "a version a merge returns to is built with its dependencies"_test[s::unix_shell][s::gcc][s::fresh_sandbox] = [=] {
+        // leaf is 1.1.0 for `aa`, 1.0.0 once low 1.1.0 asks for exactly that, and 1.1.0 again when `mid` puts low 1.0.0
+        // in the place of low 1.1.0. What leaf 1.1.0 asks for had been withdrawn with it the first time, and stayed so:
+        // it was compiled without the module it imports.
+        const auto tmp = s::case_dir();
+        workspace(tmp, {{"ground", "1.0.0", ""}, {"leaf", "1.0.0", ""}, {"leaf", "1.1.0", "acme.ground = \"1.0.0\"\n"},
+                        {"low", "1.0.0", "acme.leaf = \"^1.0.0\"\n"}, {"low", "1.1.0", "acme.leaf = \"=1.0.0\"\n"}},
+                  {{"aa", "0.1.0", "acme.leaf = \"^1.0.0\"\n"}, {"mid", "0.1.0", "acme.low = \"=1.0.0\"\n"}},
+                  "aa = { path = \"../aa\" }\nacme.low = \"^1.0.0\"\nmid = { path = \"../mid\" }\n");
+        const auto r = s::mcpp({"build"}, tmp / "proj", inherited);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::has_line(s::text(r), R"(Merged +acme\.leaf 1\.1\.0 ⨯ 1\.0\.0 → v1\.0\.0)")) << s::text(r);
+        expect(s::has_line(s::text(r), R"(Merged +acme\.leaf 1\.0\.0 ⨯ 1\.1\.0 → v1\.1\.0)")) << s::text(r);
+    };
+
+    "an exact version stays exact among several requests"_test[s::unix_shell][s::gcc][s::fresh_sandbox] = [=] {
+        // Joined with another request it was read as a caret, and a third request then moved the project off it.
+        const auto tmp = s::case_dir();
+        const std::initializer_list<part> low{{"low", "1.0.0", ""}, {"low", "1.1.0", ""}};
+        workspace(tmp / "one", low, {{"aa", "0.1.0", "acme.low = \"^1.0.0\"\n"}, {"mid", "0.1.0", "acme.low = \">=1.0.0\"\n"}},
+                  "aa = { path = \"../aa\" }\nacme.low = \"1.0.0\"\nmid = { path = \"../mid\" }\n");
+        auto r = s::mcpp({"build", "--configure-only"}, tmp / "one/proj", inherited);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::has_line(s::read_file(tmp / "one/proj/mcpp.lock"), R"re(^version = "1\.0\.0")re")) << s::read_file(tmp / "one/proj/mcpp.lock");
+        // Two exact versions that differ: a graph that was built is built, and says who asked for what.
+        workspace(tmp / "two", low, {{"aa", "0.1.0", "acme.low = \"^1.0.0\"\n"}, {"mid", "0.1.0", "acme.low = \"1.1.0\"\n"}},
+                  "aa = { path = \"../aa\" }\nacme.low = \"1.0.0\"\nmid = { path = \"../mid\" }\n");
+        e2e::expect_diagnostic("acme.low is asked for at versions that exclude each other");
+        r = s::mcpp({"build", "--configure-only"}, tmp / "two/proj", inherited);
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        expect(s::has_line(s::text(r), R"(^warning: acme\.low is asked for at versions that exclude each other; 1\.1\.0 is used:)")) << s::text(r);
+        expect(s::has_line(s::text(r), R"('1\.0\.0' by )")) << s::text(r);
+        expect(s::has_line(s::text(r), R"('1\.1\.0' by )")) << s::text(r);
+    };
 }};
 
 }  // namespace

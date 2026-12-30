@@ -71,6 +71,7 @@ import mcpp.modgraph.scanner;
 import mcpp.invocation;    // a --toolchain stated for each leg's planning
 import mcpp.pack.abi_tag;
 import mcpp.pack.interface;
+import mcpp.source_kind;
 import mcpp.pack.library;
 import mcpp.pack.library_interface;
 import mcpp.pack.subject;
@@ -122,9 +123,13 @@ const mcpp::modgraph::SourceUnit* root_unit_of(const mcpp::modgraph::Graph& g,
 // platform supplied is not one of them either: the consumer's platform supplies
 // it, and a package that named it made a second supplier of the layer (design
 // 2026-12-25, M16).
+//
+// Another build system finds one by the name its own package has, and compiles
+// the published interface with the modules of those in `imported`.
 std::vector<mcpp::pack::LibraryDependency>
-publishable_dependencies(const mcpp::manifest::Manifest& m)
+publishable_dependencies(const mcpp::build::BuildContext& ctx, const std::set<std::string>& imported)
 {
+    auto const& m = ctx.manifest;
     const auto quoted = [](std::string_view text) { return mcpp::libs::toml::escape_string(text); };
     std::vector<mcpp::pack::LibraryDependency> out;
     for (auto const& [k, v] : m.dependencies) {
@@ -138,8 +143,13 @@ publishable_dependencies(const mcpp::manifest::Manifest& m)
                 features.empty() ? std::string{} : std::format(", features = [{}]", features),
                 v.defaultFeatures ? "" : ", default-features = false");
         }
+        const auto at = ctx.published.packageOf.find(k);
+        const auto package = at == ctx.published.packageOf.end() ? k : at->second;
+        // A patched variant is `<name>+p<digest>` in the graph.
         out.push_back({ .key = k, .version = v.version, .value = std::move(value),
-                        .name = v.shortName.empty() ? k : v.shortName, .isPrivate = v.visibility == "private" });
+                        .identity = package.substr(0, package.find("+p")),
+                        .name = v.shortName.empty() ? k : v.shortName, .isPrivate = v.visibility == "private",
+                        .modules = imported.contains(package) });
     }
     return out;
 }
@@ -148,15 +158,8 @@ publishable_dependencies(const mcpp::manifest::Manifest& m)
 // one that the published interface imports, and the code of one that the library does
 // not hold, which an archive never does and a shared library does not where it links
 // the dependency as a library of its own. SAID holds those already named.
-void report_unnamed(const mcpp::build::BuildContext& ctx, const InterfaceClosure& interface, bool archive,
+void report_unnamed(const mcpp::build::BuildContext& ctx, const std::set<std::string>& imported, bool archive,
                     std::set<std::string>& said) {
-    std::set<std::string> imported;
-    for (auto const& u : ctx.graph.units) {
-        if (!std::ranges::contains(interface.published, u.path)) continue;
-        for (auto const& module : u.requires_)
-            if (auto p = mcpp::modgraph::resolve_provider(ctx.graph, u.packageName, module.logicalName))
-                imported.insert(ctx.graph.units[*p].packageName);
-    }
     for (auto const& [name, key, apart] : ctx.published.unnamed) {
         const bool modules = imported.contains(name);
         const bool code = apart || (archive && std::ranges::any_of(ctx.graph.units, [&](auto const& u) {
@@ -271,6 +274,19 @@ void entry_deps(const mcpp::build::BuildContext& ctx, const std::vector<std::str
         add_entry_dep(deps, dep.cxx || at == std::string::npos
             ? dep.prebuilt : std::format("{}@>={}", dep.prebuilt.substr(0, at), dep.prebuilt.substr(at + 1)));
     }
+}
+
+// What each published unit is, by the graph that found it.
+std::vector<PublishedModule> modules_of(const InterfaceClosure& closure, const mcpp::modgraph::Graph& graph) {
+    std::vector<PublishedModule> out;
+    for (auto const& file : closure.published)
+        for (auto const& u : graph.units)
+            if (u.provides && u.written() == file) {
+                out.push_back({"interface/" + file.filename().string(), u.provides->logicalName,
+                               u.providesInterface.value_or(true)});
+                break;
+            }
+    return out;
 }
 
 std::vector<std::filesystem::path> extras_of(const mcpp::manifest::Manifest& m,
@@ -905,11 +921,11 @@ int build_and_pack_library(const std::string& targetName,
                 list += m;
             }
             mcpp::ui::error(std::format(
-                "the published interface imports {} , which no unit in this build "
-                "provides.\n"
+                "the published interface imports {}, which no unit of the package provides.\n"
                 "  A consumer compiling the published interface would fail with\n"
-                "  \"failed to read compiled module\". Either publish that unit (make it\n"
-                "  an `export module` partition) or keep it out of the interface's purview.",
+                "  \"failed to read compiled module\". Publish the unit (an `export module`\n"
+                "  partition), depend on the package that provides it, or keep the import out\n"
+                "  of the interface's purview.",
                 list));
             return 1;
         }
@@ -950,6 +966,7 @@ int build_and_pack_library(const std::string& targetName,
         }
 
         const auto units = units_of(here);
+        const auto imported = here.importedPackages;
         if (!haveClosure) {
             closure           = std::move(here);
             haveClosure       = true;
@@ -985,7 +1002,9 @@ int build_and_pack_library(const std::string& targetName,
                                     opts, ctx->manifest.packConfig,
                                     opts.subject ? opts.subject->base : ctx->projectRoot);
             plan.interfaceSources = closure.published;
-            plan.dropObjects  = published_object_names(closure);
+            plan.interfaceModules = modules_of(closure, ctx->graph);
+            plan.cxxLevel     = ctx->manifest.cppStandard.level;
+            plan.profile      = ctx->profile;
             plan.includeDirs      = ctx->published.includeDirs;
             plan.includeDirsAfter = ctx->published.includeDirsAfter;
             plan.units            = units;
@@ -999,7 +1018,7 @@ int build_and_pack_library(const std::string& targetName,
             plan.features = ctx->published.features;
             for (auto const& u : ctx->graph.units)
                 if (u.provides && u.provides->logicalName.find(':') == std::string::npos
-                    && u.packageName == qualifiedPackage)
+                    && u.packageName == qualifiedPackage && u.kind != mcpp::SourceKind::PrebuiltInterface)
                     plan.exportsModules.push_back(u.provides->logicalName);
             std::ranges::sort(plan.exportsModules);
             plan.exportsModules.erase(
@@ -1052,10 +1071,10 @@ int build_and_pack_library(const std::string& targetName,
             }
             leg->provides = mcpp::pack::distribution::interfaces_stated(*said);
         }
-        report_unnamed(*ctx, closure, !shared, unnamedSaid);
+        report_unnamed(*ctx, imported, !shared, unnamedSaid);
         notCarried.merge(not_carried(*ctx, plan.stated, statements_of(*ctx)));
         if (keep_common(plan.placed, placed_by(*ctx))) notCarried.insert("a file of [runtime] deploy, which not every leg places");
-        leg->dependencies = publishable_dependencies(ctx->manifest);
+        leg->dependencies = publishable_dependencies(*ctx, imported);
         for (auto const& d : leg->dependencies) {
             auto at = ctx->resolvedVersions.find(d.key);
             leg->builtWith.push_back(std::format("{}@{}", d.key,

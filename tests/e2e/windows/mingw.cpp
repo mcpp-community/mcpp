@@ -57,8 +57,8 @@ E2E mingw{"mingw", s::home_fixture, timeout{std::chrono::minutes{15}}, [] {
         r = s::mcpp({"toolchain", "default", "mingw@16.1.0"}, cwd, home);
         expect(fatal(e2e::succeeded(r))) << "default mingw@16.1.0: " << s::text(r);
         const auto list = s::text(s::mcpp({"toolchain", "list"}, cwd, home));
-        expect(fatal(std::regex_search(list, std::regex(R"(\*\s*gcc 16\.1\.0)")))) << "gcc 16.1.0 is not starred among the toolchains: " << list;
-        expect(fatal(std::regex_search(list, std::regex(R"(\*\s*x86_64-windows-gnu)")))) << "x86_64-windows-gnu is not starred among the targets: " << list;
+        expect(fatal(std::regex_search(list, std::regex(R"(▸\s*gcc 16\.1\.0)")))) << "gcc 16.1.0 is not starred among the toolchains: " << list;
+        expect(fatal(std::regex_search(list, std::regex(R"(▸\s*x86_64-windows-gnu)")))) << "x86_64-windows-gnu is not starred among the targets: " << list;
         r = s::mcpp({"new", "hello_mingw"}, cwd, home);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         s::project p(cwd / "hello_mingw", {{"src/greet.cppm", "export module hello.greet;\nimport std;\nexport namespace hello {\nstd::string greet() { return \"mingw-ok\"; }\n}\n"},
@@ -125,8 +125,8 @@ E2E mingw{"mingw", s::home_fixture, timeout{std::chrono::minutes{15}}, [] {
         auto run = s::mcpp({"run"}, bare, fresh);
         expect(fatal(e2e::succeeded(run) && s::contains_nocase(s::text(run), "hello"))) << "1: run: " << s::text(run);
         const auto list = s::text(s::mcpp({"toolchain", "list"}, cwd, fresh));
-        expect(fatal(std::regex_search(list, std::regex(R"(\*\s*gcc)")))) << "2: no gcc starred among the toolchains: " << list;
-        expect(fatal(std::regex_search(list, std::regex(R"(\*\s*x86_64-windows-gnu)")))) << "2: x86_64-windows-gnu is not starred: " << list;
+        expect(fatal(std::regex_search(list, std::regex(R"(▸\s*gcc)")))) << "2: gcc is not starred among the toolchains: " << list;
+        expect(fatal(std::regex_search(list, std::regex(R"(▸\s*x86_64-windows-gnu)")))) << "2: x86_64-windows-gnu is not starred: " << list;
         r = s::mcpp({"build"}, bare, fresh);
         expect(fatal(e2e::succeeded(r))) << "2: the second build: " << s::text(r);
         std::optional<fs::path> exe;

@@ -32,15 +32,12 @@ export int cmd_cache_verify(const mcpplibs::cmdline::ParsedArgs& /*parsed*/);
 
 module :private;
 
-import mcpplibs.mwrap.libc;
 import mcpp.bmi_cache.maintenance;
 import mcpp.config;
 import mcpp.provider.roots;
 import mcpp.ui;
 import mcpp.wire;
 import nlohmann.json;
-
-namespace libc = mcpplibs::mwrap::libc::macros;
 
 namespace mcpp::cli {
 
@@ -57,7 +54,7 @@ int cmd_cache_list(const mcpplibs::cmdline::ParsedArgs& parsed) {
     if (auto f = parsed.value("format")) {
         auto fmt = mcpp::wire::parse_format(*f);
         if (!fmt) {
-            std::println(libc::stderr(), "error: {}", mcpp::wire::unsupported_format(*f));
+            mcpp::ui::error(mcpp::wire::unsupported_format(*f));
             return 2;
         }
         mcpp::wire::emit({
@@ -101,13 +98,12 @@ int cmd_cache_gc(const mcpplibs::cmdline::ParsedArgs& parsed) {
     if (!olderThan.empty()) {
         const auto secs = mcpp::bmi_cache::parse_duration(olderThan).value_or(0);
         for (const auto& r : mcpp::provider::roots::expire(secs, dryRun))
-            mcpp::ui::status(dryRun ? "Would release" : "Released",
-                             std::format("the store's root {} (last used {})", r.name,
-                                         mcpp::bmi_cache::age_text(r.lastUse)));
+            mcpp::ui::done(std::format("{} the store's root {}", dryRun ? "Would release" : "Released", r.name),
+                           std::format("last used {}", mcpp::bmi_cache::age_text(r.lastUse)));
     }
     if (const auto left = mcpp::provider::roots::sweep(dryRun))
-        mcpp::ui::status(dryRun ? "Would release" : "Released",
-                         std::format("{} name(s) that interrupted builds left beside the store's roots", left));
+        mcpp::ui::done(std::format("{} {} name(s) that interrupted builds left beside the store's roots",
+                                   dryRun ? "Would release" : "Released", left));
     // Read only: a home whose provider was never set up has no store to
     // collect, and collecting is no reason to set one up.
     auto cfg = mcpp::config::load_or_init(/*quiet=*/true, {}, {}, mcpp::config::Initialization::ReadOnly);

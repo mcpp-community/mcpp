@@ -23,17 +23,15 @@ export int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed);
 
 module :private;
 
-import mcpplibs.mwrap.libc;
 import mcpp.manifest;
 import mcpp.pm.descriptor;
 import mcpp.toolchain.platform;
 import mcpp.ui;
+import mcpplibs.cliui;
 import mcpp.diag;
 import mcpp.wire;
 import nlohmann.json;
 import mcpp.libs.json_fields;
-
-namespace libc = mcpplibs::mwrap::libc::macros;
 
 namespace mcpp::cli {
 
@@ -97,6 +95,25 @@ std::string joined(const std::vector<std::string>& v) {
     return joined;
 }
 
+using mcpplibs::cliui::Field;
+Field fact(std::string label, std::string value, std::string remark = {}) {
+    return {.label = std::move(label), .value = {{std::move(value)}},
+            .remark = {{std::move(remark), mcpplibs::cliui::Role::Muted}}};
+}
+
+// Who the descriptor describes, and the versions each platform has.
+std::vector<Field> identity_facts(const std::string& fqn, const std::string& ns,
+                                  const std::map<std::string, std::vector<std::string>>& versions) {
+    std::vector<Field> out{fact("package", fqn, std::format("namespace '{}'", ns))};
+    for (auto& [plat, v] : versions)
+        if (!v.empty()) out.push_back(fact(std::format("versions {}", plat), joined(v)));
+    return out;
+}
+
+void show_facts(std::vector<Field> facts) {
+    mcpplibs::cliui::show(mcpplibs::cliui::Fields{.groups = {std::move(facts)}}, mcpplibs::cliui::screen::Kind::Fields);
+}
+
 // What a platform's own block leaves out of the one it was read before.
 void say_block_omissions(std::string_view file, std::string_view lua) {
     for (auto const& o : mcpp::manifest::xpkg_block_omissions(lua))
@@ -123,7 +140,7 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
     bool enveloped = false;
     if (auto f = parsed.value("format")) {
         if (!mcpp::wire::parse_format(*f)) {
-            std::println(libc::stderr(), "error: {}", mcpp::wire::unsupported_format(*f));
+            mcpp::ui::error(mcpp::wire::unsupported_format(*f));
             return 2;
         }
         enveloped = true;
@@ -237,14 +254,10 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
                 escaped(id.ns), escaped(id.name),
                 versions_json(versions)), enveloped);
         } else {
-            std::println("package    {} (namespace '{}')", fqn, id.ns);
-            for (auto& [plat, v] : versions) {
-                if (v.empty()) continue;
-                std::println("versions   {:<8} {}", plat, joined(v));
-            }
-            std::println("form       A — no mcpp segment (build info from the "
-                         "source's mcpp.toml)");
-            std::println("parse OK");
+            auto facts = identity_facts(fqn, id.ns, versions);
+            facts.push_back(fact("form", "A", "no mcpp segment: the build is the source's mcpp.toml"));
+            show_facts(std::move(facts));
+            mcpp::ui::concluded("parse OK");
         }
         return 0;
     }
@@ -265,7 +278,7 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
             // Only OSes the xpm table ships for: a linux+macosx-only package
             // legitimately has no windows section to validate.
             if (const auto at = versions.find(plat); at != versions.end() && at->second.empty()) {
-                std::println("parse --   [{}]  (no xpm versions declared)", plat);
+                mcpp::ui::concluded(std::format("parse -- [{}]", plat), "no xpm versions declared", mcpplibs::cliui::Mark::None);
                 continue;
             }
             auto pm = mcpp::manifest::synthesize_from_xpkg_lua(
@@ -284,10 +297,9 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
                 if (allowUnknown) mcpp::diag::warning("xpkg", msg);
                 else              { mcpp::ui::error(msg); allRc = 1; }
             }
-            std::println("parse OK [{}]  sources {}  includes {}  generated {}",
-                         plat, pm->modules.sources.size(),
-                         pm->buildConfig.includeDirs.size(),
-                         pm->buildConfig.generatedFiles.size());
+            mcpp::ui::concluded(std::format("parse OK [{}]", plat),
+                                std::format("sources {}  includes {}  generated {}", pm->modules.sources.size(),
+                                            pm->buildConfig.includeDirs.size(), pm->buildConfig.generatedFiles.size()));
         }
         return allRc;
     }
@@ -363,24 +375,17 @@ int cmd_xpkg_parse(const mcpplibs::cmdline::ParsedArgs& parsed) {
         return rc;
     }
 
-    std::println("package    {} (namespace '{}')", fqn, id.ns);
-    for (auto& [plat, v] : versions) {
-        if (v.empty()) continue;
-        std::println("versions   {:<8} {}", plat, joined(v));
-    }
-    std::println("standard   {}  import_std={}", mcpp::manifest::stated_standard(m->package),
-                 m->language.importStd);
-    if (!m->modules.sources.empty())
-        std::println("sources    {}", m->modules.sources.size());
-    if (!m->buildConfig.includeDirs.empty())
-        std::println("includes   {}", m->buildConfig.includeDirs.size());
+    auto facts = identity_facts(fqn, id.ns, versions);
+    facts.push_back(fact("standard", mcpp::manifest::stated_standard(m->package), std::format("import_std={}", m->language.importStd)));
+    const auto count = [&](std::string label, std::size_t n) { if (n) facts.push_back(fact(std::move(label), std::to_string(n))); };
+    count("sources", m->modules.sources.size());
+    count("includes", m->buildConfig.includeDirs.size());
     for (auto& [path, content] : m->buildConfig.generatedFiles)
-        std::println("generated  {} ({} bytes)", path.generic_string(), content.size());
-    for (auto& t : m->targets)
-        std::println("target     {}", t.name);
-    if (!m->featuresMap.empty())
-        std::println("features   {}", m->featuresMap.size());
-    if (rc == 0) std::println("parse OK");
+        facts.push_back(fact("generated", path.generic_string(), std::format("{} bytes", content.size())));
+    for (auto& t : m->targets) facts.push_back(fact("target", t.name));
+    count("features", m->featuresMap.size());
+    show_facts(std::move(facts));
+    if (rc == 0) mcpp::ui::concluded("parse OK");
     return rc;
 }
 

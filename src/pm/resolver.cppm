@@ -358,28 +358,26 @@ try_merge_semver(std::string_view ns, std::string_view shortName,
                  const mcpp::pm::IndexRoute& route,
                  const mcpp::toolchain::platform::PlatformKey& platform)
 {
-    auto canon = [](std::string_view v) -> std::string {
-        if (v.empty() || v == "*") return std::string{};
-        if (is_version_constraint(v)) return std::string(v);
-        return "=" + std::string(v);
-    };
-
-    std::string ca = canon(a);
-    std::string cb = canon(b);
+    // Each request by itself: `a` is what several consumers asked, joined, and a
+    // literal version among them is exact there as it is alone (read as a whole,
+    // `0.4.26,^0.4.7` made the first a caret, and 0.4.27 answered it).
+    //
+    // A request asked twice is asked once. The failure that prevents is silent and
+    // total: `=pre-v0.0.5,=pre-v0.0.5` routes an unorderable key through the SemVer
+    // grammar, which rejects the very form the unorderable-key error tells users to
+    // write.
+    std::vector<std::string> requests;
+    for (const auto part : std::views::split(std::format("{},{}", a, b), ',')) {
+        auto piece = std::string_view(part);
+        while (piece.starts_with(' ')) piece.remove_prefix(1);
+        while (piece.ends_with(' ')) piece.remove_suffix(1);
+        if (piece.empty() || piece == "*") continue;
+        auto request = (is_version_constraint(piece) ? "" : "=") + std::string(piece);
+        if (!std::ranges::contains(requests, request)) requests.push_back(std::move(request));
+    }
     std::string merged;
-    // Two consumers asking for the SAME thing is not a merge. Defensive rather
-    // than a live fix — prepare only reaches here when the two RESOLVED versions
-    // differ, and identical constraints resolve identically — but the failure it
-    // prevents is silent and total: `=pre-v0.0.5,=pre-v0.0.5` routes an
-    // unorderable key through the SemVer grammar, which rejects the very form
-    // the unorderable-key error tells users to write.
-    if (ca == cb) merged = ca.empty() ? "*" : ca;
-    else if (!ca.empty() && !cb.empty()) merged = ca + "," + cb;
-    else if (!ca.empty())            merged = ca;
-    else if (!cb.empty())            merged = cb;
-    else                              merged = "*";
-
-    return resolve_semver(ns, shortName, merged, route, platform);
+    for (const auto& request : requests) merged += (merged.empty() ? "" : ",") + request;
+    return resolve_semver(ns, shortName, merged.empty() ? "*" : merged, route, platform);
 }
 
 // ─── Legacy overloads (COMPAT(internal:legacy-resolver-api)) ─────────────────────

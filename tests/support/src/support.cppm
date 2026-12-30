@@ -94,6 +94,8 @@ const capability no_msvc{"no-msvc", {.os = {platform::windows}, .none = {msvc}}}
 const capability mingw{"mingw", {.os = {platform::windows}, .test = [] { return provides("mingw"); }}};
 const capability nasm{"nasm", {.test = [] { return provides("nasm"); }}};
 const capability scan_deps{"scan-deps", {.test = [] { return provides("scan-deps"); }}};
+// A CMake that reads and writes the modules of a CPS description (4.3), as a payload.
+const capability cmake{"cmake", {.os = {platform::linux}, .test = [] { return provides("cmake"); }}};
 const capability import_std_libcxx{"import-std-libcxx", {.test = [] { return provides("import-std-libcxx"); }}};
 
 // The newest version (by `sort -V`) of payload `package` (`xim-x-musl-gcc`) for which
@@ -114,6 +116,8 @@ inline std::string musl_gcc_version() { return family_version("xim-x-musl-gcc", 
 inline std::string mingw_cross_version() { return family_version("xim-x-mingw-cross-gcc", "MCPP_E2E_MINGW_CROSS_VERSION", "16.2.0"); }
 // The directory of that payload's version.
 fs::path payload_root(std::string_view package, std::string_view version);
+// The program of the newest CMake payload, where that is 4.3 or later (`cmake`).
+std::optional<fs::path> cmake_program();
 
 // The root of the mcpp repository these cases belong to (its examples, its fixtures).
 fs::path repository();

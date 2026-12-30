@@ -94,18 +94,23 @@ UTest the_virtual_root_holds_no_package_content{"WorkspacePlan/TheVirtualRootHol
 }};
 
 // A member's products are in `bin/<package name>/`, qualified when another
-// member of the workspace has the same name; the workspace's own package
-// keeps `bin/`.
+// member of the workspace has the same name, or the workspace's own package
+// has a program of it; that package keeps `bin/`.
 UTest product_directories_are_named_by_package{"WorkspacePlan/ProductDirectoriesAreNamedByPackage", [] {
     const std::vector<mcpp::project::WorkspaceMember> all = {
         listed("apps/cli", "", "cli"),
         listed("ns1/common", "ns1", "common"),
         listed("ns2/common", "ns2", "common"),
     };
-    expect(eq(mcpp::project::product_directory_name(all, "apps/cli"), "cli"));
-    expect(eq(mcpp::project::product_directory_name(all, "ns1/common"), "ns1.common"));
-    expect(eq(mcpp::project::product_directory_name(all, "ns2/common"), "ns2.common"));
-    expect(eq(mcpp::project::product_directory_name(all, "."), ""));
+    expect(eq(mcpp::project::product_directory_name(all, "apps/cli", {}), "cli"));
+    expect(eq(mcpp::project::product_directory_name(all, "ns1/common", {}), "ns1.common"));
+    expect(eq(mcpp::project::product_directory_name(all, "ns2/common", {}), "ns2.common"));
+    expect(eq(mcpp::project::product_directory_name(all, ".", {}), ""));
+    // mcpp#1176: the program `view` of the workspace's own package is the file `bin/view`.
+    const std::vector<mcpp::project::WorkspaceMember> beside = {listed("view", "demo.app", "view"), listed("plain", "", "plain")};
+    expect(eq(mcpp::project::product_directory_name(beside, "view", {"other", "unit/view"}), "view"));
+    expect(eq(mcpp::project::product_directory_name(beside, "view", {"View"}), "demo.app.view"));
+    expect(eq(mcpp::project::product_directory_name(beside, "plain", {"plain"}), "plain"));
 }};
 
 // A relative `[indices].path` a member declares was written in the member's

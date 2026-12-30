@@ -40,6 +40,7 @@ import mcpp.pm.index_refresh;     // shared refresh policy (with mcpp.build.prep
 import mcpp.pm.resolver;          // is_version_constraint
 import mcpp.project;              // shared find_manifest_root
 import mcpp.ui;
+import mcpplibs.cliui;
 import mcpp.diag;
 import mcpp.provider;
 import mcpp.provider.select;               // index freshness
@@ -143,10 +144,10 @@ int add_tool(const std::filesystem::path& manifestPath, const mcpp::pm::FoundPac
     }
     if (!write_manifest(manifestPath, *edited)) return 2;
     const auto written = mcpp::manifest::parse_string(*edited);
-    mcpp::ui::status("Added", std::format("{} {} to [xlings.{}]{}", id, version,
-                                          written ? written->xlings.table : std::string("dependencies"),
-                                          when ? std::format(" (when {})", *when) : std::string{}));
-    mcpp::diag::closing("add", "mcpp build installs it for the build programs, the tests and mcpp run");
+    mcpp::ui::done(std::format("Added {}@{} to [xlings.{}]", id, version,
+                               written ? written->xlings.table : std::string("dependencies")),
+                   when ? std::format("when {}", *when) : std::string{});
+    mcpp::diag::closing("add", "`mcpp build` installs it for the build programs, the tests and `mcpp run`");
     return 0;
 }
 
@@ -434,8 +435,8 @@ int cmd_add(const mcpplibs::cmdline::ParsedArgs& parsed) {
     // The full identity, as the manifest now states it and as `mcpp info` takes it; the selector
     // form elides the default namespace.
     const auto identity = ns.empty() ? shortName : std::format("{}.{}", ns, shortName);
-    mcpp::ui::status("Added", std::format("{} {} to [{}]", identity, version, table));
-    mcpp::diag::closing("add", std::format("mcpp info {} --agent-skill-doc prints its usage", identity));
+    mcpp::ui::done(std::format("Added {}@{} to [{}]", identity, version, table));
+    mcpp::diag::closing("add", std::format("`mcpp info {} --agent-skill-doc` prints its usage", identity));
     return 0;
 }
 
@@ -466,8 +467,8 @@ int cmd_remove(const mcpplibs::cmdline::ParsedArgs& parsed) {
         } else if (*tool) {
             if (!detail::write_manifest(manifestPath, **tool)) return 2;
             const auto before = mcpp::manifest::parse_string(text);
-            mcpp::ui::status("Removed", std::format("{} from [xlings.{}]", name,
-                                                    before ? before->xlings.table : std::string("dependencies")));
+            mcpp::ui::done(std::format("Removed {} from [xlings.{}]", name,
+                                       before ? before->xlings.table : std::string("dependencies")));
             return 0;
         }
     }
@@ -530,8 +531,8 @@ int cmd_remove(const mcpplibs::cmdline::ParsedArgs& parsed) {
     std::ofstream os(manifestPath);
     os << text;
     // The package's full identity, as `add` names it (`Added mcpplibs.cmdline …`).
-    mcpp::ui::status("Removed", std::format("{} from [{}]", ns.empty() ? shortName : std::format("{}.{}", ns, shortName),
-                                            tableName));
+    mcpp::ui::done(std::format("Removed {} from [{}]", ns.empty() ? shortName : std::format("{}.{}", ns, shortName),
+                               tableName));
     // Also clean lockfile entry if present
     auto lockPath = *root / "mcpp.lock";
     if (std::filesystem::exists(lockPath)) {
@@ -599,47 +600,58 @@ int cmd_update(const mcpplibs::cmdline::ParsedArgs& parsed) {
     }
 
     auto lockPath = *root / "mcpp.lock";
+    std::error_code lockEc;
+    if (!std::filesystem::exists(lockPath, lockEc)) {
+        mcpp::ui::concluded("No dependency is held: there is no mcpp.lock", {}, mcpplibs::cliui::Mark::None);
+        mcpp::diag::closing("update", "`mcpp build` resolves and writes mcpp.lock");
+        return 0;
+    }
     if (only) {
         // Targeted update — drop just that lock entry; next build will refetch.
-        if (std::filesystem::exists(lockPath)) {
-            auto lock = mcpp::lockfile::load(lockPath);
-            if (lock) {
-                // A branch is one commit for every package of its repository in
-                // a resolution (mcpp#1089), so the entries of the same branch
-                // are dropped with the one named, and the branch advances for all.
-                std::optional<mcpp::pm::LockedGitSource> branch;
-                for (auto const& p : lock->packages)
-                    if (p.name == *only)
-                        if (auto g = mcpp::pm::parse_git_source(p.source); g && g->refKind == "branch")
-                            branch = std::move(*g);
-                std::erase_if(lock->packages, [&](const auto& p) {
-                    if (p.name == *only) return true;
-                    if (!branch) return false;
-                    auto g = mcpp::pm::parse_git_source(p.source);
-                    return g && g->url == branch->url && g->refKind == "branch" && g->ref == branch->ref;
-                });
-                // A toolchain by its request (`xim:gcc@16`) or its package
-                // (`gcc`): the next build resolves it again.
-                std::erase_if(lock->toolchains, [&](const auto& t) {
-                    std::string_view r = t.request;
-                    if (r == *only) return true;
-                    if (r.starts_with("xim:")) r.remove_prefix(4);
-                    return r.starts_with(*only + "@");
-                });
-                if (auto written = mcpp::lockfile::write(*lock, lockPath); !written) {
-                    mcpp::ui::error(written.error().message);
-                    return 1;
-                }
-            }
+        std::size_t dropped = 0;
+        auto lock = mcpp::lockfile::load(lockPath);
+        if (!lock) {
+            mcpp::ui::error(lock.error().message);
+            return 1;
         }
-        mcpp::ui::status("Updated", std::format("{} in mcpp.lock", *only));
+        // A branch is one commit for every package of its repository in
+        // a resolution (mcpp#1089), so the entries of the same branch
+        // are dropped with the one named, and the branch advances for all.
+        std::optional<mcpp::pm::LockedGitSource> branch;
+        for (auto const& p : lock->packages)
+            if (p.name == *only)
+                if (auto g = mcpp::pm::parse_git_source(p.source); g && g->refKind == "branch")
+                    branch = std::move(*g);
+        dropped += std::erase_if(lock->packages, [&](const auto& p) {
+            if (p.name == *only) return true;
+            if (!branch) return false;
+            auto g = mcpp::pm::parse_git_source(p.source);
+            return g && g->url == branch->url && g->refKind == "branch" && g->ref == branch->ref;
+        });
+        // A toolchain by its request (`xim:gcc@16`) or its package
+        // (`gcc`): the next build resolves it again.
+        dropped += std::erase_if(lock->toolchains, [&](const auto& t) {
+            std::string_view r = t.request;
+            if (r == *only) return true;
+            if (r.starts_with("xim:")) r.remove_prefix(4);
+            return r.starts_with(*only + "@");
+        });
+        if (auto written = mcpp::lockfile::write(*lock, lockPath); !written) {
+            mcpp::ui::error(written.error().message);
+            return 1;
+        }
+        if (dropped == 0) {
+            mcpp::diag::warning("lock", std::format("mcpp.lock holds no '{}': nothing is updated", *only));
+            return 0;
+        }
+        mcpp::ui::done(std::format("{} is no longer held by mcpp.lock", *only));
     } else {
         // Wholesale update — wipe the lockfile.
         std::error_code ec;
         std::filesystem::remove(lockPath, ec);
-        mcpp::ui::status("Updated", "every dependency: mcpp.lock cleared");
+        mcpp::ui::done("No dependency is held by mcpp.lock any more");
     }
-    mcpp::diag::closing("update", "mcpp build resolves again and writes mcpp.lock");
+    mcpp::diag::closing("update", "`mcpp build` resolves again and writes mcpp.lock");
     return 0;
 }
 

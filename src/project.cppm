@@ -306,6 +306,9 @@ resolve_member_dir(const mcpp::manifest::Manifest& rootManifest,
                    const std::filesystem::path& rootDir,
                    std::string_view package_filter);
 
+// Whether `-p <filter>` names this package itself: `.`, its name, its qualified name, or its directory.
+export bool names_package(const mcpp::manifest::Package& package, const std::filesystem::path& dir, std::string_view filter);
+
 // ─── Workspace plans (workspace design 2026-09-29 §15) ──────────────────────
 //
 // A command on a workspace selects members and plans them under one root: the
@@ -356,11 +359,13 @@ virtual_workspace_root(const mcpp::manifest::Manifest& workspace,
 // The directory a member's products are placed in, below the configuration's
 // `bin/` (workspace design 2026-09-29 §5.2): the member's package name, or
 // `<namespace>.<name>` when another member of the workspace has the same
-// name. The workspace's own package, `"."`, keeps `bin/` itself (empty).
-// Decided over every member of the workspace, not over one selection, so a
+// name, or the workspace's own package has a program or a test of it, which is
+// a file in `bin/` (mcpp#1176). That package, `"."`, keeps `bin/` itself
+// (empty). Decided over the whole workspace, not over one selection, so a
 // member's directory is the same whichever command built it.
 export std::string product_directory_name(const std::vector<WorkspaceMember>& all,
-                                          std::string_view memberPath);
+                                          std::string_view memberPath,
+                                          const std::set<std::string>& ownPrograms);
 
 } // namespace mcpp::project
 
@@ -375,7 +380,7 @@ import mcpp.pm.dep_spec;   // DefineDisagreement, recorded when workspace and me
 namespace mcpp::project {
 
 std::string no_project_message() {
-    return std::format("{}\n  help: run it in a project's directory, or create a project: mcpp new <name>", kNoProject);
+    return std::format("{}\n  help: run it in a project, or create one: mcpp new <name>", kNoProject);
 }
 
 std::optional<std::filesystem::path> find_manifest_root(std::filesystem::path start) {
@@ -1099,6 +1104,14 @@ workspace_members(const mcpp::manifest::Manifest& rootManifest,
     return out;
 }
 
+bool names_package(const mcpp::manifest::Package& package, const std::filesystem::path& dir, std::string_view filter) {
+    if (package.name.empty() || filter.empty()) return false;
+    if (filter == "." || filter == package.name) return true;
+    if (!package.namespace_.empty() && filter == std::format("{}.{}", package.namespace_, package.name)) return true;
+    const std::filesystem::path stated{filter};
+    return stated.is_absolute() && mcpp::libs::path_identity::same(stated, dir);
+}
+
 std::expected<std::filesystem::path, std::string>
 resolve_member_dir(const mcpp::manifest::Manifest& rootManifest,
                    const std::filesystem::path& rootDir,
@@ -1107,12 +1120,7 @@ resolve_member_dir(const mcpp::manifest::Manifest& rootManifest,
     // "." and the rooted workspace's own package name select that package
     // (workspace design 2026-09-29 §7.1): it is a member of every command
     // that acts on the whole workspace, and `-p` names it like any other.
-    if (!rootManifest.package.name.empty()
-        && (package_filter == "." || package_filter == rootManifest.package.name
-            || (!rootManifest.package.namespace_.empty()
-                && package_filter == rootManifest.package.namespace_ + "."
-                                     + rootManifest.package.name)))
-        return rootDir;
+    if (names_package(rootManifest.package, rootDir, package_filter)) return rootDir;
     if (package_filter.empty()) {
         if (rootManifest.package.name.empty()) {
             return std::unexpected(std::string(
@@ -1127,7 +1135,6 @@ resolve_member_dir(const mcpp::manifest::Manifest& rootManifest,
     // member whose directory it reaches.
     if (const std::filesystem::path stated{package_filter}; stated.is_absolute()) {
         namespace identity = mcpp::libs::path_identity;
-        if (!rootManifest.package.name.empty() && identity::same(stated, rootDir)) return rootDir;
         for (auto const& m : members)
             if (identity::same(stated, m.dir)) return m.dir;
     }
@@ -1451,7 +1458,8 @@ virtual_workspace_root(const mcpp::manifest::Manifest& workspace,
 }
 
 std::string product_directory_name(const std::vector<WorkspaceMember>& all,
-                                          std::string_view memberPath) {
+                                   std::string_view memberPath,
+                                   const std::set<std::string>& ownPrograms) {
     if (memberPath == ".") return {};
     auto it = std::ranges::find_if(all, [&](const WorkspaceMember& m) {
         return m.memberPath == memberPath;
@@ -1467,10 +1475,10 @@ std::string product_directory_name(const std::vector<WorkspaceMember>& all,
         for (auto& c : v) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return v;
     };
-    const auto shared = std::ranges::count_if(all, [&](const WorkspaceMember& m) {
-        return folded(m.name) == folded(it->name);
-    });
-    return shared > 1 ? qualified_member_name(*it) : it->name;
+    const auto name = folded(it->name);
+    const bool shared = std::ranges::count(all, name, [&](const WorkspaceMember& m) { return folded(m.name); }) > 1
+                     || std::ranges::contains(ownPrograms, name, folded);
+    return shared ? qualified_member_name(*it) : it->name;
 }
 
 } // namespace mcpp::project

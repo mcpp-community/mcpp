@@ -418,6 +418,10 @@ constexpr Entry kEntries[] = {
              "tests/app_test.cpp, tests/app/ to tests/app_test/), or give the executable\n"
              "target another name. Where the file system does not distinguish case,\n"
              "names that differ only in case are one file."},
+    {"product-directory-collision", Kind::Reason,
+             "a program or a test of the workspace's own package is the file `bin/<name>`, and a selected member without a namespace has its products in the directory of that name",
+             "Give the member a namespace, which then qualifies its directory\n"
+             "(bin/<namespace>.<name>/), or rename the program or the test."},
     {"toolchain-has-no-archiver", Kind::Reason,
              "a toolchain named by path has no archiver, in its tree or on PATH",
              "Name the archiver in the [toolchain] table:\n"
@@ -462,9 +466,9 @@ constexpr Entry kEntries[] = {
              "Correct the name; the message lists the package's components and the\n"
              "component that requires the missing one."},
     {"cps-description-invalid", Kind::Reason,
-             "a file a `mcpp::cps_package` reads is not a CPS description, or its prefix cannot be found from it",
+             "a file a `mcpp::cps_package` reads is not a CPS description, its prefix cannot be found from it, or the list of modules it names cannot be used",
              "The message names the file and what is wrong with it; reinstall the\n"
-             "package, or correct its `cps_path` or `prefix`."},
+             "package, or correct its `cps_path`, its `prefix` or the list."},
     {"define-conflict", Kind::Reason,
              "two dependency edges request different values of one assignable macro, and the root did not decide",
              "The message names the macro, each value and the package that wrote it.\n"

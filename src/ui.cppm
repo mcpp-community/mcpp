@@ -12,6 +12,15 @@
 // output, where a pipe or a redirection receives it and progress does not.
 // Every function below names which of the two it writes to.
 //
+// TWO VOICES (design 2026-12-30). A command that builds NARRATES: verbs in a
+// column, `Finished`, the compiler's text, as `mcpp build` always has. Every
+// other command ANSWERS in the blocks of mcpplibs.cliui: a result behind its
+// mark, tables, labels with their values, a problem with the commands that
+// follow from it. The voice is the command's, set once when it is known; a
+// function below that both kinds of command reach (`status`, `error`) says the
+// same thing in either. What a block looks like, the blank lines around it and
+// its plain text are the library's; it is written through this module.
+//
 // ONE RENDERER, TWO MEDIA (build progress design 2026-09-29, §5, and its
 // revision 3, 2026-09-30, §9). Every line goes through `emit`. On a terminal
 // that can move the cursor, the rows that are still changing -- a download
@@ -30,11 +39,19 @@ import std;
 import mcpplibs.os.platform;
 import mcpp.ui.terminal;
 import mcpp.log;
+import mcpplibs.cliui;
 
 export namespace mcpp::ui {
 
 // One-time initialization. Call once at program start.
 void init();
+
+// Who speaks: `Blocks` until the command is known, so that a usage error is one.
+enum class Voice { Narration, Blocks };
+void set_voice(Voice voice);
+Voice voice();
+// Whether a person reads the stream and the command answers in blocks.
+bool in_blocks(mcpp::ui::terminal::Stream stream);
 
 // Force-disable color. Useful for --no-color flag handling.
 void disable_color();
@@ -100,12 +117,64 @@ void note(std::string_view message);
 void block(std::string_view text);
 
 // A `tip:` line on stderr: the rendering of mcpp.diag's closing notices, which own their order,
-// their deduplication and when they are said. The first tip after a block of result lines stands
-// one blank line below it (`result_block`), on a terminal both streams reach.
+// their deduplication and when they are said.
 void tip(std::string_view message);
-// The command's result above is a block of lines -- a report, a list, a card -- rather than one
-// line: the closing tips stand apart from it. `report_heading` and `report_row` say so themselves.
-void result_block();
+
+// What a command did, on the narration stream: `ns.name@1.2` and what stands in
+// backticks are read out of the sentence; `remark` is quiet and on its row,
+// `details` are quiet and under it. Nothing under --quiet.
+void done(std::string_view sentence, std::string_view remark = {}, const std::vector<std::string>& details = {});
+// What a command came to, on standard output and whatever -q says: the result of
+// one whose result is a sentence.
+void concluded(std::string_view sentence, std::string_view remark = {},
+               mcpplibs::cliui::Mark mark = mcpplibs::cliui::Mark::Done);
+// Lines that belong to what was said last, quiet and under it.
+void detail(std::string_view lines);
+
+// What a command looked at and what it found, as it finds it: `section` names what is looked at
+// next, `found` says one thing of it, and a warning or an error of one line said in between stands
+// in the same list. On a terminal a heading and marked rows; elsewhere `Checking …` and `ok …`.
+void section(std::string_view what);
+void found(std::string_view text);
+// Labels and their values, on the narration stream: elsewhere than on a terminal, `Label value` in
+// the layout of `status`.
+struct Fact { std::string label, value; };
+void facts(const std::vector<Fact>& facts);
+
+// Settings and where they are, on standard output: labels with their values on a terminal, and elsewhere
+// `label = value` from the first column, what qualifies the value in parentheses. Scripts read a home and a
+// toolchain from this form (SPEC-012 §3.1).
+void settings(const mcpplibs::cliui::Fields& block);
+
+// A report written whole, on standard output: a line that begins in the first column heads the
+// lines set in under it. On a terminal each such section stands apart and its lines keep the
+// columns they are given; elsewhere it is the text itself.
+void report(std::string_view text);
+// A text with a title, on standard output: the sheet of a code. Its paragraphs are its own.
+void page(std::string_view title, std::string_view body);
+// A report collected line by line and written when it is complete.
+class Report {
+public:
+    Report() = default;
+    ~Report() { report(text_); }
+    Report(const Report&) = delete;
+    Report& operator=(const Report&) = delete;
+    template <typename... Args>
+    void line(std::format_string<Args...> format, Args&&... args) {
+        std::format_to(std::back_inserter(text_), format, std::forward<Args>(args)...);
+        text_ += '\n';
+    }
+private:
+    std::string text_;
+};
+// Advice as the commands it names, each in backticks and followed by what it
+// does (`a` does this; `b` does that); a sentence where it begins with none.
+std::vector<mcpplibs::cliui::Command> advice(std::string_view text);
+
+// A message of mcpp's own as a block: its first line what is the matter, its
+// `help:` lines the commands or the advice that follow from it, the others
+// under the first with the indentation they have among themselves.
+mcpplibs::cliui::Message message_block(mcpplibs::cliui::Mark mark, std::string_view text);
 
 // Multi-line Rust-style diagnostic (M4 #8.1).
 // Renders as:
@@ -138,6 +207,11 @@ void diagnostic(const Diagnostic& d);
 // standard output. `mcpp test` prints each test's verdict and the members'
 // summary lines through it.
 void plain(std::string_view message);
+
+// A sentence of mcpp's own beside no verb, set in `at` columns, on standard
+// output: it ends where the window ends and goes on under itself. `plain` is
+// for a line that is written as it is.
+void sentence(std::string_view text, std::size_t at = 0);
 
 // A RESULT WRITTEN WHOLE, on standard output and whatever -q says: a JSON
 // envelope, a sheet, the text of a generated file. Through the one writer, never
@@ -207,33 +281,6 @@ std::string status_line(std::string_view phase, std::string_view rest);
 enum class Hue { Plain, Cyan, Magenta, Blue, Dim };
 std::string hue(std::string_view text, Hue h);
 
-// --- the roles of fixed output (design 2026-12-06 §4.1) ---
-//
-// What a piece of a help, a report or a query's result is: a section's name, words to type as
-// written, a placeholder or a report's key, an aside (a source, a default's origin), and three
-// states. The style of each is decided here alone, for standard output, and is the text itself
-// when standard output takes no colour: removing the escapes leaves the plain output, so there is
-// no second layout to fall back to. Sixteen colours, bold and dim; no background, so the user's
-// theme decides the contrast on a dark or a light terminal. Nothing a reader must read is dim.
-enum class Role { Heading, Literal, Field, Aside, Good, Warn, Bad };
-std::string styled(Role role, std::string_view text);
-// Whether standard output takes colour (the same decision `init` made for it).
-bool result_colored();
-// The column a help or a report on standard output is broken before: the terminal's columns held
-// between 60 and 100; 0, which breaks nothing, when standard output is not a terminal, so that a
-// pipe and an agent read whole lines.
-std::size_t result_width();
-// The columns of the terminal standard output is; 0 when it is not one. A query's line that is
-// longer is cut there with `...` on a terminal and written whole anywhere else.
-std::size_t result_columns();
-// A report's row on standard output (design 2026-12-06 §4.3): `key = value`, the key padded to
-// `width` after `indent` spaces; a parenthesized part that ends the value is an aside. `role` is
-// the value's own. The text is the same with and without the style.
-void report_row(std::string_view key, std::string_view value, std::size_t width = 20,
-                std::size_t indent = 0, Role role = Role::Literal, bool styledValue = false);
-// A report's section name on standard output, preceded by a blank line unless it is the first.
-void report_heading(std::string_view title, bool first = false);
-
 // --- the command's clock ---
 
 // The moment the command started; main() marks it before anything else. The
@@ -263,6 +310,9 @@ using FrameSource = std::function<Frame()>;
 void open_region(FrameSource source, std::function<void()> poll = {});
 // Erases the region and stops drawing it. Idempotent.
 void close_region();
+// The end of the command's output: nothing is drawn after it, and a block is
+// set off from the prompt that follows.
+void finish();
 // Something the frame shows changed: redraw within a tenth of a second.
 void touch_region();
 // Whether the region is drawn on a terminal.
@@ -292,12 +342,14 @@ void line(std::string_view text);
 // rows, `text` (whole lines) is written over it, then `rows` (each already
 // fitted to the width), and what remains of the old region is cleared. Every
 // row is written over the old one and its tail cleared (`ESC[K`) rather than
-// erased first; each row of the region is drawn with autowrap off, so a row
-// that a terminal draws wider than it was measured is cut at the margin
+// erased first. A line that ends at the margin of a window of `width` columns
+// has no tail, and the cursor still stands on its last character, which the
+// clearing would take. Each row of the region is drawn with autowrap off, so a
+// row that a terminal draws wider than it was measured is cut at the margin
 // instead of wrapping. The cursor is left at the end of the last row. Pure:
 // the unit tests read it.
 std::string frame_bytes(std::size_t previousRows, std::string_view text,
-                        const std::vector<std::string>& rows);
+                        const std::vector<std::string>& rows, std::size_t width = 0);
 // `frame_bytes` without lines above the region.
 std::string redraw_bytes(std::size_t previousRows, const std::vector<std::string>& rows);
 // The rows of a frame: the bars, then at most `maxLines` of the frame's lines
@@ -403,6 +455,11 @@ public:
     void finish_failed();
 
 private:
+    // The files as the rows of one work, where the command answers in blocks.
+    void show_work(std::span<const DownloadFile> files, double elapsed_sec);
+
+    mcpplibs::cliui::progress::Work                    work_;
+    std::shared_ptr<mcpplibs::cliui::progress::Picture> picture_;
     std::optional<ProgressBar>      bar_;
     std::string                     active_;
     std::unordered_set<std::string> finished_;
@@ -447,14 +504,17 @@ namespace mcpp::ui {
 namespace {
 
 namespace term = mcpp::ui::terminal;
+namespace cliui = mcpplibs::cliui;
+
+Voice g_voice = Voice::Blocks;
+// A block was written since the last line of narration.
+std::atomic<bool> g_blockAbove{false};
 
 // Colour is decided per stream, by what that stream is: a line for a pipe must
 // not carry escape sequences because the OTHER stream is a terminal.
 // Indexed by `term::Stream`.
 bool g_color[2] = {false, false};
 bool g_quiet  = false;
-// A block of result lines was written and no tip has stood below it yet.
-std::atomic<bool> g_resultBlock{false};
 bool g_inited = false;
 // -1: follow the narration stream; 0 / 1: set by set_live_progress.
 int  g_liveOverride = -1;
@@ -517,6 +577,71 @@ std::string verb_padded(std::string_view verb) {
     s.append(verb);
     return s;
 }
+
+// The columns of `text` on a screen: a colour takes none.
+std::size_t shown_columns(std::string_view text) {
+    std::string bare;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '\033' && i + 1 < text.size() && text[i + 1] == '[')
+            while (i + 1 < text.size() && !(text[++i] >= '@' && text[i] <= '~' && text[i] != '[')) {}
+        else bare += text[i];
+    }
+    return static_cast<std::size_t>(cliui::prose::columns(bare));
+}
+
+// The words of `line`, which begins at `at`, on as many rows as the window needs; a later row begins at `hang`.
+// An arrow or a dot goes with the word after it. A word that no row holds, a path, stays whole.
+std::string broken_line(std::string_view line, std::size_t at, std::size_t hang, std::size_t width) {
+    if (at + shown_columns(line) <= width) return std::string(line);
+    std::string out;
+    std::size_t column = at;
+    bool begun = false;
+    while (!line.empty()) {
+        const auto word = line.find_first_not_of(' ');
+        if (word == std::string_view::npos) break;
+        auto end = line.find(' ', word);
+        if (const auto sign = line.substr(word, end - word); end != std::string_view::npos && (sign == "→" || sign == "·"))
+            end = line.find(' ', line.find_first_not_of(' ', end));
+        const auto text = line.substr(word, end == std::string_view::npos ? end : end - word);
+        const auto columns = shown_columns(text);
+        if (begun && column + word + columns > width) {
+            out += '\n' + std::string(hang, ' ');
+            column = hang;
+        } else {
+            out.append(line.substr(0, word));
+            column += word;
+        }
+        out += text;
+        column += columns;
+        begun = true;
+        line.remove_prefix(end == std::string_view::npos ? line.size() : end);
+    }
+    return out;
+}
+
+// A LINE OF THE NARRATION ENDS WHERE THE WINDOW ENDS, between two words, and goes on under its text: the
+// terminal cut a path in two and began the rest at column 0. `text` begins at `at`. A later line of a message
+// is mcpp's own where it is set in, and one at column 0 is another program's, which is left as it is. A pipe
+// has whole lines.
+std::string fitted(term::Stream stream, std::string_view text, std::size_t at, std::optional<std::size_t> hang = std::nullopt) {
+    const std::size_t width = term::is_terminal(stream) ? term::cols(stream) : 0;
+    if (width < 40) return std::string(text);
+    std::string out;
+    bool first = true;
+    for (const auto part : std::views::split(text, '\n')) {
+        const std::string_view line(part);
+        if (!first) out += '\n';
+        const auto indent = first ? 0 : std::min(line.find_first_not_of(' '), line.size());
+        const auto own = line.substr(indent);
+        if (first) out += broken_line(line, at, hang.value_or(at), width);
+        else if (indent == 0) out += line;
+        else out += std::string(indent, ' ') + broken_line(own, indent, indent + (own.starts_with("help: ") ? 6 : 0), width);
+        first = false;
+    }
+    return out;
+}
+
+constexpr std::size_t kVerbText = 13;   // where the text of a verb line begins
 
 std::string verb_line(std::string_view colour, std::string_view verb,
                       std::string_view message, bool color) {
@@ -684,7 +809,7 @@ void emit_locked(term::Stream s, std::string_view text, bool narrates = false) {
         return;
     }
     auto rows = current_rows_locked();
-    term::write_frame(kNarration, frame_bytes(r.drawnRows, text, rows));
+    term::write_frame(kNarration, frame_bytes(r.drawnRows, text, rows, term::cols(kNarration)));
     drawn_locked(std::move(rows));
 }
 
@@ -744,11 +869,228 @@ void emit(term::Stream s, std::string_view text, bool narrates) {
     std::lock_guard line(line_mutex());
     emit_locked(s, text, narrates);
 }
-// A line of the narration: the stream is the narration stream's.
+// A line of the narration: the stream is the narration stream's. A block above
+// it is set off from it first (never under the line lock: the screen writes
+// through `emit`).
 void narrate(std::string_view text) {
+    if (g_blockAbove.load()) {
+        cliui::screen::release();
+        g_blockAbove = false;
+    }
     emit(kNarration, text, /*narrates=*/true);
 }
+
+// The screen the blocks are drawn on: this process's streams as mcpp sees
+// them, in the 16 colours of the terminal, which its theme has fitted to its
+// background and which the narration is written in.
+void set_up_screen() {
+    using cliui::theme::Depth;
+    auto setup = cliui::screen::detect();
+    const bool refused = cliui::mode::any_set(std::array<std::string_view, 1>{"MCPP_NO_COLOR"});
+    setup.depth = setup.depth == Depth::None || refused ? Depth::None : Depth::Ansi16;
+    setup.forced = setup.forced == Depth::None || refused ? Depth::None : Depth::Ansi16;
+    setup.size = [] {
+        const auto s = term::is_terminal(term::Stream::Out) ? term::Stream::Out : term::Stream::Err;
+        return std::pair{static_cast<int>(term::cols(s)), static_cast<int>(term::rows(s))};
+    };
+    setup.write = [](cliui::screen::Stream s, std::string_view text) {
+        g_blockAbove = true;
+        emit(s == cliui::screen::Stream::Out ? term::Stream::Out : term::Stream::Err, text);
+    };
+    cliui::screen::set_up(std::move(setup));
+}
+
+// The section being reported on: its name until its first row is written, empty after that.
+std::optional<std::string> g_section;
+
+// A row of the section, under its name.
+void section_row(std::string row) {
+    using cliui::screen::Kind;
+    const auto stream = cliui::screen::Stream::Err;
+    const auto heading = std::exchange(*g_section, {});
+    if (!heading.empty())
+        cliui::screen::write(stream, Kind::Rows, cliui::heading({{heading}}, cliui::screen::room(stream)));
+    cliui::screen::write(stream, Kind::Detail, std::move(row));
+}
+
+void show_message(cliui::Mark mark, std::string_view text) {
+    const auto block = message_block(mark, text);
+    if (g_section) return section_row(cliui::draw(block, cliui::screen::room(cliui::screen::Stream::Err)));
+    const bool lone = block.next.empty() && block.remarks.empty() && !block.summary.contains('\n');
+    cliui::show(block, lone ? cliui::screen::Kind::Result : cliui::screen::Kind::Message, cliui::screen::Stream::Err);
+}
 } // namespace
+
+void set_voice(Voice voice) { g_voice = voice; }
+Voice voice() { return g_voice; }
+
+bool in_blocks(term::Stream stream) {
+    if (g_voice != Voice::Blocks) return false;
+    init();
+    return cliui::screen::room(stream == term::Stream::Out ? cliui::screen::Stream::Out : cliui::screen::Stream::Err).terminal;
+}
+
+namespace {
+cliui::Result result_of(std::string_view sentence, std::string_view remark, cliui::Mark mark = cliui::Mark::Done) {
+    cliui::Result block{.mark = mark, .text = cliui::prose::read(sentence)};
+    if (!remark.empty()) block.remark = cliui::prose::read(remark, cliui::Role::Muted);
+    return block;
+}
+}  // namespace
+
+void concluded(std::string_view sentence, std::string_view remark, cliui::Mark mark) {
+    init();
+    g_section.reset();
+    cliui::show(result_of(sentence, remark, mark), cliui::screen::Kind::Result);
+}
+
+void done(std::string_view sentence, std::string_view remark, const std::vector<std::string>& details) {
+    if (g_quiet) return;
+    init();
+    auto block = result_of(sentence, remark);
+    for (const auto& detail : details) block.details.push_back(cliui::prose::read(detail, cliui::Role::Muted));
+    cliui::show(block, cliui::screen::Kind::Result, cliui::screen::Stream::Err);
+}
+
+void detail(std::string_view lines) {
+    if (g_quiet) return;
+    init();
+    const auto stream = cliui::screen::Stream::Err;
+    cliui::screen::write(stream, cliui::screen::Kind::Detail,
+                         cliui::draw_lines(cliui::Mark::None, lines, cliui::screen::room(stream), cliui::Role::Muted));
+}
+
+void section(std::string_view what) {
+    if (g_quiet) return;
+    init();
+    if (in_blocks(kNarration)) g_section = std::string(what);
+    else status("Checking", what);
+}
+
+void found(std::string_view text) {
+    if (g_quiet) return;
+    init();
+    if (!g_section) return status("ok", text);
+    section_row(cliui::draw(result_of(text, {}), cliui::screen::room(cliui::screen::Stream::Err)));
+}
+
+void facts(const std::vector<Fact>& facts) {
+    if (g_quiet || facts.empty()) return;
+    init();
+    if (!in_blocks(kNarration)) {
+        for (const auto& [label, value] : facts) status(label, value);
+        return;
+    }
+    cliui::Fields block;
+    auto& group = block.groups.emplace_back();
+    for (const auto& [label, value] : facts) {
+        auto shown = label;
+        shown.front() = static_cast<char>(std::tolower(static_cast<unsigned char>(shown.front())));
+        group.push_back({.label = std::move(shown), .value = cliui::prose::read(value)});
+    }
+    cliui::show(block, cliui::screen::Kind::Fields, cliui::screen::Stream::Err);
+}
+
+void settings(const cliui::Fields& block) {
+    init();
+    if (in_blocks(kResult)) return cliui::show(block, cliui::screen::Kind::Fields);
+    constexpr std::size_t kLabel = 20;
+    std::string out;
+    for (const auto& group : block.groups | std::views::filter([](auto const& g) { return !g.empty(); })) {
+        if (!out.empty()) out += '\n';
+        for (const auto& field : group) {
+            const auto remark = cliui::prose::plain(field.remark);
+            out += std::format("{:<{}}{}{}{}\n", field.label, kLabel, field.label.empty() ? "  " : "= ",
+                               cliui::prose::plain(field.value), remark.empty() ? "" : std::format(" ({})", remark));
+        }
+    }
+    document(out);
+}
+
+void report(std::string_view text) {
+    if (text.empty()) return;
+    init();
+    if (!in_blocks(kResult)) return document(text);
+    using cliui::screen::Kind;
+    const auto stream = cliui::screen::Stream::Out;
+    const auto room = cliui::screen::room(stream);
+    if (text.ends_with('\n')) text.remove_suffix(1);
+    const auto lines = text | std::views::split('\n')
+        | std::views::transform([](auto part) { return std::string_view(part); }) | std::ranges::to<std::vector>();
+    const auto set_in = [&](std::size_t i) { return i < lines.size() && lines[i].starts_with(' '); };
+    // Statements with nothing under them stand together; a heading stands apart with its lines.
+    bool apart = true;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (set_in(i)) {
+            cliui::screen::write(stream, Kind::Detail, cliui::draw_lines(cliui::Mark::None, lines[i], room));
+            continue;
+        }
+        const auto line = lines[i];
+        const auto colon = line.find(": ");
+        const auto name = colon == std::string_view::npos ? line.substr(0, line.size() - line.ends_with(':')) : line.substr(0, colon);
+        cliui::Text statement{{std::string(name), cliui::Role::Plain, true}};
+        if (colon != std::string_view::npos) {
+            statement.push_back({"  "});
+            statement.append_range(cliui::prose::read(line.substr(colon + 2)));
+        }
+        const bool section = set_in(i + 1);
+        cliui::screen::write(stream, apart || section ? Kind::Rows : Kind::Detail,
+                             cliui::line(cliui::lead(cliui::Mark::None, room), statement, room));
+        apart = section;
+    }
+}
+
+void page(std::string_view title, std::string_view body) {
+    init();
+    if (!in_blocks(kResult)) return document(std::format("{}\n\n{}\n", title, body));
+    const auto room = cliui::screen::room(cliui::screen::Stream::Out);
+    cliui::screen::write(cliui::screen::Stream::Out, cliui::screen::Kind::Text,
+                         cliui::heading({{std::string(title)}}, room) + "\n"
+                             + cliui::draw_lines(cliui::Mark::None, body, room));
+}
+
+std::vector<cliui::Command> advice(std::string_view text) {
+    std::vector<cliui::Command> out;
+    while (true) {
+        const auto close = text.starts_with('`') ? text.find('`', 1) : std::string_view::npos;
+        if (close == std::string_view::npos) break;
+        const auto next = text.find("; `", close);
+        const auto purpose = text.substr(close + 1, next == std::string_view::npos ? next : next - close - 1);
+        const auto what = std::min(purpose.find_first_not_of(' '), purpose.size());
+        out.push_back({.command = std::string(text.substr(1, close - 1)), .purpose = std::string(purpose.substr(what))});
+        if (next == std::string_view::npos) return out;
+        text.remove_prefix(next + 2);
+    }
+    out.push_back({.purpose = std::string(text)});
+    return out;
+}
+
+cliui::Message message_block(cliui::Mark mark, std::string_view text) {
+    cliui::Message out{.mark = mark};
+    std::vector<std::string_view> rest;
+    bool first = true;
+    auto advised = std::string_view::npos;   // the column of the `help:` that a line set in further goes on with
+    for (const auto part : std::views::split(text, '\n')) {
+        const std::string_view line(part);
+        if (std::exchange(first, false)) { out.summary = line; continue; }
+        const auto at = line.find_first_not_of(' ');
+        const auto bare = at == std::string_view::npos ? std::string_view{} : line.substr(at);
+        if (bare.starts_with("help: ")) {
+            advised = at;
+            out.next.append_range(advice(bare.substr(6)));
+        } else if (!bare.empty() && advised != std::string_view::npos && at > advised) {
+            out.next.back().purpose += std::format(" {}", bare);
+        } else {
+            advised = std::string_view::npos;
+            rest.push_back(line);
+        }
+    }
+    while (!rest.empty() && rest.back().find_first_not_of(' ') == std::string_view::npos) rest.pop_back();
+    auto indent = std::string_view::npos;
+    for (const auto line : rest) indent = std::min(indent, line.find_first_not_of(' '));
+    for (const auto line : rest) out.summary += "\n" + std::string(line.size() > indent ? line.substr(indent) : std::string_view{});
+    return out;
+}
 
 term::Stream narration_stream() { return kNarration; }
 
@@ -758,6 +1100,7 @@ void init() {
     color_flag(term::Stream::Err) = detect_color(term::Stream::Err);
     g_ambiguousWide = term::ambiguous_wide(kNarration);
     g_inited = true;
+    set_up_screen();
     mcpp::log::set_terminal_sink(&verbose_record);
 }
 
@@ -766,6 +1109,7 @@ void set_ambiguous_wide(bool wide) { g_ambiguousWide = wide; }
 void disable_color() {
     color_flag(term::Stream::Out) = false;
     color_flag(term::Stream::Err) = false;
+    if (g_inited) set_up_screen();
 }
 bool is_color_enabled() { return narration_colored(); }
 
@@ -815,10 +1159,24 @@ void set_line_buffered() {
     if (mcpplibs::os::host() != mcpplibs::os::platform::windows) std::setvbuf(libc::stdout(), nullptr, libc::_IOLBF, 0);
 }
 
+namespace {
+// A step of a command that answers in blocks is waited on, not listed: one row
+// that its result replaces. True when it was said that way.
+bool stepped(std::string_view verb, std::string_view message) {
+    if (!in_blocks(kNarration)) return false;
+    if (verb == "note") { show_message(cliui::Mark::None, message); return true; }
+    std::string text(verb);
+    text.front() = static_cast<char>(std::tolower(static_cast<unsigned char>(text.front())));
+    cliui::screen::status(std::format("{} {}", text, message.substr(0, message.find('\n'))));
+    return true;
+}
+}  // namespace
+
 void status(std::string_view verb, std::string_view message) {
     if (g_quiet) return;
     init();
-    narrate(verb_line(kBrightGreen, verb, message) + "\n");
+    if (stepped(verb, message)) return;
+    narrate(verb_line(kBrightGreen, verb, fitted(kNarration, message, kVerbText)) + "\n");
 }
 
 bool waiting(std::string_view line) {
@@ -831,13 +1189,16 @@ bool waiting(std::string_view line) {
 void result(std::string_view verb, std::string_view message) {
     if (g_quiet) return;
     init();
-    emit(kResult, verb_line(kBrightGreen, verb, message, colored(kResult)) + "\n");
+    // `workspace result` is wider than the column of the verbs.
+    const auto at = std::max(kVerbText, static_cast<std::size_t>(cliui::prose::columns(verb)) + 1);
+    emit(kResult, verb_line(kBrightGreen, verb, fitted(kResult, message, at, kVerbText), colored(kResult)) + "\n");
 }
 
 void info(std::string_view verb, std::string_view message) {
     if (g_quiet) return;
     init();
-    narrate(verb_line(kBrightCyan, verb, message) + "\n");
+    if (stepped(verb, message)) return;
+    narrate(verb_line(kBrightCyan, verb, fitted(kNarration, message, kVerbText)) + "\n");
 }
 
 void source(std::string_view verb, std::string_view message, std::string_view tag,
@@ -846,7 +1207,7 @@ void source(std::string_view verb, std::string_view message, std::string_view ta
     init();
     const auto bracket = std::format("[{}]", tag);
     narrate(verb_line(host ? kYellow : kBrightCyan, verb,
-                      std::format("{}  {}", message, with_color(kDim, bracket))) + "\n");
+                      fitted(kNarration, std::format("{}  {}", message, with_color(kDim, bracket)), kVerbText)) + "\n");
 }
 
 void finished(std::string_view profile, std::chrono::milliseconds elapsed,
@@ -867,15 +1228,16 @@ void finished(std::string_view profile, std::chrono::milliseconds elapsed,
     // The summary is separated from the steps above it by one blank line
     // (design §4.5); a command that narrated nothing before it writes none.
     const std::string head = region().anythingAbove ? "\n" : "";
-    emit_locked(kNarration, head + verb_line(kBrightGreen, "Finished", msg) + "\n",
+    emit_locked(kNarration, head + verb_line(kBrightGreen, "Finished", fitted(kNarration, msg, kVerbText)) + "\n",
                 /*narrates=*/true);
 }
 
 void warning(std::string_view message) {
     init();
+    if (in_blocks(term::Stream::Err)) return show_message(cliui::Mark::Warn, message);
     emit(term::Stream::Err, colored(term::Stream::Err)
-        ? std::format("{}{}warning:{} {}\n", kBold, kYellow, kReset, message)
-        : std::format("warning: {}\n", message));
+        ? std::format("{}{}warning:{} {}\n", kBold, kYellow, kReset, fitted(term::Stream::Err, message, 9))
+        : std::format("warning: {}\n", fitted(term::Stream::Err, message, 9)));
 }
 
 namespace {
@@ -894,16 +1256,18 @@ void error(std::string_view message) {
         if (g_errorObserver) g_errorObserver(message);
     }
     init();
+    if (in_blocks(term::Stream::Err)) return show_message(cliui::Mark::Failed, message);
     emit(term::Stream::Err, colored(term::Stream::Err)
-        ? std::format("{}{}error:{} {}\n", kBold, kBrightRed, kReset, message)
-        : std::format("error: {}\n", message));
+        ? std::format("{}{}error:{} {}\n", kBold, kBrightRed, kReset, fitted(term::Stream::Err, message, 7))
+        : std::format("error: {}\n", fitted(term::Stream::Err, message, 7)));
 }
 
 void note(std::string_view message) {
     init();
+    if (in_blocks(term::Stream::Err)) return show_message(cliui::Mark::None, message);
     emit(term::Stream::Err, colored(term::Stream::Err)
-        ? std::format("{}{}note:{} {}\n", kBold, kCyan, kReset, message)
-        : std::format("note: {}\n", message));
+        ? std::format("{}{}note:{} {}\n", kBold, kCyan, kReset, fitted(term::Stream::Err, message, 6))
+        : std::format("note: {}\n", fitted(term::Stream::Err, message, 6)));
 }
 
 void block(std::string_view text) {
@@ -915,39 +1279,22 @@ void block(std::string_view text) {
 
 void tip(std::string_view message) {
     init();
-    // On a terminal the sentence is broken at words and its lines indented
-    // under its first word, as a help's prose is; elsewhere it is one line.
-    std::string text;
-    const std::size_t width = term::is_terminal(term::Stream::Err)
-        ? std::clamp<std::size_t>(term::cols(term::Stream::Err), 60, 100) : 0;
-    std::size_t column = 5;
-    for (std::size_t i = 0; i < message.size();) {
-        const auto space = message.find(' ', i);
-        const auto word = message.substr(i, space == std::string_view::npos ? std::string_view::npos : space - i);
-        i = space == std::string_view::npos ? message.size() : space + 1;
-        if (width && column > 5 && column + 1 + word.size() > width) {
-            text += "\n     ";
-            column = 5;
-        } else if (column > 5) {
-            text += ' ';
-            ++column;
-        }
-        text += word;
-        column += word.size();
-    }
-    // Apart from a block of results, and only where the block is on the same screen: a tip on a
-    // terminal whose results went to a pipe has nothing above it to stand apart from.
-    const bool apart = g_resultBlock.exchange(false) && term::same_terminal();
-    emit(term::Stream::Err, std::string(apart ? "\n" : "") + (colored(term::Stream::Err)
+    if (in_blocks(term::Stream::Err))
+        return cliui::show(cliui::Message{.next = advice(message)}, cliui::screen::Kind::Result, cliui::screen::Stream::Err);
+    const auto text = fitted(term::Stream::Err, message, 5);
+    emit(term::Stream::Err, colored(term::Stream::Err)
         ? std::format("{}{}tip:{} {}\n", kBold, kCyan, kReset, text)
-        : std::format("tip: {}\n", text)));
+        : std::format("tip: {}\n", text));
 }
 
-void result_block() { g_resultBlock = true; }
 
 void plain(std::string_view message) {
     if (g_quiet) return;
     emit(kResult, std::string(message) + "\n");
+}
+
+void sentence(std::string_view text, std::size_t at) {
+    plain(std::string(at, ' ') + fitted(kResult, text, at));
 }
 
 void document(std::string_view text) {
@@ -956,6 +1303,12 @@ void document(std::string_view text) {
 
 void line(std::string_view text) {
     if (g_quiet) return;
+    init();
+    if (in_blocks(kNarration)) {
+        // A step of the work: what is waited on, until the next block.
+        if (const auto at = text.find_first_not_of(' '); at != std::string_view::npos) cliui::screen::status(std::string(text.substr(at)));
+        return;
+    }
     narrate(std::string(text) + "\n");
 }
 
@@ -1151,53 +1504,6 @@ std::string status_line(std::string_view phase, std::string_view rest) {
     return s;
 }
 
-std::string styled(Role role, std::string_view text) {
-    if (!colored(kResult) || text.empty()) return std::string(text);
-    const std::string_view code = role == Role::Heading ? "\033[1m"
-                                : role == Role::Literal ? "\033[1;36m"
-                                : role == Role::Field   ? "\033[36m"
-                                : role == Role::Aside   ? "\033[2m"
-                                : role == Role::Good    ? "\033[32m"
-                                : role == Role::Warn    ? "\033[33m"
-                                                        : "\033[31m";
-    std::string out;
-    out.reserve(code.size() + text.size() + kReset.size());
-    out.append(code).append(text).append(kReset);
-    return out;
-}
-
-bool result_colored() { return colored(kResult); }
-
-std::size_t result_width() {
-    if (!term::is_terminal(kResult)) return 0;
-    return std::clamp<std::size_t>(term::cols(kResult), 60, 100);
-}
-
-void report_row(std::string_view key, std::string_view value, std::size_t width, std::size_t indent, Role role,
-                bool styledValue) {
-    std::string_view main = value, aside;
-    if (value.ends_with(')'))
-        if (const auto open = value.rfind(" ("); open != std::string_view::npos && open > 0) {
-            main = value.substr(0, open);
-            aside = value.substr(open + 1);
-        }
-    const std::string pad(key.size() < width ? width - key.size() : 1, ' ');
-    result_block();
-    std::println("{}{}{}= {}{}", std::string(indent, ' '), styled(Role::Field, key), pad,
-                 styledValue ? styled(role, main) : std::string(main),
-                 aside.empty() ? std::string{} : " " + styled(Role::Aside, aside));
-}
-
-void report_heading(std::string_view title, bool first) {
-    result_block();
-    if (!first) std::println("");
-    std::println("{}", styled(Role::Heading, title));
-}
-
-std::size_t result_columns() {
-    if (!term::is_terminal(kResult)) return 0;
-    return term::cols(kResult);
-}
 
 std::string hue(std::string_view text, Hue h) {
     init();
@@ -1217,7 +1523,7 @@ std::chrono::steady_clock::time_point command_start() { return start_point(); }
 // ─── The live region ─────────────────────────────────────────────────────
 
 std::string frame_bytes(std::size_t previousRows, std::string_view text,
-                        const std::vector<std::string>& rows) {
+                        const std::vector<std::string>& rows, std::size_t width) {
     std::string s;
     if (previousRows > 0) {
         s += '\r';
@@ -1225,8 +1531,10 @@ std::string frame_bytes(std::size_t previousRows, std::string_view text,
     }
     while (!text.empty()) {
         const auto nl = text.find('\n');
-        s += text.substr(0, nl);
-        s += "\033[K\n";
+        const auto line = text.substr(0, nl);
+        const auto columns = shown_columns(line);
+        s += line;
+        s += width && columns && columns % width == 0 ? "\n" : "\033[K\n";
         text.remove_prefix(nl == std::string_view::npos ? text.size() : nl + 1);
     }
     for (std::size_t i = 0; i < rows.size(); ++i) {
@@ -1269,6 +1577,11 @@ void open_region(FrameSource source, std::function<void()> poll) {
         r.lastLine = std::chrono::steady_clock::now();
     }
     ticker().thread = std::jthread(tick);
+}
+
+void finish() {
+    close_region();
+    cliui::screen::release();
 }
 
 void close_region() {
@@ -1436,6 +1749,7 @@ std::string status_bar_text(std::string_view verb, const std::string& label,
 
 // Sets this bar's row of the region and draws it.
 void show_bar(const void* who, std::string text) {
+    if (in_blocks(kNarration)) return;   // its row is the screen's (mcpplibs.cliui)
     std::lock_guard line(line_mutex());
     auto& bars = region().bars;
     auto it = std::ranges::find_if(bars, [&](auto const& b) { return b.first == who; });
@@ -1491,6 +1805,7 @@ ProgressBar::~ProgressBar() {
 void ProgressBar::render_line(std::size_t pct, const std::string& info_text)
 {
     init();
+    if (stepped(verb_, std::format("{}  {}", label_, info_text))) return;
     show_bar(this, status_bar_text(verb_, label_,
                                    [pct](std::size_t w) { return render_bar(pct, w); },
                                    info_text));
@@ -1501,6 +1816,7 @@ void ProgressBar::render_line(std::size_t pct, const std::string& info_text)
 void ProgressBar::render_line_swept(std::size_t frame, const std::string& info_text)
 {
     init();
+    if (stepped(verb_, std::format("{}  {}", label_, info_text))) return;
     show_bar(this, status_bar_text(verb_, label_,
                                    [frame](std::size_t w) { return render_bar_swept(frame, w); },
                                    info_text));
@@ -1602,13 +1918,41 @@ void ProgressBar::finish_failed(std::string_view final_message) {
 
 DownloadProgress::~DownloadProgress() { finish(); }
 
+void DownloadProgress::show_work(std::span<const DownloadFile> files, double elapsed_sec) {
+    namespace progress = cliui::progress;
+    using State = progress::Work::State;
+    if (!picture_) {
+        picture_ = std::make_shared<progress::Picture>();
+        work_.words = {.count = "{} of {}", .done = "{} of {}", .left = "{} left", .failed = "failed",
+                       .connecting = "connecting", .connecting_to = "connecting to {}"};
+    }
+    for (const auto& f : files) {
+        auto item = std::ranges::find(work_.items, f.name, &progress::Work::Item::name);
+        if (item == work_.items.end()) item = work_.items.insert(item, {.name = f.name});
+        item->state = f.finished ? State::Fetched : f.started ? State::Fetching : State::Waiting;
+        item->total = static_cast<double>(f.total);
+        item->have = static_cast<double>(f.finished ? f.total : f.downloaded);
+    }
+    work_.seconds = elapsed_sec;
+    if (std::ranges::all_of(work_.items, [](const auto& i) { return i.state == State::Fetched; }))
+        cliui::screen::status(work_.items.size() == 1 ? std::format("installing {}", work_.items.front().name)
+                                                      : std::format("installing {} packages", work_.items.size()));
+    else
+        progress::show(work_, picture_);
+}
+
 void DownloadProgress::finish() {
+    if (std::exchange(picture_, {})) {
+        work_ = {};
+        cliui::screen::live_end();
+    }
     if (bar_) bar_->finish();
     bar_.reset();
     active_.clear();
 }
 
 void DownloadProgress::finish_failed() {
+    if (picture_) return finish();   // the command says what failed
     if (bar_) bar_->finish_failed(active_);
     bar_.reset();
     active_.clear();
@@ -1617,6 +1961,8 @@ void DownloadProgress::finish_failed() {
 void DownloadProgress::update(std::span<const DownloadFile> files,
                               double elapsed_sec) {
     if (files.empty()) return;
+    init();
+    if (!g_quiet && in_blocks(kNarration)) return show_work(files, elapsed_sec);
 
     // 1. Retire newly-finished entries. Each file's finished=true is reported
     //    twice (xlings quirk); the `finished_` set dedupes that and the case

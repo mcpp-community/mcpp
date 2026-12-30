@@ -39,6 +39,7 @@ bool is_forbidden_top_module(std::string_view name);
 module :private;
 
 import mcpp.modgraph.scanner;
+import mcpp.source_kind;
 import mcpp.modgraph.library_interface;
 
 namespace mcpp::modgraph {
@@ -89,7 +90,8 @@ ValidateReport validate(const Graph&                    g,
         const auto& m = u.provides->logicalName;
         auto base = m.substr(0, m.find(':'));      // strip partition suffix
 
-        if (is_forbidden_top_module(base)) {
+        // Another build system's library chose its own names.
+        if (u.kind != mcpp::SourceKind::PrebuiltInterface && is_forbidden_top_module(base)) {
             r.errors.push_back({u.path,
                 std::format("module '{}' uses a forbidden top-level name (core/util/common/...)", m)});
         }

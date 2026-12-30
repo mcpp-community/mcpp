@@ -176,7 +176,7 @@ self = {{ features = ["alpha", "beta"] }}
         out = s::text(r);
         expect(fatal(e2e::succeeded(r))) << "list failed\n" << out;
         expect(fatal(e2e::contains(out, "starter") && e2e::contains(out, "extra"))) << "missing entries\n" << out;
-        expect(fatal(e2e::contains(out, "(default)"))) << "default not marked\n" << out;
+        expect(fatal(s::has_line(out, "starter .*  default$"))) << "default not marked\n" << out;
 
         // 4, 5. An unknown template; an unknown package.
         r = run({"new", "app3", "--template", "tpl-demo:nosuch"}, o);
@@ -185,8 +185,8 @@ self = {{ features = ["alpha", "beta"] }}
         r = run({"new", "app4", "--template", "no-such-pkg-zz"}, o);
         out = s::text(r);
         expect(fatal(failed(r))) << "unknown package must fail";
-        expect(fatal(s::contains_nocase(out, "not found for exact identity"))) << "missing exact index error\n" << out;
-        expect(fatal(e2e::contains(out, "namespace omitted means 'mcpplibs'"))) << "missing default namespace diagnostic\n" << out;
+        expect(fatal(s::contains_nocase(out, "no template package"))) << "missing exact index error\n" << out;
+        expect(fatal(e2e::contains(out, "a name without a namespace is one of 'mcpplibs'"))) << "missing default namespace diagnostic\n" << out;
 
         // 6. The builtin gui template, deprecated.
         r = run({"new", "app6", "--template", "gui"}, o);
@@ -232,7 +232,7 @@ self = {{ features = ["alpha", "beta"] }}
         const auto acme = in("app-acme/mcpp.toml");
         expect(fatal(e2e::contains(acme, "fixture-marker=acme-solo"))) << "default sibling stole acme selector\n" << acme;
         expect(fatal(s::has_line(acme, R"(^acme\.tpl-demo = "3\.0\.0"$)"))) << "canonical self dependency lost namespace\n" << acme;
-        expect(fatal(s::has_line(out, R"(^ +Created app-acme from acme\.tpl-demo@3\.0\.0:solo at )"))) << "the result is not one line\n" << out;
+        expect(fatal(s::has_line(out, R"(^✓  Created app-acme from acme\.tpl-demo@3\.0\.0:solo in )"))) << "the result is not one line\n" << out;
         expect(fatal(e2e::contains(out, "namespace=acme name=tpl-demo"))) << "resolved output lost PackageId\n" << out;
         expect(fatal(e2e::contains(out, "payload=digest-tpl-demo"))) << "resolved output lost payload provenance\n" << out;
         expect(fatal(e2e::contains(out, "acme.tpl-demo@3.0.0:solo"))) << "sole template did not become default\n" << out;

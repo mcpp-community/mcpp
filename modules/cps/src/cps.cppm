@@ -29,6 +29,7 @@ struct Attributes {
     ByLanguage                 includes;
     Definitions                definitions;
     ByLanguage                 compileFlags;
+    std::vector<std::string>   compileFeatures;  // `c++23`: the least standard a consumer is compiled at
     std::string                location;
     std::string                linkLocation;
     std::vector<std::string>   requires_;
@@ -37,7 +38,7 @@ struct Attributes {
     std::vector<std::string>   linkLibraries;
     std::vector<std::string>   linkFlags;
     std::vector<std::string>   linkLanguages;
-    std::string                moduleMetadata;   // cpp_module_metadata
+    std::string                moduleMetadata;   // cpp_module_metadata (mcpp.cps.module_metadata)
 };
 
 struct Component {
@@ -145,6 +146,12 @@ std::vector<std::string> mismatches(const Platform& stated, const Platform& buil
 // The configurations a profile prefers, most preferred first: `dev` is `Debug`; `release` is
 // `Release`, `RelWithDebInfo`, `MinSizeRel`; another profile prefers none.
 std::vector<std::string> preferred_configurations(std::string_view profile);
+// The configuration a library built under a profile is: `Debug` for `dev`, else `Release`.
+std::string_view configuration_of(std::string_view profile);
+// The compile feature of a C++ standard (`c++23` for 23), and the standard one states: nullopt for a
+// feature that is none.
+std::string cxx_feature(int level);
+std::optional<int> cxx_level(std::string_view feature);
 
 } // namespace mcpp::cps
 
@@ -214,6 +221,7 @@ std::expected<Attributes, std::string> attributes(const json& j, std::string_vie
     for (auto r : {list("requires", a.requires_), list("link_requires", a.linkRequires),
                    list("compile_requires", a.compileRequires), list("link_libraries", a.linkLibraries),
                    list("link_flags", a.linkFlags), list("link_languages", a.linkLanguages),
+                   list("compile_features", a.compileFeatures),
                    text("location", a.location), text("link_location", a.linkLocation),
                    text("cpp_module_metadata", a.moduleMetadata)})
         if (!r) return std::unexpected(r.error());
@@ -284,6 +292,7 @@ void add_available(Package& p, const Component& c) {
 void merge_into(Attributes& a, const Attributes& x) {
     append(a.includes, x.includes);
     append(a.compileFlags, x.compileFlags);
+    append(a.compileFeatures, x.compileFeatures);
     for (auto const& [lang, defs] : x.definitions)
         for (auto const& [k, v] : defs) a.definitions[lang][k] = v;
     if (!x.location.empty()) a.location = x.location;
@@ -487,6 +496,7 @@ std::string write(const Package& p) {
                 for (auto const& [k, v] : defs) d[lang][k] = v ? ojson(*v) : ojson(nullptr);
             o["definitions"] = std::move(d);
         }
+        if (!a.compileFeatures.empty()) o["compile_features"] = a.compileFeatures;
         if (!a.compileFlags.empty()) o["compile_flags"] = by_language_json(a.compileFlags);
         if (!a.requires_.empty()) o["requires"] = a.requires_;
         if (!a.linkRequires.empty()) o["link_requires"] = a.linkRequires;
@@ -668,6 +678,18 @@ std::vector<std::string> preferred_configurations(std::string_view profile) {
     if (profile == "dev") return {"Debug"};
     if (profile == "release") return {"Release", "RelWithDebInfo", "MinSizeRel"};
     return {};
+}
+
+std::string_view configuration_of(std::string_view profile) { return profile == "dev" ? "Debug" : "Release"; }
+
+std::string cxx_feature(int level) { return std::format("c++{}", level); }
+
+std::optional<int> cxx_level(std::string_view feature) {
+    const auto word = lower(feature);
+    int level = 0;
+    if (!word.starts_with("c++") || word.size() != 5
+        || std::from_chars(word.data() + 3, word.data() + 5, level).ptr != word.data() + 5) return std::nullopt;
+    return level == 98 ? 3 : level;   // the one of the last century is older than the others
 }
 
 } // namespace mcpp::cps

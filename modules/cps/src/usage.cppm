@@ -12,6 +12,7 @@ export module mcpp.cps.usage;
 
 import std;
 import mcpp.cps;
+import mcpp.cps.module_metadata;
 
 export namespace mcpp::cps {
 
@@ -25,6 +26,13 @@ struct Request {
     Platform                            build;          // the build's platform, in CPS's words
 };
 
+// A module unit a consumer compiles for itself. `inLibrary`: a library of the package holds its
+// object, the component's own or that of a component it requires; else the consumer's build does.
+struct ConsumedUnit {
+    ModuleUnit unit;
+    bool       inLibrary = true;
+};
+
 struct Usage {
     std::vector<std::string>            includeDirs;    // every language
     std::vector<std::string>            cflags;         // -I, -D and compile flags for C
@@ -32,7 +40,9 @@ struct Usage {
     std::vector<std::string>            linkWords;      // libraries by path, then link libraries and flags
     std::vector<std::string>            runtimeDirs;    // the directories of shared libraries
     std::vector<std::filesystem::path>  filesRead;      // every description that went into the answer
-    std::vector<std::string>            modulesNotImported;  // "<package>:<component>"
+    std::vector<ConsumedUnit>           moduleUnits;    // of the components' modules, each file once
+    int                                 cxxLevel = 0;   // the least C++ standard a component asks for, 0 for none
+    std::string                         cxxLevelOf;     // ... and the component, as "<package>:<component>"
     std::vector<std::string>            notLinked;           // "<package>:<component> (<type>)"
     // The package and configuration chosen for each package read, as "<file> (<configuration>)".
     std::vector<std::string>            chosen;
@@ -252,7 +262,7 @@ private:
         return {};
     }
 
-    void compile_words(const Chosen& c, const Attributes& a) {
+    void compile_words(const Chosen& c, const std::string& comp, const Attributes& a) {
         const auto dir = c.package.file.parent_path();
         for (auto const& [lang, list] : a.includes)
             for (auto const& inc : list) {
@@ -280,6 +290,52 @@ private:
                 if (lang == "*" || lang == "c") u_.cflags.push_back(f);
                 if (lang == "*" || lang == "cpp") u_.cxxflags.push_back(f);
             }
+        for (auto const& f : a.compileFeatures)
+            if (const auto level = cxx_level(f); level && *level > u_.cxxLevel) {
+                u_.cxxLevel = *level;
+                u_.cxxLevelOf = std::format("{}:{}", c.package.name, comp);
+            }
+    }
+
+    // Whether a component, or one of its package that it requires, is a library.
+    bool in_a_library(const Chosen& c, const std::string& comp) {
+        std::vector<std::string> open{comp};
+        std::set<std::string> seen;
+        while (!open.empty()) {
+            const auto name = std::move(open.back());
+            open.pop_back();
+            const auto at = c.package.components.find(name);
+            if (at == c.package.components.end() || !seen.insert(name).second) continue;
+            if (at->second.type == "archive" || at->second.type == "dylib") return true;
+            for (auto const& ref : merged(at->second, c.configuration).requires_)
+                if (auto [package, next] = split(c.package.name, ref); package == c.package.name) open.push_back(next);
+        }
+        return false;
+    }
+
+    // The units of a component's modules. The standard library's own are the toolchain's to give.
+    std::expected<void, Refusal> module_units(const Chosen& c, const std::string& comp, const Attributes& a) {
+        if (a.moduleMetadata.empty()) return {};
+        const auto file = resolve(a.moduleMetadata, c.prefix, c.package.file.parent_path());
+        const auto refused = [&](std::string why) {
+            return std::unexpected(Refusal{"cps-description-invalid", std::format(
+                "{} names {} as its module metadata, and {}", c.package.file.generic_string(),
+                file.generic_string(), why)});
+        };
+        auto units = read_module_metadata(file);
+        if (!units) return refused(units.error());
+        u_.filesRead.push_back(file);
+        const bool inLibrary = in_a_library(c, comp);
+        for (auto& unit : *units) {
+            if (unit.isStandard || std::ranges::contains(u_.moduleUnits, unit.source,
+                                                         [](const ConsumedUnit& m) { return m.unit.source; })) continue;
+            std::error_code ec;
+            if (!fs::is_regular_file(unit.source, ec))
+                return refused(std::format("the source of the module `{}` it names, {}, is not there", unit.name,
+                                           unit.source.generic_string()));
+            u_.moduleUnits.push_back({std::move(unit), inLibrary});
+        }
+        return {};
     }
 
     void link_words(const Chosen& c, const std::string& comp, const std::string& type, const Attributes& a) {
@@ -309,9 +365,11 @@ private:
             auto const& component = c.package.components.at(comp);
             const auto a = merged(component, c.configuration);
             const auto need = needs_.at(*it);
-            if (need.compile) compile_words(c, a);
+            if (need.compile) {
+                compile_words(c, comp, a);
+                if (auto r = module_units(c, comp, a); !r) return std::unexpected(r.error());
+            }
             if (need.link) link_words(c, comp, component.type, a);
-            if (!a.moduleMetadata.empty()) add_unique(u_.modulesNotImported, std::format("{}:{}", pkgName, comp));
         }
         return u_;
     }

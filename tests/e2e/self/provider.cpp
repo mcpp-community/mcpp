@@ -73,7 +73,7 @@ std::pair<int, std::string> config_on_a_terminal(const fs::path& cwd, const env_
     sp.in = sp.out = sp.err = s::stream::terminal;
     sp.session = true;
     auto proc = s::process::start(sp);
-    if (!proc.wait_for(R"(Change it\? \[y/N\]:)", std::chrono::minutes{1})) return {-1, proc.terminal()};
+    if (!proc.wait_for(R"(Change it\? \[y/N\] )", std::chrono::minutes{1})) return {-1, proc.terminal()};
     proc.send(typed);
     const int status = proc.wait(std::chrono::minutes{1});
     return {status, s::strip_escapes(proc.terminal())};
@@ -216,7 +216,7 @@ E2E provider{"provider", s::home_fixture, [] {
         fs::remove(asked);
         r = s::mcpp({"self", "config", "--mirror", "CN", "-y"}, root, {.env = env});
         expect(eq(r.status, 0)) << s::text(r);
-        expect(e2e::contains(s::text(r), "the mirror of the machine's xlings")) << s::text(r);
+        expect(e2e::contains(s::text(r), "The mirror of the machine's xlings")) << s::text(r);
         expect(fs::exists(asked)) << s::text(r);
 
         auto failing = env;

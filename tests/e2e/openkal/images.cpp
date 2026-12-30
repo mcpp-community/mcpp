@@ -491,7 +491,7 @@ int main() {
         expect(fatal(fs::exists(asked("0.10.1")) && s::read_file(asked("0.10.1")) == "cache gc\n")) << "the newest okrun was not asked `cache gc`: " << s::text(r);
         expect(fatal(!fs::exists(asked("0.3.2")) && !fs::exists(asked("0.4.0")) && !fs::exists(asked("0.4.1")))) << "an older okrun was asked: " << s::text(r);
         expect(fatal(!fs::exists(asked("0.99broken")) && !fs::exists(asked("999999999999999999999999")))) << "an invalid version was asked: " << s::text(r);
-        expect(fatal(s::has_line(s::text(r), "Reclaimed.*removed 9 bytes prepared for another boot"))) << "what the runner reclaimed is not reported: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "Reclaimed the ok-image runner's cache") && s::has_line(s::text(r), "^ *okrun: removed 9 bytes prepared for another boot"))) << "what the runner reclaimed is not reported: " << s::text(r);
     };
 
     "1033 an ok image runs on the system that built it"_test = [] {

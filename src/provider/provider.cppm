@@ -426,6 +426,13 @@ struct PayloadStatus {
 // of one home beside each other.
 inline constexpr std::string_view kStateTurn = ".mcpp-state.lock";
 
+// What a collection of the store took, or would take.
+struct StoreCollection {
+    struct Payload { std::string name, version; std::uintmax_t bytes = 0; };
+    std::vector<Payload> payloads;
+    std::uintmax_t       bytes = 0;
+};
+
 class Provider {
 public:
     virtual ~Provider() = default;
@@ -479,8 +486,9 @@ public:
     virtual int install_from(const std::filesystem::path& dir, std::span<const std::string> refs) const = 0;
     // The provider's collection of its store: every payload nothing references
     // -- its environments, their links, the dependency closure, the owners'
-    // roots -- is removed, or with `dryRun` listed. The provider's exit status.
-    virtual int collect_store(bool dryRun) const = 0;
+    // roots -- is removed, or with `dryRun` only named; what they are, or why the
+    // provider refused.
+    virtual std::expected<StoreCollection, std::string> collect_store(bool dryRun) const = 0;
     // A bundle's snapshot of index `name` made this home's index: placed where
     // the home has none, or holds a snapshot or an artifact's tree; a git
     // work tree or any other directory is the home's own and is kept.

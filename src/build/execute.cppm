@@ -81,6 +81,7 @@ import mcpp.build.schedule.detach_codegen;
 import mcpp.fetcher.progress;
 import mcpp.project;
 import mcpp.ui;
+import mcpplibs.cliui;
 import mcpp.ui.terminal;   // a streamed launch envelope is the protocol stream's last line
 import mcpp.toolchain.msvc_coroutines;
 import mcpp.build.progress;
@@ -3179,25 +3180,26 @@ export int list_runners(const std::string& package_filter,
     const auto& pf = ctx->plan.platform.fields;
     const auto ft  = mcpp::toolchain::triple::parse(ctx->tc.targetTriple);
     const std::string key = ft ? ft->str() : ctx->tc.targetTriple;
-    std::println("Target {}", key);
+    mcpp::ui::Report out;
+    out.line("Target {}", key);
 
     const bool anyNamed = std::ranges::any_of(pf.runners, [](auto const& e) { return e.second.set; });
     if (!pf.runner.set && !anyNamed) {
-        std::println("  (none — this project reaches its artifact by executing it)");
+        out.line("  (none — this project reaches its artifact by executing it)");
         return 0;
     }
     if (pf.runner.set)
-        std::println("  {:<12} {}   ({}){}", "(default)", pf.runner.cmd.front(),
+        out.line("  {:<12} {}   ({}){}", "(default)", pf.runner.cmd.front(),
                      mcpp::platform::origin_text(pf.runner.origin),
                      pf.runner.enabled ? "" : "   [not enabled]");
     for (auto const& [name, w] : pf.runners) {
         if (!w.set) continue;
-        std::println("  {:<12} {}   ({}){}{}", name, w.cmd.front(),
+        out.line("  {:<12} {}   ({}){}{}", name, w.cmd.front(),
                      mcpp::platform::origin_text(w.origin), w.longlived ? "   [long-lived]" : "",
                      w.enabled ? "" : "   [not enabled]");
     }
     if (bc.runExclusive || pf.runner.exclusive)
-        std::println("  note: this target's runs cannot overlap; `mcpp test` "
+        out.line("  note: this target's runs cannot overlap; `mcpp test` "
                      "serialises them");
     return 0;
 }
@@ -4098,9 +4100,9 @@ std::optional<int> try_fast_run(const std::filesystem::path& projectRoot, std::s
         using namespace mcpp::build::runner_lookup;
         const auto triple = mcpp::toolchain::triple::host_triple().str();
         if (classify(spawnErr) == SpawnClass::Unloadable)
-            std::println(libc::stderr(), "error: {}", unrunnable_message(triple, exe, spawnErr));
+            mcpp::ui::error(unrunnable_message(triple, exe, spawnErr));
         else
-            std::println(libc::stderr(), "error: {}", spawn_failed_message(exe.string(), spawnErr));
+            mcpp::ui::error(spawn_failed_message(exe.string(), spawnErr));
         return launcher_status(spawnErr);
     }
     return exitRc;
@@ -4146,18 +4148,18 @@ int run_artifact_via_runner(mcpp::build::BuildContext& ctx,
     const bool namedRunner = !runner_name.empty() && !runner_from_format;
     auto choice = choose_device_action(ctx, runner_name, no_runner, namedRunner);
     if (choice.notEnabled) {
-        std::println(libc::stderr(), "error: {}", not_enabled_message(choice));
+        mcpp::ui::error(not_enabled_message(choice));
         return 2;
     }
     if (!choice.missing.empty()) {
         if (auto why = install_runner_packages(choice); !why.empty()) {
-            std::println(libc::stderr(), "error: {}", why);
+            mcpp::ui::error(why);
             return 2;
         }
         choice = choose_device_action(ctx, runner_name, no_runner, namedRunner);
     }
     if (!choice.unplaced.empty()) {
-        std::println(libc::stderr(), "error: {}", unplaced_message(choice));
+        mcpp::ui::error(unplaced_message(choice));
         return 2;
     }
     if (choice.ignored)
@@ -4184,8 +4186,7 @@ int run_artifact_via_runner(mcpp::build::BuildContext& ctx,
         std::string have;
         for (auto const& [n, _] : ctx.manifest.buildConfig.namedRunners)
             have += (have.empty() ? "" : ", ") + n;
-        std::println(libc::stderr(),
-            "error: this project has no runner named '{}' for '{}'.\n"
+        mcpp::ui::error(std::format("this project has no runner named '{}' for '{}'.\n"
             "       Available: {}\n"
             "       A package supplies one with `mcpp::runner(\"{}\", …)`, or a\n"
             "       project declares it:\n"
@@ -4197,12 +4198,11 @@ int run_artifact_via_runner(mcpp::build::BuildContext& ctx,
             slotName, choice.tripleKey,
             have.empty() ? "(none — no package in this graph supplies a named runner)"
                          : have,
-            slotName, choice.tripleKey, slotName);
+            slotName, choice.tripleKey, slotName));
         return 2;
     }
     if (isRunSlot && choice.freestanding && choice.tmpl.empty()) {
-        std::println(libc::stderr(), "error: {}",
-            mcpp::freestanding::no_runner_message(choice.tripleKey) + other_hosts_note(choice));
+        mcpp::ui::error(mcpp::freestanding::no_runner_message(choice.tripleKey) + other_hosts_note(choice));
         return 2;
     }
     // A DISTRIBUTABLE THAT IS A DIRECTORY, AND NOTHING TO RUN IT (#634 B3).
@@ -4215,8 +4215,7 @@ int run_artifact_via_runner(mcpp::build::BuildContext& ctx,
     std::error_code dirEc;
     if (!format_name.empty() && choice.tmpl.empty()
         && std::filesystem::is_directory(exe, dirEc)) {
-        std::println(libc::stderr(),
-            "error: --pkg-format {} produced a directory, '{}', and no runner reaches it.\n"
+        mcpp::ui::error(std::format("--pkg-format {} produced a directory, '{}', and no runner reaches it.\n"
             "       A directory is not executed directly: a runner named '{}' runs\n"
             "       it. A package supplies one with `mcpp::runner(\"{}\", …)`, or the\n"
             "       project declares it:\n"
@@ -4224,12 +4223,12 @@ int run_artifact_via_runner(mcpp::build::BuildContext& ctx,
             "           [target.{}.runners]\n"
             "           {} = [\"<tool>\", \"{{}}\"]",
             format_name, mcpp::ui::shorten_path(exe, pathCtx),
-            format_name, format_name, choice.tripleKey, format_name);
+            format_name, format_name, choice.tripleKey, format_name));
         return 126;
     }
     if (isRunSlot) {
         if (auto why = unreachable_execution(ctx, choice, no_runner)) {
-            std::println(libc::stderr(), "error: {}", *why);
+            mcpp::ui::error(*why);
             return 2;
         }
     }
@@ -4239,7 +4238,7 @@ int run_artifact_via_runner(mcpp::build::BuildContext& ctx,
     if (!no_runner) {
         host = locate_run_under(ctx, choice.tripleKey);
         if (!host.error.empty()) {
-            std::println(libc::stderr(), "error: {}", host.error);
+            mcpp::ui::error(host.error);
             return 2;
         }
     }
@@ -4256,7 +4255,7 @@ int run_artifact_via_runner(mcpp::build::BuildContext& ctx,
         auto prepared = prepare_run_dir(ctx.outputDir, std::format("run-{}-{}", self ? self->id : 0, serial.fetch_add(1)),
                                         run_files_setting());
         if (!prepared) {
-            std::println(libc::stderr(), "error: {}", prepared.error());
+            mcpp::ui::error(prepared.error());
             return 2;
         }
         runDir = std::move(*prepared);
@@ -4277,13 +4276,12 @@ int run_artifact_via_runner(mcpp::build::BuildContext& ctx,
             tmpl.front(), ctx.xlingsDepBinDirs, mcpp::invocation::get("PATH").value_or(""));
         auto tool = runner_tool(ctx, tmpl.front(), choice.tripleKey, no_runner);
         if (!tool) {
-            std::println(libc::stderr(), "error: {}", tool.error());
+            mcpp::ui::error(tool.error());
             return 2;
         }
         if (*tool) found.program = (*tool)->program;
         if (!found.program) {
-            std::println(libc::stderr(), "error: {}",
-                mcpp::build::runner_lookup::not_found_message(
+            mcpp::ui::error(mcpp::build::runner_lookup::not_found_message(
                     choice.tripleKey, tmpl.front(), found.searched));
             return 2;
         }
@@ -4298,7 +4296,7 @@ int run_artifact_via_runner(mcpp::build::BuildContext& ctx,
         listedFiles.insert(listedFiles.end(), runFiles.begin(), runFiles.end());
         auto listed = write_runtime_files_list(ctx, exe, listedFiles);
         if (!listed) {
-            std::println(libc::stderr(), "error: {}", listed.error());
+            mcpp::ui::error(listed.error());
             return 1;
         }
         runtimeFilesList = *listed;
@@ -4332,7 +4330,7 @@ int run_artifact_via_runner(mcpp::build::BuildContext& ctx,
     if (!host.prefix.empty() || !choice.tmpl.empty()) {
         auto closure = write_run_closure(ctx, exe, carriedFiles, "run", choice.tripleKey, {}, runFiles);
         if (!closure) {
-            std::println(libc::stderr(), "error: {}", closure.error());
+            mcpp::ui::error(closure.error());
             return 1;
         }
         runClosure = *closure;
@@ -4415,12 +4413,11 @@ int run_artifact_via_runner(mcpp::build::BuildContext& ctx,
     if (spawnErr != 0) {
         using namespace mcpp::build::runner_lookup;
         if (!choice.tmpl.empty() || !host.prefix.empty())
-            std::println(libc::stderr(), "error: {}", spawn_failed_message(argv.front(), spawnErr));
+            mcpp::ui::error(spawn_failed_message(argv.front(), spawnErr));
         else if (classify(spawnErr) == SpawnClass::Unloadable)
-            std::println(libc::stderr(), "error: {}",
-                         unrunnable_message(choice.tripleKey, exe, spawnErr));
+            mcpp::ui::error(unrunnable_message(choice.tripleKey, exe, spawnErr));
         else
-            std::println(libc::stderr(), "error: {}", spawn_failed_message(exe.string(), spawnErr));
+            mcpp::ui::error(spawn_failed_message(exe.string(), spawnErr));
         return launcher_status(spawnErr);
     }
     return rc;
@@ -4530,8 +4527,7 @@ export int build_run_target(const std::optional<std::string>& targetName,
     // is not the link output, and "run it directly, ignoring the runner" has
     // no reading for a file this host was never going to execute on its own.
     if (!format.empty() && no_runner) {
-        std::println(libc::stderr(),
-            "error: --pkg-format and --no-runner cannot be combined: a "
+        mcpp::ui::error("--pkg-format and --no-runner cannot be combined: a "
             "distributable is not something this host executes directly.");
         return 2;
     }
@@ -4625,8 +4621,8 @@ export int build_run_target(const std::optional<std::string>& targetName,
             std::move(popts), /*modeFromUser=*/false, targetName.value_or(std::string{}));
         if (outcome.rc != 0) return kRunBuildFailed;
         if (outcome.artifacts.size() != 1) {
-            std::println(libc::stderr(), "error: --pkg-format {} produced {} files; mcpp run runs one", format,
-                         outcome.artifacts.size());
+            mcpp::ui::error(std::format("--pkg-format {} produced {} files; mcpp run runs one", format,
+                         outcome.artifacts.size()));
             return 1;
         }
         const auto file = outcome.artifacts.front();
@@ -4641,16 +4637,14 @@ export int build_run_target(const std::optional<std::string>& targetName,
         int spawnErr = 0;
         const int rc = mcpp::run::run_foreground(argv, {}, &spawnErr);
         if (spawnErr != 0) {
-            std::println(libc::stderr(), "error: {}",
-                         mcpp::build::runner_lookup::spawn_failed_message(argv.front(), spawnErr));
+            mcpp::ui::error(mcpp::build::runner_lookup::spawn_failed_message(argv.front(), spawnErr));
             return launcher_status(spawnErr);
         }
         return rc;
     }
     if (format == "tar" || format == "zip" || format == "dir") {
-        std::println(libc::stderr(),
-            "error: mcpp run --pkg-format runs a program, and {} is a container of one.\n"
-            "       use: --pkg-format single-file | polyglot, or a format a package provides", format);
+        mcpp::ui::error(std::format("mcpp run --pkg-format runs a program, and {} is a container of one.\n"
+            "       use: --pkg-format single-file | polyglot, or a format a package provides", format));
         return 2;
     }
     if (!format.empty()) {
@@ -4672,8 +4666,7 @@ export int build_run_target(const std::optional<std::string>& targetName,
             // as a named refusal rather than an assert, so a future format
             // shape that reports zero artifacts fails LOUDLY here instead of
             // dereferencing past the end of an empty vector below.
-            std::println(libc::stderr(),
-                "error: --pkg-format {} reported success and named no artifact to run", format);
+            mcpp::ui::error(std::format("--pkg-format {} reported success and named no artifact to run", format));
             return 1;
         }
         // THE RUNNER RESOLUTION NEEDS A BuildContext, AND build_and_pack's OWN
@@ -4705,9 +4698,8 @@ export int build_run_target(const std::optional<std::string>& targetName,
                 if (!names.empty()) names += ", ";
                 names += a.string();
             }
-            std::println(libc::stderr(),
-                "error: --pkg-format {} produced {} distributables ({}); mcpp run needs "
-                "exactly one to hand to the runner", format, outcome.artifacts.size(), names);
+            mcpp::ui::error(std::format("--pkg-format {} produced {} distributables ({}); mcpp run needs "
+                "exactly one to hand to the runner", format, outcome.artifacts.size(), names));
             return 1;
         }
         // THE NAMED RUNNER THE FORMAT'S OWN NAME SELECTS (#634 B3).
@@ -4801,29 +4793,27 @@ export int build_run_target(const std::optional<std::string>& targetName,
             std::string formats;
             for (auto const& f : ctx->plan.providedPackFormats)
                 formats += (formats.empty() ? "" : ", ") + f;
-            std::println(libc::stderr(),
-                "error: '{}' is an application, and on {} an application is "
+            mcpp::ui::error(std::format("'{}' is an application, and on {} an application is "
                 "a shared library that a package installs. Run it through a "
                 "distributable: mcpp run --pkg-format <name>, where <name> is "
                 "one of: {}",
                 t.name, ctx->tc.targetTriple,
-                formats.empty() ? std::string("none declared") : formats);
+                formats.empty() ? std::string("none declared") : formats));
             return 2;
         }
-        std::println(libc::stderr(), "error: no binary target {}",
-            targetName ? std::format("'{}' found", *targetName) : "in this package");
+        mcpp::ui::error(std::format("no binary target {}",
+            targetName ? std::format("'{}' found", *targetName) : "in this package"));
         return 2;
     }
 
     // `main = false` (mcpp#981): the image's host calls the names it exports,
     // and there is no program start for a run to begin at.
     if (chosen->noProgramStart) {
-        std::println(libc::stderr(),
-            "error: '{}' has no program start on {} (`main = false`): the host that "
+        mcpp::ui::error(std::format("'{}' has no program start on {} (`main = false`): the host that "
             "loads it calls the names it exports, and `mcpp run` starts a program. "
             "Load it from its host; `mcpp build` writes {}",
             chosen->targetName, ctx->tc.targetTriple,
-            (ctx->outputDir / chosen->output).generic_string());
+            (ctx->outputDir / chosen->output).generic_string()));
         return 2;
     }
     auto exe = ctx->outputDir / chosen->output;
@@ -5327,35 +5317,36 @@ static void print_test_guide(std::span<const mcpp::build::TestFramework> framewo
         std::fflush(libc::stdout());
         return;
     }
+    mcpp::ui::Report out;
     if (frameworks.empty()) {
-        std::println("No test framework: a test is a program under tests/, judged by its exit status.");
-        std::println("A framework of cases (mtest): [dev-dependencies] mcpplibs.mtest = \"{}\"  ({})", kMtestRelease, kMtestRepo);
+        out.line("No test framework: a test is a program under tests/, judged by its exit status");
+        out.line("  a framework of cases (mtest): [dev-dependencies] mcpplibs.mtest = \"{}\"  ({})", kMtestRelease, kMtestRepo);
     } else {
-        if (members > 1) std::println("Test frameworks of {} members (one member's: mcpp test -p <member> --guide):", members);
-        else std::println("Test frameworks:");
+        if (members > 1) out.line("Test frameworks of {} members (one member's: mcpp test -p <member> --guide):", members);
+        else out.line("Test frameworks:");
         for (auto const& f : frameworks) {
-            std::println("  {} {} ({}{})", f.package, f.version, f.entry,
+            out.line("  {} {} ({}{})", f.package, f.version, f.entry,
                          f.protocol ? std::format(", test protocol {}", f.protocol) : std::string{});
-            if (!f.guide.empty()) std::println("    guide  {}", f.guide);
-            if (!f.repo.empty()) std::println("    repo   {}", f.repo);
+            if (!f.guide.empty()) out.line("    guide  {}", f.guide);
+            if (!f.repo.empty()) out.line("    repo   {}", f.repo);
             if (!f.capabilities.empty()) {
                 std::string list;
                 for (auto const& c : f.capabilities) list += (list.empty() ? "" : ", ") + c;
-                std::println("    implements  {}", list);
+                out.line("    implements  {}", list);
             }
             if (!f.session.empty()) {
                 std::string argv;
                 for (auto const& a : f.session) argv += (argv.empty() ? "" : " ") + a;
-                std::println("    session  {}", argv);
+                out.line("    session  {}", argv);
             }
         }
     }
-    std::println("Commands:");
-    std::println("  mcpp test --cases                  each test's cases");
-    std::println("  mcpp test <test> --case <id>       the cases an identifier or a pattern names");
-    std::println("  mcpp test --message-format json    each case's result, a failure's place and both sides");
-    std::println("  mcpp test <test> --print-launch    how the test starts, for a debugger");
-    std::println("Testing in mcpp: {}", kTestingDocs);
+    out.line("Commands:");
+    out.line("  mcpp test --cases                  each test's cases");
+    out.line("  mcpp test <test> --case <id>       the cases an identifier or a pattern names");
+    out.line("  mcpp test --message-format json    each case's result, a failure's place and both sides");
+    out.line("  mcpp test <test> --print-launch    how the test starts, for a debugger");
+    out.line("Testing in mcpp: {}", kTestingDocs);
 }
 
 // `mcpp test --guide` (#932): the frameworks are declared data, read from the
@@ -5863,7 +5854,7 @@ static void test_resolve_runner(TestBuild& tb, const TestOptions& testOpts, bool
         // once for the build as a missing program is.
         if (auto why = install_runner_packages(tb.runnerChoice); !why.empty()) {
             tb.invocationNotRunReason = why;
-            std::println(libc::stderr(), "error: {}", why);
+            mcpp::ui::error(why);
             tb.runnerFatal = 2;
             return;
         }
@@ -5871,7 +5862,7 @@ static void test_resolve_runner(TestBuild& tb, const TestOptions& testOpts, bool
     }
     if (!tb.runnerChoice.unplaced.empty()) {
         tb.invocationNotRunReason = unplaced_message(tb.runnerChoice);
-        std::println(libc::stderr(), "error: {}", tb.invocationNotRunReason);
+        mcpp::ui::error(tb.invocationNotRunReason);
         tb.runnerFatal = 2;
         return;
     }
@@ -5879,7 +5870,7 @@ static void test_resolve_runner(TestBuild& tb, const TestOptions& testOpts, bool
     if (!testOpts.runnerName.empty() && runnerChoice.tmpl.empty()) {
         tb.invocationNotRunReason = std::format("no runner named '{}' for '{}'",
                                                 testOpts.runnerName, runnerChoice.tripleKey);
-        std::println(libc::stderr(), "error: {}", tb.invocationNotRunReason);
+        mcpp::ui::error(tb.invocationNotRunReason);
         tb.runnerFatal = 2;
         return;
     }
@@ -5891,8 +5882,7 @@ static void test_resolve_runner(TestBuild& tb, const TestOptions& testOpts, bool
             "[target.{}].runner overrides the runner a dependency supplied",
             runnerChoice.tripleKey));
     if (runnerChoice.freestanding && runnerChoice.tmpl.empty()) {
-        std::println(libc::stderr(), "error: {}",
-            mcpp::freestanding::no_runner_message(runnerChoice.tripleKey) + other_hosts_note(runnerChoice));
+        mcpp::ui::error(mcpp::freestanding::no_runner_message(runnerChoice.tripleKey) + other_hosts_note(runnerChoice));
         tb.runnerFatal = 2;
         return;
     }
@@ -5967,8 +5957,8 @@ void print_unprovided_test_imports(const BuildPlan& plan, const std::vector<std:
     }
     if (lines.empty()) return;
     std::println("");
-    for (auto const& l : lines) std::println("{}", l);
-    std::println("a test's framework is a [dev-dependencies] entry, e.g. mcpplibs.mtest = \"{}\" (docs/08)", kMtestRelease);
+    for (auto const& l : lines) mcpp::ui::sentence(l);
+    mcpp::ui::sentence(std::format("a test's framework is a [dev-dependencies] entry, e.g. mcpplibs.mtest = \"{}\" (docs/08)", kMtestRelease));
 }
 
 // One member's tests, against a build that exists: the per-test builds that
@@ -7338,13 +7328,13 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
     if (rc == 0) {
         mcpp::ui::result("test result",
             std::format("ok. {}; finished in {}", counts, timing));
-        if (!caseLine.empty()) std::println("             {}", caseLine);
+        if (!caseLine.empty()) mcpp::ui::sentence(caseLine, 13);
         return 0;
     }
     mcpp::ui::error(std::format(
         "test result: {}. {}; finished in {}",
         failed ? "FAILED" : "NOT RUN", counts, timing));
-    if (!caseLine.empty()) std::println("       {}", caseLine);
+    if (!caseLine.empty()) mcpp::ui::sentence(caseLine, 7);
     if (failed) {
         // EACH FAILED PROGRAM, AND UNDER IT THE CASES THAT FAILED WITH THE
         // PLACE OF THEIR FIRST FAILURE: an index of what is shown in full
@@ -7385,7 +7375,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
             for (auto const& f : ctx->plan.testFrameworks)
                 names += std::format("{}{} {}", names.empty() ? "" : ", ", f.package, f.version);
             std::println("");
-            std::println("how these tests are written: mcpp test --guide ({})", names);
+            mcpp::ui::sentence(std::format("how these tests are written: mcpp test --guide ({})", names));
         }
     }
     return rc;
@@ -8478,10 +8468,17 @@ export int run_test_legs(std::span<const std::string> passthrough,
 // them, and `members` the same members in `[workspace] members` order with
 // what discovery found in each. A member with no tests, or whose discovery
 // failed, is not planned, as it never was: it reports its own result when its
-// turn comes. A group that fails to plan is planned again member by member,
-// so a member that fails to plan fails alone, and the members that plan are
+// turn comes. A group that fails to plan is halved until what remains plans, so
+// a member that fails to plan fails alone, and the members that plan are
 // planned together again without it.
-export void run_workspace_tests(std::span<const std::string> passthrough,
+//
+// The answer is the number of plans the groups need and the number they took,
+// with the reason of each plan more, for the summary at the end.
+export struct WorkspacePlans {
+    std::size_t needed = 0, taken = 0;
+    std::vector<std::string> why;
+};
+export WorkspacePlans run_workspace_tests(std::span<const std::string> passthrough,
                                 const BuildOverrides& base,
                                 TestOptions testOpts,
                                 const std::filesystem::path& wsRoot,
@@ -8542,6 +8539,7 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
     // One plan of the given members, with each member's tests.
     auto plan_session = [&](const std::vector<std::size_t>& who)
             -> std::expected<std::unique_ptr<TestBuild>, std::string> {
+        (void)mcpp::build::refusal::take_members();   // this plan's own, below
         BuildOverrides mo = base;
         mo.package_filter.clear();
         mo.project_root = wsRoot;
@@ -8592,72 +8590,86 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
         sessions.push_back(std::move(tb));
     };
 
-    // The member whose tests close the circle a joint plan was refused for,
-    // taken out of `who`.
-    auto leave_out = [&](std::vector<std::size_t>& who) -> std::optional<std::size_t> {
-        for (auto const& root : mcpp::build::refusal::take_cycle()) {
-            const auto it = std::ranges::find_if(who, [&](std::size_t i) {
-                return mcpp::libs::path_identity::same(wsRoot / members[i].path, root); });
-            if (it == who.end()) continue;
-            const auto out = *it;
-            who.erase(it);
-            return out;
-        }
-        return std::nullopt;
-    };
+    WorkspacePlans plans;
     auto names_of = [&](const std::vector<std::size_t>& who) {
         std::string out;
         for (auto i : who) out += (out.empty() ? "" : ", ") + members[i].path;
         return out;
     };
-    // Plans `who` together; returns the members left to a plan after it.
+    auto first_line = [](const std::string& text) { return text.substr(0, text.find('\n')); };
+
+    // The member a joint plan was refused for, taken out of `who`. One whose tests
+    // close a circle is left to a later plan (`apart`); one whose directory is a
+    // file of another member's fails, in any plan beside it.
+    std::vector<std::size_t> apart;
+    std::string circles;
+    auto take_out = [&](std::vector<std::size_t>& who, const std::string& refused) {
+        const auto named = mcpp::build::refusal::take_members();
+        const auto it = std::ranges::find_if(who, [&](std::size_t i) {
+            return std::ranges::any_of(named.roots, [&](auto const& root) {
+                return mcpp::libs::path_identity::same(wsRoot / members[i].path, root); }); });
+        if (it == who.end()) return false;
+        if (named.code == mcpp::build::refusal::Code::ProductDirectoryCollision) slots[*it].error = refused;
+        else {
+            apart.push_back(*it);
+            circles += (circles.empty() ? "" : "\n") + first_line(refused);
+        }
+        who.erase(it);
+        return true;
+    };
+
+    // `who` in the plans that hold it: one, or those of its halves where the
+    // refusal names no member. A member no plan holds has its own reason.
+    struct Part { std::vector<std::size_t> who; std::unique_ptr<TestBuild> build; };
+    auto parts_of = [&](this auto&& self, std::vector<std::size_t> who, std::string& refused) -> std::vector<Part> {
+        auto tb = plan_session(who);
+        while (!tb && who.size() > 1 && take_out(who, tb.error())) tb = plan_session(who);
+        std::vector<Part> out;
+        if (tb) { out.push_back({std::move(who), std::move(*tb)}); return out; }
+        if (who.size() == 1) { slots[who.front()].error = tb.error(); return out; }
+        if (refused.empty()) refused = tb.error();
+        const auto middle = who.begin() + static_cast<std::ptrdiff_t>(who.size() / 2);
+        out = self(std::vector(who.begin(), middle), refused);
+        for (auto& part : self(std::vector(middle, who.end()), refused)) out.push_back(std::move(part));
+        return out;
+    };
+
+    // Plans `who`; returns the members left to a plan after it.
     auto plan_group = [&](std::vector<std::size_t> who) -> std::vector<std::size_t> {
         // A CIRCLE THAT THE MEMBERS' [dev-dependencies] CLOSE TOGETHER is in no
         // member's own plan: the tests of a dependency are not built. One member
         // of it is left to the next plan, and the others share this one. Each
         // member was planned alone, and nothing said so (mcpp#1129: 45 members
         // took 21 minutes to plan for a circle of four).
-        std::vector<std::size_t> apart;
-        std::string circles;
-        auto tb = plan_session(who);
-        while (!tb && who.size() > 1) {
-            const auto out = leave_out(who);
-            if (!out) break;
-            apart.push_back(*out);
-            circles += (circles.empty() ? "" : "\n") + tb.error().substr(0, tb.error().find('\n'));
-            tb = plan_session(who);
-        }
-        if (!apart.empty())
+        apart.clear();
+        circles.clear();
+        const auto asked = who.size();
+        std::string refused;
+        auto parts = parts_of(std::move(who), refused);
+        if (!apart.empty()) {
+            plans.why.push_back(first_line(circles));
             mcpp::diag::degraded("workspace/plan", std::format(
                 "the members' tests do not plan together: {}", circles),
                 std::format("{} {} planned after the others, and what they share is compiled for each plan",
                             names_of(apart), apart.size() == 1 ? "is" : "are"),
                 "remove a [dev-dependencies] edge of the circle, or move the tests that need it to a member of their own");
-        if (tb) { attach(std::move(*tb), who); return apart; }
-        if (who.size() == 1) { slots[who.front()].error = tb.error(); return apart; }
-        // The group did not plan, and the message does not say which member is
-        // to blame. Each member is planned alone to find out: the ones that
-        // plan are planned together again without the others, and the ones
-        // that do not are reported with their own reason.
-        std::vector<std::size_t> survivors;
-        std::vector<std::unique_ptr<TestBuild>> alone;
-        for (auto i : who) {
-            auto one = plan_session({i});
-            if (one) { survivors.push_back(i); alone.push_back(std::move(*one)); }
-            else slots[i].error = one.error();
         }
-        if (survivors.size() > 1) {
-            auto together = survivors.size() < who.size() ? plan_session(survivors) : std::move(tb);
-            if (together) {
-                attach(std::move(*together), survivors);
-                return apart;
+        // THE MEMBERS THAT PLAN ARE PLANNED TOGETHER once those that do not are
+        // known; where every one plans, no plan holds them all. Each was then
+        // planned alone, 51 plans in the place of 2 (mcpp#1176).
+        std::vector<std::size_t> held;
+        for (auto const& part : parts) held.append_range(part.who);
+        if (parts.size() > 1 && held.size() + apart.size() < asked)
+            if (auto together = plan_session(held)) {
+                parts.clear();
+                parts.push_back({std::move(held), std::move(*together)});
             }
-            mcpp::diag::degraded("workspace/plan", std::format(
-                "{} do not plan together, and each plans alone: {}", names_of(survivors), together.error()),
-                "each is planned and built alone, and what they share is compiled for each plan");
+        if (parts.size() > 1) {
+            plans.why.push_back(first_line(refused));
+            mcpp::diag::degraded("workspace/plan", std::format("the members do not plan together: {}", refused),
+                std::format("they are planned in {} groups, and what the groups share is compiled for each", parts.size()));
         }
-        for (std::size_t k = 0; k < survivors.size(); ++k)
-            attach(std::move(alone[k]), {survivors[k]});
+        for (auto& part : parts) attach(std::move(part.build), part.who);
         return apart;
     };
     for (auto const& g : groups) {
@@ -8665,8 +8677,10 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
         for (auto const& mp : g)
             if (auto it = indexOf.find(mp); it != indexOf.end() && planned[it->second])
                 who.push_back(it->second);
+        plans.needed += who.empty() ? 0 : 1;
         while (!who.empty()) who = plan_group(std::move(who));
     }
+    plans.taken = sessions.size();
     // The groups' compile databases are published once, as the union, below:
     // a group's own build must not publish the root's as if it were the only
     // one (`mcpp build` does the same).
@@ -8896,6 +8910,7 @@ export void run_workspace_tests(std::span<const std::string> passthrough,
         }
         if (hooks.end) hooks.end(i, m.path, rc, sum);
     }
+    return plans;
 }
 
 // `mcpp clean` driver.
@@ -8953,7 +8968,7 @@ export int clean_project(bool wipe_bmi) {
     std::error_code ec;
     const auto target = *root / "target";
     if (!std::filesystem::exists(target, ec)) {
-        mcpp::ui::status("Removed", "nothing: target/ does not exist");
+        mcpp::ui::done("Nothing to remove: there is no target/");
     } else {
         // Each configuration's compiler runs are retired first (§10.3 D); one a
         // build holds keeps target/ as it is.
@@ -8969,16 +8984,16 @@ export int clean_project(bool wipe_bmi) {
         for (auto const& file : outside.kept)
             mcpp::diag::note("clean", std::format("{} was changed since it was placed, and is kept", file.generic_string()));
         if (outside.files)
-            mcpp::ui::status("Removed", std::format("{} product{} placed outside target/", outside.files,
-                                                    outside.files == 1 ? "" : "s"));
+            mcpp::ui::done(std::format("Removed {} product{} placed outside target/", outside.files,
+                                       outside.files == 1 ? "" : "s"));
         auto removed = remove_counted(target);
         if (!removed) {
             mcpp::ui::error(removed.error());
             return 1;
         }
-        mcpp::ui::status("Removed", std::format("target/ ({} configuration{}, {})", configurations.size(),
-                                                configurations.size() == 1 ? "" : "s",
-                                                mcpp::bmi_cache::human_bytes(*removed)));
+        mcpp::ui::done("Removed target/", std::format("{} configuration{}, {}", configurations.size(),
+                                                      configurations.size() == 1 ? "" : "s",
+                                                      mcpp::bmi_cache::human_bytes(*removed)));
     }
     if (wipe_bmi) {
         const auto cache = mcpp::toolchain::default_cache_root();
@@ -8987,8 +9002,7 @@ export int clean_project(bool wipe_bmi) {
             mcpp::ui::error(removed.error());
             return 1;
         }
-        mcpp::ui::status("Removed", std::format("build cache {} ({})", cache.generic_string(),
-                                                mcpp::bmi_cache::human_bytes(*removed)));
+        mcpp::ui::done(std::format("Removed the build cache {}", cache.generic_string()), mcpp::bmi_cache::human_bytes(*removed));
     }
     return 0;
 }
@@ -9083,25 +9097,37 @@ std::vector<PlanDir> plan_dirs(const std::filesystem::path& fpDir, const std::ve
     return out;
 }
 
-// The package instances of one configuration directory, each with its
-// objects, BMIs and the days since a build last used it (design 2026-11-19
-// §11.1), and its plans, indented below the configuration's line.
-void report_instances(const std::filesystem::path& fpDir, const std::vector<BuildCacheEntry>& records) {
-    using mcpp::bmi_cache::dir_size, mcpp::bmi_cache::human_bytes;
+// Bytes as a table of sizes states them: in MiB, so that the rows compare.
+mcpplibs::cliui::Text in_mib(std::uintmax_t bytes) {
+    return {{std::format("{:.1f}", static_cast<double>(bytes) / (1024.0 * 1024.0))}};
+}
+
+// What a configuration holds of each package instance: its objects, BMIs and
+// the days since a build last used it (design 2026-11-19 §11.1); and its plans.
+void report_instances(mcpplibs::cliui::Rows& table, const std::string& configuration, const std::filesystem::path& fpDir,
+                      const std::vector<BuildCacheEntry>& records) {
+    using mcpp::bmi_cache::dir_size;
+    using mcpplibs::cliui::Role;
     const auto now = std::chrono::duration_cast<std::chrono::seconds>(
         std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto used = [](std::int64_t seconds, bool inUse) -> mcpplibs::cliui::Text {
+        const auto days = seconds / 86400;
+        return {{std::format("used {}{}", days == 0 ? "today" : std::format("{} day{} ago", days, days == 1 ? "" : "s"),
+                             inUse ? ", in use" : ""), Role::Muted}};
+    };
+    const auto before = table.rows.size();
     const auto named = instances_named(uses_lists(fpDir));
     for (auto const& [dir, when] : mcpp::build::read_instances(fpDir)) {
         const auto obj = dir_size(fpDir / "obj" / std::filesystem::path(dir));
         std::uintmax_t bmi = 0;
         for (auto const* area : {"gcm.cache", "pcm.cache", "ifc.cache"})
             bmi += dir_size(fpDir / area / std::filesystem::path(dir));
-        std::println("  {:<42} {:>10} {:>10} {:>10}  used {}d ago{}", "obj/" + dir, human_bytes(obj), "",
-                     human_bytes(bmi), (now - when) / 86400, named.contains(dir) ? ", in use" : "");
+        table.rows.push_back({.cells = {{{"obj/" + dir}}, in_mib(obj + bmi), in_mib(obj), in_mib(bmi), used(now - when, named.contains(dir))}});
     }
     for (auto const& plan : plan_dirs(fpDir, records))
-        std::println("  {:<42} {:>32}  used {}d ago{}", plan.name, human_bytes(dir_size(plan.dir)), plan.age / 86400,
-                     plan.recorded ? ", in use" : "");
+        table.rows.push_back({.cells = {{{plan.name}}, in_mib(dir_size(plan.dir)), {}, {}, used(plan.age, plan.recorded)}});
+    if (table.rows.size() > before)
+        table.rows.insert(table.rows.begin() + static_cast<std::ptrdiff_t>(before), {.heading = configuration});
 }
 
 // `mcpp clean --report` (mcpp#874): where target/ holds its bytes. Per
@@ -9113,10 +9139,15 @@ void report_instances(const std::filesystem::path& fpDir, const std::vector<Buil
 export int clean_report() {
     namespace fs = std::filesystem;
     auto root = mcpp::project::find_manifest_root(fs::current_path());
-    if (!root) { std::println(libc::stderr(), "error: not in an mcpp package"); return 2; }
+    if (!root) { mcpp::ui::error("not in an mcpp package"); return 2; }
     if (auto ws = mcpp::project::find_workspace_root(*root); !ws.empty()) root = ws;
     const fs::path target = *root / "target";
-    using mcpp::bmi_cache::dir_size, mcpp::bmi_cache::human_bytes;
+    std::error_code ec;
+    if (!fs::exists(target, ec)) {
+        mcpp::ui::concluded("There is no target/", {}, mcpplibs::cliui::Mark::None);
+        return 0;
+    }
+    using mcpp::bmi_cache::dir_size;
     std::uintmax_t total = 0;
     // The split debug information (`.dwo`) is a column of its own and not
     // counted under obj (2026-11-12 §17, W3): it is what a profile's `debug`
@@ -9130,10 +9161,15 @@ export int clean_report() {
         }
         return n;
     };
-    std::println("{:<44} {:>10} {:>10} {:>10} {:>10} {:>10}", "configuration", "obj", "debug", "bmi", "bin",
-                 "total");
+    using namespace mcpplibs::cliui;
+    // The columns a narrow window is without, the greatest rank first: a row is a configuration at any width.
+    constexpr auto size = [](int rank = 0) { return Column{.right = true, .rank = rank}; };
+    // The configurations, each with the key that names its directory where the row has room for it; then what
+    // each holds of the packages.
+    Rows table{.columns = {{}, size(), size(1), size(2), size(3), size(4), {.overflow = Overflow::Cut, .rank = 5}},
+               .header = {"in MiB", "total", "obj", "debug", "bmi", "bin", ""}};
+    Rows parts{.columns = {{}, size(), size(1), size(2), {.rank = 3}}, .header = {"in MiB", "total", "obj", "bmi", ""}};
     const auto records = read_build_cache(*root);
-    std::error_code ec;
     for (auto const& dir : mcpp::build::target_layout::configurations(target)) {
         const auto debug = split_debug(dir / "obj");
         const auto obj = dir_size(dir / "obj") - debug;
@@ -9141,22 +9177,26 @@ export int clean_report() {
         const auto bin = dir_size(dir / "bin");
         const auto all = dir_size(dir);
         total += all;
-        // What it was last built for, and the key that names it.
+        // What it was last built for, else the key that names it.
         const auto of = mcpp::build::products::built_for(dir);
-        std::println("{:<44} {:>10} {:>10} {:>10} {:>10} {:>10}",
-                     (of.empty() ? std::string{} : of + " ") + dir.filename().string(), human_bytes(obj),
-                     human_bytes(debug), human_bytes(bmi), human_bytes(bin), human_bytes(all));
-        report_instances(dir, records);
+        const auto key = dir.filename().string();
+        const auto& name = of.empty() ? key : of;
+        table.rows.push_back({.cells = {{{name}}, in_mib(all), in_mib(obj), in_mib(debug), in_mib(bmi), in_mib(bin),
+                                        {{of.empty() ? std::string{} : key, Role::Muted}}}});
+        report_instances(parts, name, dir, records);
     }
     const auto bm = target / ".build-mcpp";
-    std::println("");
+    const auto whole = [&](std::string name, std::uintmax_t bytes) {
+        table.rows.push_back({.cells = {{{std::move(name)}}, in_mib(bytes)}});
+    };
     for (auto const* area : {"host", "out", "deps"}) {
         const auto n = dir_size(bm / area);
         total += n;
-        std::println("{:<44} {:>10}", std::format(".build-mcpp/{}", area), human_bytes(n));
+        whole(std::format(".build-mcpp/{}", area), n);
     }
-    std::println("");
-    std::println("{:<44} {:>10}", "target/", human_bytes(total));
+    whole("target/", total);
+    show(table, screen::Kind::Rows);
+    if (!parts.rows.empty()) show(parts, screen::Kind::Rows);
     return 0;
 }
 
@@ -9242,7 +9282,7 @@ export int keep_latest(const std::filesystem::path& root, bool afterBuild) {
     namespace fs = std::filesystem;
     const auto shown = mcpp::build::products::shown(root);
     if (shown.empty()) {
-        if (!afterBuild) mcpp::ui::status("Removed", "nothing: no build of this project has placed its products");
+        if (!afterBuild) mcpp::ui::done("Nothing to remove: no build of this project has placed its products");
         return 0;
     }
     std::size_t removed = 0, held = 0;
@@ -9272,13 +9312,15 @@ export int keep_latest(const std::filesystem::path& root, bool afterBuild) {
         bytes += size;
         ++removed;
     }
-    if (removed)
-        mcpp::ui::status(afterBuild ? "Swept" : "Removed", std::format(
-            "{} build director{} ({}); the last build of each target and profile is kept{}", removed,
-            removed == 1 ? "y" : "ies", mcpp::bmi_cache::human_bytes(bytes),
-            afterBuild ? " (reproducibility = \"relaxed\")" : ""));
+    const auto directories = std::format("{} build director{}", removed, removed == 1 ? "y" : "ies");
+    const auto size = mcpp::bmi_cache::human_bytes(bytes);
+    if (removed && afterBuild)
+        mcpp::ui::status("Swept", std::format("{} ({}); the last build of each target and profile is kept (reproducibility = \"relaxed\")",
+                                              directories, size));
+    else if (removed)
+        mcpp::ui::done(std::format("Removed {}; the last build of each target and profile is kept", directories), size);
     else if (!afterBuild && !held)
-        mcpp::ui::status("Removed", "nothing: only the last build of each target and profile is there");
+        mcpp::ui::done("Nothing to remove: only the last build of each target and profile is there");
     return 0;
 }
 
@@ -9324,7 +9366,7 @@ struct SweepCount {
 // entries -- is named by nothing. `swept` receives what is removed.
 SweepCount sweep_plans(const std::filesystem::path& fpDir, const std::string& shown, bool dryRun,
                        std::int64_t keepWithinSecs, const std::vector<BuildCacheEntry>& records,
-                       std::set<std::filesystem::path>& swept, const std::function<void(const std::string&)>& line) {
+                       std::set<std::filesystem::path>& swept, const std::function<void(std::string_view, std::string_view)>& line) {
     SweepCount out;
     for (auto const& plan : plan_dirs(fpDir, records)) {
         if (plan.recorded || plan.age < keepWithinSecs) continue;
@@ -9336,8 +9378,8 @@ SweepCount sweep_plans(const std::filesystem::path& fpDir, const std::string& sh
             ++out.failed;
             continue;
         }
-        line(std::format("{} {}/{}  ({}; no build used this plan within the window)",
-                         dryRun ? "would remove" : "removed", shown, plan.name, mcpp::bmi_cache::human_bytes(size)));
+        line(std::format("{} {}/{}", dryRun ? "would remove" : "removed", shown, plan.name),
+             std::format("{}; no build used this plan within the window", mcpp::bmi_cache::human_bytes(size)));
         swept.insert(plan.dir);
         out.bytes += size;
         ++out.removed;
@@ -9353,7 +9395,7 @@ SweepCount sweep_plans(const std::filesystem::path& fpDir, const std::string& sh
 // whatever the window.
 SweepCount sweep_instances(const std::filesystem::path& fpDir, const std::string& shown, bool dryRun,
                            std::int64_t keepWithinSecs, const std::set<std::string>& named,
-                           const std::function<void(const std::string&)>& line) {
+                           const std::function<void(std::string_view, std::string_view)>& line) {
     namespace fs = std::filesystem;
     SweepCount out;
     auto instances = mcpp::build::read_instances(fpDir);
@@ -9370,14 +9412,13 @@ SweepCount sweep_instances(const std::filesystem::path& fpDir, const std::string
             if (!dryRun) fs::remove_all(dir, rec);
         }
         if (rec) {
-            std::println(libc::stderr(), "error: cannot remove {}/obj/{}: {}", shown, it->first, rec.message());
+            mcpp::ui::error(std::format("cannot remove {}/obj/{}: {}", shown, it->first, rec.message()));
             ++out.failed;
             ++it;
             continue;
         }
-        line(std::format("{} {}/obj/{}  ({}; no build used this instance within the window)",
-                         dryRun ? "would remove" : "removed", shown, it->first,
-                         mcpp::bmi_cache::human_bytes(size)));
+        line(std::format("{} {}/obj/{}", dryRun ? "would remove" : "removed", shown, it->first),
+             std::format("{}; no build used this instance within the window", mcpp::bmi_cache::human_bytes(size)));
         out.bytes += size;
         ++out.removed;
         if (dryRun) { ++it; continue; }
@@ -9391,10 +9432,13 @@ SweepCount sweep_instances(const std::filesystem::path& fpDir, const std::string
 export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
     // Quiet: the sweep after a build (design 2026-10-31 §8.3) says one line
     // when it removed something, and nothing about what it kept.
-    auto line = [quiet](const std::string& text) { if (!quiet) std::println("{}", text); };
+    auto line = [quiet](std::string_view sentence, std::string_view why) {
+        using mcpplibs::cliui::Mark;
+        if (!quiet) mcpp::ui::concluded(sentence, why, sentence.starts_with("removed ") ? Mark::Done : Mark::None);
+    };
     namespace fs = std::filesystem;
     auto root = mcpp::project::find_manifest_root(fs::current_path());
-    if (!root) { std::println(libc::stderr(), "error: not in an mcpp package"); return 2; }
+    if (!root) { mcpp::ui::error("not in an mcpp package"); return 2; }
     std::vector<fs::path> memberDirs;
     {
         auto m = mcpp::manifest::load(*root / "mcpp.toml", {.insideWorkspace = true});
@@ -9423,9 +9467,13 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
     }
     if (current.empty()) {
         if (quiet) return 0;
-        std::println(libc::stderr(), "error: {} has no build record, so nothing is known to be current; "
-                             "run `mcpp build` once, then retry",
-                     (*root / kBuildCacheFile).string());
+        std::error_code ec;
+        if (!fs::exists(target, ec)) {
+            mcpp::ui::done("Nothing to remove: there is no target/");
+            return 0;
+        }
+        mcpp::ui::error(std::format("no build is recorded in {}, so none is known to be current\n"
+                                    "  help: `mcpp build` records one", (*root / kBuildCacheFile).string()));
         return 2;
     }
 
@@ -9451,7 +9499,7 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
             // is, and the next sweep asks again.
             std::optional<mcpp::home::FileLock> alone;
             if (!dryRun && !(alone = mcpp::home::FileLock::try_acquire(dir, dirlock::kLockName))) {
-                line(std::format("kept    {}  (a build holds it)", shown));
+                line(std::format("kept {}", shown), "a build holds it");
                 continue;
             }
             const auto plans = sweep_plans(dir, shown, dryRun, keepWithinSecs, records, swept, line);
@@ -9475,7 +9523,7 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
                 const std::string ago = age < 3600 ? std::format("{}m", std::max<std::int64_t>(age / 60, 1))
                                       : age < 86400 ? std::format("{}h", age / 3600)
                                                     : std::format("{}d", age / 86400);
-                line(std::format("kept    {}  (not in the record, but written {} ago; see --older-than)", shown, ago));
+                line(std::format("kept {}", shown), std::format("not in the record, but written {} ago; see --older-than", ago));
                 ++kept;
                 continue;
             }
@@ -9483,22 +9531,22 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
         const auto size = mcpp::bmi_cache::dir_size(dir);
         if (!dryRun)
             if (auto retired = mcpp::build::schedule::detach::retire_compiler_runs(dir); !retired) {
-                std::println(libc::stderr(), "error: {}", retired.error());
+                mcpp::ui::error(retired.error());
                 ++failed;
                 continue;
             }
         swept.insert(dir);
         if (dryRun) {
-            line(std::format("would remove {}  ({})", shown, mcpp::bmi_cache::human_bytes(size)));
+            line(std::format("would remove {}", shown), mcpp::bmi_cache::human_bytes(size));
         } else {
             std::error_code rec;
             fs::remove_all(dir, rec);
             if (rec) {
-                std::println(libc::stderr(), "error: cannot remove {}: {}", shown, rec.message());
+                mcpp::ui::error(std::format("cannot remove {}: {}", shown, rec.message()));
                 ++failed;
                 continue;
             }
-            line(std::format("removed {}  ({})", shown, mcpp::bmi_cache::human_bytes(size)));
+            line(std::format("removed {}", shown), mcpp::bmi_cache::human_bytes(size));
         }
         bytes += size;
         ++removed;
@@ -9518,18 +9566,18 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
             const std::string shown = dir.lexically_relative(*root).generic_string();
             const auto size = mcpp::bmi_cache::dir_size(dir);
             if (dryRun) {
-                line(std::format("would remove {}  ({}; the workspace builds in {})", shown,
-                             mcpp::bmi_cache::human_bytes(size), target.string()));
+                line(std::format("would remove {}", shown),
+                     std::format("{}; the workspace builds in {}", mcpp::bmi_cache::human_bytes(size), target.string()));
             } else {
                 std::error_code rec;
                 fs::remove_all(dir, rec);
                 if (rec) {
-                    std::println(libc::stderr(), "error: cannot remove {}: {}", shown, rec.message());
+                    mcpp::ui::error(std::format("cannot remove {}: {}", shown, rec.message()));
                     ++failed;
                     continue;
                 }
-                line(std::format("removed {}  ({}; the workspace builds in {})", shown,
-                             mcpp::bmi_cache::human_bytes(size), target.string()));
+                line(std::format("removed {}", shown),
+                     std::format("{}; the workspace builds in {}", mcpp::bmi_cache::human_bytes(size), target.string()));
             }
             bytes += size;
             ++removed;
@@ -9562,7 +9610,7 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
         const auto age = std::chrono::duration_cast<std::chrono::seconds>(
             fs::file_time_type::clock::now() - fs::last_write_time(dir, aec)).count();
         if (!aec && age < keepWithinSecs) {
-            line(std::format("kept    {}  (used by no configuration, but written recently; see --older-than)", shown));
+            line(std::format("kept {}", shown), "used by no configuration, but written recently; see --older-than");
             ++kept;
             return;
         }
@@ -9571,13 +9619,13 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
             std::error_code rec;
             fs::remove_all(dir, rec);
             if (rec) {
-                std::println(libc::stderr(), "error: cannot remove {}: {}", shown, rec.message());
+                mcpp::ui::error(std::format("cannot remove {}: {}", shown, rec.message()));
                 ++failed;
                 return;
             }
         }
-        line(std::format("{} {}  ({}; used by no configuration)", dryRun ? "would remove" : "removed",
-                     shown, mcpp::bmi_cache::human_bytes(size)));
+        line(std::format("{} {}", dryRun ? "would remove" : "removed", shown),
+             std::format("{}; used by no configuration", mcpp::bmi_cache::human_bytes(size)));
         bytes += size;
         ++removed;
     };
@@ -9602,8 +9650,9 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
                 collect(h->path(), h->path().lexically_relative(*root).generic_string());
         }
     } else {
-        line(std::format("note: no build directory names what it uses (built by an earlier release); "
-                     "`.build-mcpp/out` and `.build-mcpp/host` are left as they are"));
+        if (!quiet)
+            mcpp::diag::note("build/directories", "no build directory names what it uses (built by an earlier release); "
+                           "`.build-mcpp/out` and `.build-mcpp/host` are left as they are");
     }
 
     const auto window = [&] {
@@ -9613,12 +9662,12 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
     };
     if (removed == 0 && failed == 0 && kept == 0) {
         line(std::format("Nothing stale under {}: every configuration is recorded as current{}",
-                     target.string(), usesKnown
-                         ? ", and every generated-source and build-program directory is in use" : ""));
+                         target.string(), usesKnown
+                             ? ", and every generated-source and build-program directory is in use" : ""), {});
     } else if (removed == 0 && failed == 0) {
         line(std::format("Nothing removed under {}: {} director{} not in use kept, written within "
                          "the last {} (--older-than); every other directory is in use",
-                     target.string(), kept, kept == 1 ? "y" : "ies", window()));
+                         target.string(), kept, kept == 1 ? "y" : "ies", window()), {});
     } else {
         if (quiet)
             mcpp::ui::status("Swept", keepWithinSecs == 0
@@ -9627,10 +9676,9 @@ export int clean_stale(bool dryRun, std::int64_t keepWithinSecs, bool quiet) {
                 : std::format("{} build director{} no configuration used for {} days ({}; [build] keep_days in config.toml)",
                               removed, removed == 1 ? "y" : "ies", keepWithinSecs / 86400, mcpp::bmi_cache::human_bytes(bytes)));
         if (!quiet)
-            mcpp::ui::status(dryRun ? "Would remove" : "Removed",
-                             std::format("{} stale director{} ({}){}", removed, removed == 1 ? "y" : "ies",
-                                         mcpp::bmi_cache::human_bytes(bytes),
-                                         kept ? std::format("; {} kept (--older-than)", kept) : std::string{}));
+            mcpp::ui::done(std::format("{} {} stale director{}", dryRun ? "Would remove" : "Removed", removed, removed == 1 ? "y" : "ies"),
+                           std::format("{}{}", mcpp::bmi_cache::human_bytes(bytes),
+                                       kept ? std::format("; {} kept (--older-than)", kept) : std::string{}));
     }
     return failed ? 1 : 0;
 }

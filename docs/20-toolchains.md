@@ -116,8 +116,8 @@ name takes the new packaging:
 
 ```text
 $ mcpp toolchain list
-Toolchains:
-  *  llvm 23.1.3             (default)  (packaging revision 1 available: `mcpp toolchain install llvm 23.1.3`)
+   Installed
+▸  llvm 23.1.3  default; packaging revision 1 is available
 $ mcpp toolchain install llvm 23.1.3
     Updating llvm@23.1.3  packaging revision 0 → 1
 ```
@@ -350,29 +350,31 @@ while failing the other inside a header.
 mcpp toolchain list
 ```
 
-The output has two blocks — one per axis:
+The output has a block for each axis, and the versions an install can add:
 
 ```
-Toolchains:
-  *  gcc 16.1.0              (default)
-     gcc 15.1.0
-     llvm 23.1.3
+   Installed
+▸  gcc 16.1.0   default
+   gcc 15.1.0
+   llvm 23.1.3
 
-Targets:
-     TARGET                  NOTE                  TOOLCHAIN         STATUS
-     x86_64-linux-gnu        host                  gcc 16.1.0        installed
-  *  x86_64-linux-musl       static                gcc 16.1.0        installed
-     x86_64-windows-gnu      PE, static, cross     gcc 16.1.0        installed
-     aarch64-linux-musl      static, cross         gcc 16.1.0        available
-     riscv64-linux-musl      static, cross         gcc 16.1.0        available
+   Targets installed
+   x86_64-linux-gnu     host               gcc 16.1.0
+▸  x86_64-linux-musl    static             gcc 16.1.0
+   x86_64-windows-gnu   PE, static, cross  gcc 16.1.0
 
-Available toolchains (run `mcpp toolchain install <family> <version>`):
-     gcc 15.1.0 / 13.3.0 / 11.5.0 / 9.4.0
-     llvm 20.1.7 / 22.1.8
+   Targets available
+   aarch64-linux-musl   static, cross      gcc 16.1.0
+   riscv64-linux-musl   static, cross      gcc 16.1.0
+
+   Available
+   gcc          15.1.0  13.3.0  11.5.0  9.4.0
+   llvm         20.1.7  22.1.8
+tip: `mcpp toolchain install <family> <version>` installs one
 ```
 
-`*` marks the default pair. The Targets block is the live view of the target
-vocabulary, in four statuses:
+`▸` marks the default pair. The Targets blocks are the live view of the target
+vocabulary, one for each status:
 
 | Status | Meaning | Next step |
 |---|---|---|

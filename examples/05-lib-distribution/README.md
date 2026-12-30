@@ -113,9 +113,13 @@ and later reads the second with the leg's directory as the prefix:
 
 ```bash
 cd cmake-consumer
-cmake -S . -B build -DCMAKE_PREFIX_PATH=../producer/target/dist/mathkit-0.1.0-<tag>/lib/<triple>
-cmake --build build && ./build/consume-c      # mathkit_add(40, 2) = 42
+cmake -G Ninja -S . -B build -DCMAKE_PREFIX_PATH=../producer/target/dist/mathkit-0.1.0-<tag>/lib/<triple>
+cmake --build build
+./build/consume-c           # mathkit_add(40, 2) = 42
+./build/consume-modules     # mk::add(40, 2) = 42, mk::scale(4) = 10
 ```
 
-The C header is the interface such a consumer uses: CMake does not import C++
-modules through CPS. See [docs/14](../../docs/14-cps.md).
+`consume-c` includes the C header and links `mathkit::mathkit`;
+`consume-modules` imports `mathkit` and links `mathkit::modules`, the component
+that names the package's module units, `interface/mathkit.modules.json`
+(mcpp 2026.12.31.1+). See [docs/14](../../docs/14-cps.md).

@@ -508,7 +508,7 @@ int install_from(const Env& env, const std::filesystem::path& dir, std::span<con
 // `xlings self clean [--dry-run]` in the home: the store's collection, which
 // keeps what the home's environments, their dependency closure and the owners'
 // roots reference (xlings' store-roots specification).
-int collect_store(const Env& env, bool dryRun);
+std::expected<mcpp::provider::StoreCollection, std::string> collect_store(const Env& env, bool dryRun);
 std::string adopt_index_snapshot(const Env& env, std::string_view name, const std::filesystem::path& snapshot);
 // The builtin registry made, from mcpp's record of its statement, when it is not yet; with `bundle`,
 // from that bundle's index snapshots and archives (libxlings' CreateOptions::bundle). A registry of

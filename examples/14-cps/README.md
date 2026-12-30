@@ -27,7 +27,8 @@ against the build's, takes the package's default components and applies what
 they state as the directives a program writes itself: here `include-dir` for
 `@prefix@/include/greeting` and `cxxflag`/`cflag` for `GREETING_TEXT`. A
 compiled component adds its library by path (`link-flag`) and, for a shared
-library, its directory as a run-time search directory. The program's record
+library, its directory as a run-time search directory; the modules it describes
+are imported by name. The program's record
 holds those directives; editing `Greeting.cps` runs the program again.
 
 The package is not a dependency of `cps-app` in mcpp's graph: it is not locked,

@@ -341,19 +341,21 @@ x86_64-linux-gnu --target x86_64-openkal`）。向打开它的程序提供接口
 暂存树的形状是重装该树的发行版格式提供者读取的契约（SPEC-014 §6、§8.1）：树的目录为 `interface/`、`include/`、
 `lib/<三元组>/`（含 `pkgconfig/` 与 `cps/`）、`share/licenses/<包>/`、树根的发布文件、`mcpp.toml` 与
 `mcpp-package.json`；`.pc` 带有 `prefix=${pcfiledir}/../../..` 与 `libdir=${prefix}/lib/<三元组>` 两行，
-`.cps` 的路径以 `@prefix@/lib/<三元组>/` 开头；重写这些路径的提供方据此验证形状，拒绝缺少该形状的描述，
+`.cps` 的路径以 `@prefix@/lib/<三元组>/` 开头，其中模块清单的路径以 `@prefix@/interface/` 开头；重写这些路径的提供方据此验证形状，拒绝缺少该形状的描述，
 而不是把暂存路径安装出去；它把元数据中 `role = "interface"` 的 `interface/<单元>` 文件安装到分发的模块目录
 （`dist-deb` 与 `dist-rpm` 为 `/usr/include/<name>/`），且不安装包自身的 `mcpp.toml` 与 `mcpp-package.json`。
 该契约的规范性表述是 SPEC-014 §6 与 §8.1。
 
 每条腿在其旁另有一份 CPS 描述 `lib/<triple>/cps/<identity>/<identity>.cps`，取自同一组事实：一个以包名为名的组件
 （`archive` 或 `dylib`，PE 上导入库为 `link_location`）、`@prefix@/include`、`-l` 词作 `link_libraries`、依赖作对其
-自身组件的要求、该腿的平台（`isa`、`kernel`、C 与 C++ 运行时的厂商）与以 `x_mcpp_abi` 写出的标签。CMake 4.3 及以后
-以 `CMAKE_PREFIX_PATH=<包>/lib/<triple>` 找到它并链接 `<identity>::<name>`；两个方向见
+自身组件的要求、该腿的平台（`isa`、`kernel`、C 与 C++ 运行时的厂商）与以 `x_mcpp_abi` 写出的标签。自 mcpp 2026.12.31.1
+起，它在单独的组件 `modules` 之下以 `interface/<identity>.modules.json` 指出包的模块单元，只有模块的包也有 `.cps`。
+CMake 4.3 及以后以 `CMAKE_PREFIX_PATH=<包>/lib/<triple>` 找到它，程序为头文件链接 `<identity>::<name>`，为模块链接
+`<identity>::modules`；两个方向见
 [14 —— Common Package Specification](14-cps.md)。条目以 `relocate_cps`、`declare_cps` 给 `.cps` 写入绝对前缀并放进
 环境的 `usr/lib/cps/`，与 `.pc` 相同。`[pack] descriptions` 选择写出哪几种（默认两种）。
 
-边界有三条。`.pc` 与 `.cps` 描述头文件接口：只有模块接口的包两者都不写，说明为 `pack/no-header-interface`。
+边界有三条。`.pc` 描述头文件接口：只有模块接口的包没有它，说明为 `pack/no-header-interface`。
 pkg-config 与 CMake 不核对 ABI：`mcpp_abi` 与 `x_mcpp_abi` 可读，核对只在 mcpp 一侧。静态库包不携带依赖的二进制：mcpp 以外的消费者须在环境中另有
 这些依赖及其描述，说明为 `pack/closure-not-in-package`；把依赖链接进自身的共享库包携带闭包。
 
@@ -763,7 +765,7 @@ e2e 套件按宿主能力为每条测试开门，所以「套件是绿的」与�
 | 多 target 包，两条 leg 共用**同一个**产物名（`gnu` + `musl`） | yes | *不可能* | — |
 | 多 target 包，两条 leg 各自**不同**的产物名（`msvc` + `mingw`） | — | *不可能* | yes |
 | 跨越操作系统边界的多 target 包（含一条 PE leg） | yes | — | — |
-| `lib.exe /REMOVE:` 确实移除了 | — | — | yes |
+| CMake 以 `.cps` 导入包的模块 | yes | — | — |
 | PE 共享库：构建、打包、链接、运行 | (wine) | — | — |
 | Mach-O 共享库离开构建树后仍可重定位 | — | yes | — |
 | MSVC 因导出原因拒绝 `kind = "shared"` | — | — | yes |

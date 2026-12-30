@@ -485,6 +485,10 @@ because the option names a *package*:
 A value that is an absolute path names the member whose directory it reaches
 (2026.12.26.1+), whatever the command's directory within the workspace.
 
+Outside a workspace the option names the package itself: its name, its
+qualified name, `.` or its directory. Another value is refused
+(2026.12.31.1+).
+
 ```bash
 mcpp build -p server        # matches apps/server (by directory or package name)
 mcpp test -p core           # matches libs/core
@@ -558,6 +562,17 @@ wall time, and the edges that took the most of it. That is the signal the
 per-member split used to give: a member whose link takes 90 seconds, and not its
 tests, is named by the group's `slowest:` edges. Each member's own line states
 the time of its **run**, and the final `slowest:` line ranks members by it.
+
+Members that do not plan together take more plans, and what the plans share is
+compiled for each. A member that cannot be planned fails with its own reason,
+and the others are planned without it. Where a refusal names no member, the
+group is halved until each part plans (2026.12.31.1+). The end of the run states
+the plans that were needed beyond one for each configuration, with the reason:
+
+```
+    planned in 2 groups instead of 1:
+      dependency cycle: 'a' [dev-dependencies] -> 'b' -> 'a'
+```
 
 `--message-format json` carries the same data as NDJSON. Every test record is
 member-qualified (`"member"`), a `group_build` record states each group's build
@@ -792,7 +807,10 @@ myproject/
   `bin/<package name>/`, with the shared libraries, DLLs and deployed files
   its programs load placed beside them. Two members with the same package
   name use `bin/<namespace>.<name>/`. A rooted workspace's own package keeps
-  `bin/`.
+  `bin/`; a member named like one of its programs or tests, which are files
+  there, uses `bin/<namespace>.<name>/` as well (2026.12.31.1+). Without a
+  namespace that member cannot be planned beside the program, and is refused
+  with the reason token `product-directory-collision`.
 - A shared library placed in several product directories is one file with
   several names where the file system supports hard links; elsewhere it is
   copied.

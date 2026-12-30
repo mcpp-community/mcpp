@@ -3,6 +3,7 @@ import std;
 import mcpplibs.mtest;
 import mcpp.pack.interface;
 import mcpp.modgraph.graph;
+import mcpp.source_kind;
 
 using namespace mcpplibs::mtest;
 
@@ -81,16 +82,49 @@ UTest withholds_the_implementation_partition_source{"InterfaceClosure/WithholdsT
     expect(eq(names(c->withheld), (std::vector<std::string>{"capi.c", "impl.cpp", "secret.cppm"})));
 }};
 
-UTest drop_set_is_the_published_objects_not_every_module_object{"InterfaceClosure/DropSetIsThePublishedObjectsNotEveryModuleObject", [] {
-    // Measured: deleting every `.m.o` also deletes `secret.m.o`, which holds
-    // real code, and every target then fails to link with an undefined
-    // reference that names neither the archive nor the rule that removed it.
-    auto c = interface_closure(library_graph(), "mathkit", "mathkit");
+UTest the_packages_whose_modules_the_interface_imports_are_named{"InterfaceClosure/ThePackagesWhoseModulesTheInterfaceImportsAreNamed", [] {
+    // A consumer that compiles the interface needs their modules; what an implementation unit imports is the library's.
+    auto g = library_graph();
+    for (std::string name : {"shown", "hidden"}) {
+        SourceUnit u;
+        u.path = "/deps/" + name + ".cppm";
+        u.packageName = "acme." + name;
+        u.kind = mcpp::SourceKind::ModuleInterface;
+        u.provides = ModuleId{name};
+        g.units.push_back(u);
+        g.producerOf.emplace(name, g.units.size() - 1);
+    }
+    for (auto& u : g.units) {
+        if (u.path.filename() == "api.cppm") u.requires_.push_back(ModuleId{"shown"});
+        if (u.path.filename() == "impl.cpp") u.requires_.push_back(ModuleId{"hidden"});
+    }
+    auto c = interface_closure(g, "mathkit", "mathkit");
     expect(fatal(c.has_value()));
-    auto drop = published_object_names(*c);
-    std::ranges::sort(drop);
-    expect(eq(drop, (std::vector<std::string>{"api.m.o", "mathkit.m.o"})));
-    expect(eq(std::ranges::find(drop, "secret.m.o"), drop.end()));
+    expect(eq(c->importedPackages, std::set<std::string>{"acme.shown"}));
+    expect(c->unresolvedImports.empty());
+}};
+
+UTest a_unit_of_a_prebuilt_library_is_not_the_packages_to_publish{"InterfaceClosure/AUnitOfAPrebuiltLibraryIsNotThePackagesToPublish", [] {
+    // A build program named it (`prebuilt_interface`, or a CPS description): it is among the package's units,
+    // and neither its source nor its library travels. An interface that imports it cannot be compiled by a
+    // consumer, which is said at the pack; one that does not leaves it out of both lists.
+    auto g = library_graph();
+    SourceUnit vendor;
+    vendor.path = "/opt/vendor/modules/vendor.cppm";
+    vendor.packageName = "mathkit";
+    vendor.kind = mcpp::SourceKind::PrebuiltInterface;
+    vendor.provides = ModuleId{"vendor"};
+    g.units.push_back(vendor);
+    g.producerOf.emplace("vendor", g.units.size() - 1);
+    auto c = interface_closure(g, "mathkit", "mathkit");
+    expect(fatal(c.has_value()));
+    expect(c->unresolvedImports.empty());
+    expect(eq(names(c->withheld), (std::vector<std::string>{"capi.c", "impl.cpp", "secret.cppm"})));
+    g.units[1].requires_.push_back(ModuleId{"vendor"});
+    c = interface_closure(g, "mathkit", "mathkit");
+    expect(fatal(c.has_value()));
+    expect(eq(c->unresolvedImports, std::vector<std::string>{"vendor"}));
+    expect(eq(names(c->published), (std::vector<std::string>{"api.cppm", "mathkit.cppm"})));
 }};
 
 // ─── the loud half of the asymmetry ────────────────────────────────────────

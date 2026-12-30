@@ -99,8 +99,13 @@ E2E directories{"directories", s::home_fixture, [] {
             expect(fatal(!e2e::succeeded(r))) << r.line << " should be refused\n" << s::text(r);
             return s::text(r);
         };
+        // Without target/ there is nothing to remove; a target/ no build recorded is not judged.
+        auto none = p.mcpp({"clean", "--stale"});
+        expect(fatal(e2e::succeeded(none) && e2e::contains(s::text(none), "there is no target/"))) << s::text(none);
+        fs::create_directories(p.at("target"));
         const auto out = refused({"clean", "--stale"});
         expect(fatal(e2e::contains(out, "build_cache"))) << "refusal should name the record: " << out;
+        fs::remove_all(p.at("target"));
         build_ok(p.mcpp({"build"}), "build");
         build_ok(p.mcpp({"build", "--release"}), "build --release");
         const auto triple = p.at("target/.build");
@@ -586,7 +591,7 @@ E2E directories{"directories", s::home_fixture, [] {
         s::project(dead, {{"build.ninja", "rule\n"}});
         r = app.mcpp({"clean", "--stale", "--dry-run"}, home);
         build_ok(r, "clean --stale failed");
-        expect(fatal(s::has_line(s::text(r), "kept    .*deadbeefdeadbeef"))) << "the kept directory is not listed\n" << s::text(r);
+        expect(fatal(s::has_line(s::text(r), "kept target/.*deadbeefdeadbeef"))) << "the kept directory is not listed\n" << s::text(r);
         expect(fatal(s::lacks(s::text(r), "every configuration is recorded as current"))) << "the summary still says every directory is current\n" << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "1 directory not in use kept, written within the last 3d"))) << "the summary does not say what was kept\n" << s::text(r);
         set_time(dead / "build.ninja", days_ago(2));
@@ -751,7 +756,7 @@ E2E directories{"directories", s::home_fixture, [] {
         expect(fatal(instances() == 2u)) << "A: an instance a plan uses was removed:\n" << s::text(r);
         r = ws.mcpp({"clean", "--report"});
         build_ok(r, "clean --report failed");
-        expect(fatal(s::has_line(s::text(r), " *plans/[0-9a-f]{16} .*used 0d ago, in use"))) << "A: the report does not list the plans:\n" << s::text(r);
+        expect(fatal(s::has_line(s::text(r), " *plans/[0-9a-f]{16} .*used today, in use"))) << "A: the report does not list the plans:\n" << s::text(r);
 
         // B.
         for (const auto& list : lists) set_time(list, days_ago(5));

@@ -1562,15 +1562,14 @@ step11_cxx_compiler_gate(PrepareState& state) {
     // none, as translation units without module flags; the graph is mcpp's own
     // scan. The first unit that needs modules is named, with what it needs.
     for (auto const& u : state.scan.graph.units) {
-        if (u.kind != mcpp::SourceKind::Cxx && u.kind != mcpp::SourceKind::ModuleInterface)
-            continue;
+        if (!mcpp::is_cxx_like(u.kind)) continue;
         std::string needs;
         if (u.provides) needs = std::format("declares the module `{}`", u.provides->logicalName);
         else if (u.declaration != mcpp::modgraph::ModuleDeclaration::None)
             needs = "is a module unit";
         else if (!u.requires_.empty())
             needs = std::format("imports `{}`", u.requires_.front().logicalName);
-        else if (u.kind == mcpp::SourceKind::ModuleInterface)
+        else if (mcpp::produces_bmi(u.kind))
             needs = "is a module interface by its extension";
         if (needs.empty()) continue;
         refusal::record(refusal::Code::CompilerWithoutModules);

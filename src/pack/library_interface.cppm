@@ -60,7 +60,6 @@ import mcpp.modgraph.glob;
 import mcpp.pack.image_interface;
 import mcpp.pack.manifest_emit;
 import mcpp.pack.strip;
-import mcpp.toolchain.dialect;
 import mcpp.toolchain.registry;
 import mcpp.toolchain.triple;
 import mcpp.ui;
@@ -175,15 +174,11 @@ std::optional<LibraryLeg> linked_leg(mcpp::build::BuildContext& ctx, std::string
     });
     if (lu == units.end()) return std::nullopt;
     const bool shared = lu->kind == mcpp::build::LinkUnit::SharedLibrary;
-    auto const& dialect = mcpp::toolchain::dialect_for(ctx.tc);
     LibraryLeg leg{
         .triple      = std::string(triple),
         .artifact    = ctx.outputDir / lu->output,
-        .archiveTool = shared ? fs::path{} : mcpp::toolchain::archive_tool(ctx.tc),
         .buildKey    = ctx.fp.hex,
         .linkName    = lu->libraryWord,
-        .removeArg   = std::string(dialect.archiveRemoveArg),
-        .removeArchiveFirst = dialect.archiveRemoveTakesArchiveFirst,
         .soname      = lu->soname,
         .shared      = shared,
         // Whether stripping applies is a question about the leg's target, and

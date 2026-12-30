@@ -120,7 +120,7 @@ struct CompileUnit {
     // states the unit's language per edge (`module_lang`), which a `.mcpp`
     // file needs whether or not it imports anything (mcpp#797).
     bool uses_module_rule() const {
-        return kind == mcpp::SourceKind::ModuleInterface
+        return mcpp::produces_bmi(kind)
             || (kind == mcpp::SourceKind::Cxx && !providesModule.empty())
             || mcpp::needs_explicit_cxx_language(source);
     }
@@ -1240,8 +1240,7 @@ std::string library_word(const mcpp::manifest::Manifest& manifest, const mcpp::m
 bool link_unit_holds_cxx(const BuildPlan& plan, const LinkUnit& lu) {
     std::unordered_set<std::string> notCxx;
     for (auto const& cu : plan.compileUnits) {
-        if (cu.kind == mcpp::SourceKind::ModuleInterface
-            || cu.kind == mcpp::SourceKind::Cxx) continue;
+        if (mcpp::is_cxx_like(cu.kind)) continue;
         notCxx.insert(cu.object.generic_string());
     }
     return std::ranges::any_of(lu.objects, [&](const std::filesystem::path& o) {
@@ -2486,7 +2485,7 @@ static void apply_own_standards(BuildPlan& plan, const std::vector<mcpp::modgrap
     if (own.empty()) return;
     for (auto& cu : plan.compileUnits) {
         const auto it = own.find(cu.packageName);
-        if (it == own.end() || (cu.kind != mcpp::SourceKind::Cxx && cu.kind != mcpp::SourceKind::ModuleInterface)) continue;
+        if (it == own.end() || !mcpp::is_cxx_like(cu.kind)) continue;
         cu.ownStandard = it->second.canonical;
         if (cu.kind != mcpp::SourceKind::Cxx || !cu.providesModule.empty() || !cu.imports.empty()
             || cu.declaration != mcpp::modgraph::ModuleDeclaration::None
@@ -5252,13 +5251,16 @@ make_plan(const mcpp::manifest::Manifest&         manifest,
         for (auto const& u : plan.linkUnits) {
             bool clash = u.output == g.productDir;
             for (auto const& a : u.runtimeAliases) clash = clash || a == g.productDir;
-            if (clash)
-                return std::unexpected(std::format(
-                    "target '{}' would be written to '{}', which is the product "
-                    "directory of workspace member '{}'.\n"
-                    "       Rename the target, or give the member a namespace so "
-                    "that its directory is qualified.",
-                    u.targetName, u.output.generic_string(), g.member));
+            if (!clash) continue;
+            const auto member = std::ranges::find_if(packages, [&](auto const& p) {
+                return p.selectedMember && qualified_package_name(p.manifest) == g.member; });
+            mcpp::build::refusal::record_members(mcpp::build::refusal::Code::ProductDirectoryCollision, {member->root});
+            return std::unexpected(std::format(
+                "[product-directory-collision] '{}' is the program '{}' of the workspace's own package and the product "
+                "directory of the member '{}'\n"
+                "  help: give the member a namespace, which then qualifies its directory; or rename the {}",
+                u.output.generic_string(), u.targetName, g.member,
+                u.kind == LinkUnit::TestBinary ? "test's file or directory" : "target"));
         }
     }
 

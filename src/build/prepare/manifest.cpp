@@ -25,6 +25,7 @@ import mcpp.modgraph.validate;
 // family named by the dependency graph resolves to a concrete version through
 // exactly the path `mcpp toolchain default <family>` uses.
 import mcpp.build.plan;
+import mcpp.build.test_targets;   // the names of the tests, which are files in `bin/`
 import mcpp.build.flags;          // compute_flags — the per-role contracts (#418)
 import mcpp.build.graph_shape;  // #407: the graph says which mode wrote it
 import mcpp.pack.abi_tag;      // the tag a prebuilt dependency is checked against
@@ -224,6 +225,19 @@ report_workspace_root(const mcpp::manifest::Manifest& ws, const std::filesystem:
     return {};
 }
 
+// The names of the files the workspace's own package has in `bin/`: its programs
+// and its tests, for every system alike.
+static std::set<std::string> own_program_names(const mcpp::manifest::Manifest& ws, const std::filesystem::path& wsRoot,
+                                               std::string_view targetTriple) {
+    const auto own = mcpp::project::load_member_manifest(ws, wsRoot, ".");
+    if (!own) return {};
+    auto names = test_program_names(wsRoot, *own, targetTriple);
+    for (auto const& t : own->targets)
+        if (t.kind == mcpp::manifest::Target::Binary || t.kind == mcpp::manifest::Target::Application)
+            names.insert(t.name);
+    return names;
+}
+
 static std::expected<void, std::string>
 select_workspace_members(PrepareState& state, const std::filesystem::path& wsRoot,
                          mcpp::manifest::Manifest ws,
@@ -249,10 +263,12 @@ select_workspace_members(PrepareState& state, const std::filesystem::path& wsRoo
         tokens.push_back(t);
     std::set<std::string> claimed;
 
+    const auto ownPrograms = state.wsManifest->package.name.empty() ? std::set<std::string>{}
+        : own_program_names(*state.wsManifest, wsRoot, state.overrides.target_triple);
     for (auto const& mp : selection) {
         const auto dir = (wsRoot / mp).lexically_normal();
         const auto canonical = mcpp::libs::path_identity::resolved(dir);
-        state.selectedMembers[canonical] = mcpp::project::product_directory_name(all, mp);
+        state.selectedMembers[canonical] = mcpp::project::product_directory_name(all, mp, ownPrograms);
         if (auto t = state.overrides.member_targets.find(mp); t != state.overrides.member_targets.end())
             state.memberTargets[canonical] = t->second;
         auto member = mcpp::project::load_member_manifest(*state.wsManifest, wsRoot, mp);

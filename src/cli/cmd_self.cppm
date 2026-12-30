@@ -43,7 +43,6 @@ export int cmd_explain_action(const mcpplibs::cmdline::ParsedArgs& parsed);
 
 module :private;
 
-import mcpplibs.mwrap.libc;
 import mcpp.provider;
 import mcpp.provider.select;
 import mcpp.build.engine_package;
@@ -63,8 +62,7 @@ import nlohmann.json;
 import mcpp.toolchain.platform;
 import mcpp.invocation;
 import mcpp.ui;
-
-namespace libc = mcpplibs::mwrap::libc::macros;
+import mcpplibs.cliui;
 
 namespace mcpp::cli {
 
@@ -142,8 +140,7 @@ int cmd_env(const mcpplibs::cmdline::ParsedArgs& parsed) {
     if (auto f = parsed.value("format")) {
         auto fmt = mcpp::wire::parse_format(*f);
         if (!fmt) {
-            std::println(libc::stderr(), "error: {}",
-                         mcpp::wire::unsupported_format(*f));
+            mcpp::ui::error(mcpp::wire::unsupported_format(*f));
             return 2;
         }
         mcpp::wire::emit(env_readonly());
@@ -170,8 +167,7 @@ int cmd_why(const mcpplibs::cmdline::ParsedArgs& parsed) {
     if (auto f = parsed.value("format")) {
         auto fmt = mcpp::wire::parse_format(*f);
         if (!fmt) {
-            std::println(libc::stderr(), "error: {}",
-                         mcpp::wire::unsupported_format(*f));
+            mcpp::ui::error(mcpp::wire::unsupported_format(*f));
             return 2;
         }
         const std::string topic = parsed.positional(0);
@@ -184,11 +180,11 @@ int cmd_why(const mcpplibs::cmdline::ParsedArgs& parsed) {
         if (topic == "target" || topic == "flags" || topic == "platform")
             return mcpp::doctor::why_target_or_flags_json(topic, request, parsed.positional(1));
         if (!topic.empty() && topic != "toolchain") {
-            std::println(libc::stderr(),
-                "error: --format json is defined for `mcpp why toolchain`, "
+            mcpp::ui::error(std::format(
+                "--format json is defined for `mcpp why toolchain`, "
                 "`mcpp why target`, `mcpp why flags`, `mcpp why sources|tool|payload`, "
                 "`mcpp why build-programs`, `mcpp why compat` and `mcpp why features`; '{}' has no machine-readable "
-                "shape yet", topic);
+                "shape yet", topic));
             return 2;
         }
         return mcpp::doctor::why_toolchain_json(request,
@@ -199,7 +195,7 @@ int cmd_why(const mcpplibs::cmdline::ParsedArgs& parsed) {
 
 int cmd_explain(std::string_view code) {
     if (const auto* entry = mcpp::explain::find(code)) {
-        mcpp::ui::document(std::format("{}: {}\n\n{}\n", entry->code, entry->title, entry->body));
+        mcpp::ui::page(std::format("{}: {}", entry->code, entry->title), entry->body);
         return 0;
     }
     std::vector<std::string_view> known;
@@ -217,7 +213,7 @@ int cmd_explain(std::string_view code) {
 }
 
 int cmd_self_version(const mcpplibs::cmdline::ParsedArgs& /*parsed*/) {
-    std::println("mcpp {}", mcpp::toolchain::MCPP_VERSION);
+    mcpp::ui::document(std::format("mcpp {}\n", mcpp::toolchain::MCPP_VERSION));
     return 0;
 }
 
@@ -260,19 +256,24 @@ int cmd_self_completion(const mcpplibs::cmdline::ParsedArgs& parsed) {
     // of a Windows machine (Git Bash, MSYS2) read `C:/...` and not `C:\...`, and
     // PowerShell reads both.
     const auto at = mcpp::home::spelling(file);
-    mcpp::ui::status("Wrote", at);
-    const auto load = *shell == mcpplibs::cmdline::Shell::bash ? std::format("source '{}'   # in ~/.bashrc", at)
-                    : *shell == mcpplibs::cmdline::Shell::zsh  ? std::format("source '{}'   # in ~/.zshrc, after compinit", at)
-                    : *shell == mcpplibs::cmdline::Shell::fish ? std::format("source '{}'   # in ~/.config/fish/config.fish", at)
-                                                               : std::format(". '{}'   # in $PROFILE", at);
-    std::println("{}", load);
+    mcpp::ui::done(std::format("Wrote {}", at));
+    const auto [load, where] = *shell == mcpplibs::cmdline::Shell::bash ? std::pair{std::format("source '{}'", at), "in ~/.bashrc"}
+                             : *shell == mcpplibs::cmdline::Shell::zsh  ? std::pair{std::format("source '{}'", at), "in ~/.zshrc, after compinit"}
+                             : *shell == mcpplibs::cmdline::Shell::fish ? std::pair{std::format("source '{}'", at), "in ~/.config/fish/config.fish"}
+                                                                        : std::pair{std::format(". '{}'", at), "in $PROFILE"};
+    // Elsewhere than on a terminal, a line a shell's configuration can take as it is.
+    const mcpplibs::cliui::Command line{load, where};
+    if (mcpp::ui::in_blocks(mcpp::ui::terminal::Stream::Out))
+        mcpplibs::cliui::show(std::span(&line, 1), mcpplibs::cliui::screen::Kind::Message);
+    else
+        mcpp::ui::document(std::format("{}   # {}\n", load, where));
     return 0;
 }
 
 int cmd_self_init(const mcpplibs::cmdline::ParsedArgs& parsed) {
     std::string target = parsed.option_or_empty("home").value();
     if (parsed.value("home") && target.empty()) {
-        std::println(libc::stderr(), "error: --home requires a non-empty directory");
+        mcpp::ui::error("--home requires a non-empty directory");
         return 2;
     }
     // Native Windows only: an ok image reaches no Win32 function, and mcpplibs.os leaves the
@@ -292,26 +293,16 @@ int cmd_self_init(const mcpplibs::cmdline::ParsedArgs& parsed) {
             && mcpplibs::os::windows::writable_fixed_drive('D', L"mcpp")) {
             auto fallback = mcpp::home::spelling(origin);
             std::ranges::replace(fallback, '/', '\\');
-            mcpp::ui::terminal::write(mcpp::ui::terminal::Stream::Err,
-                std::format("        Home No existing home found\n"
-                            "       Drive D:\\ is a writable local fixed drive\n\n"
-                            "      Choose the mcpp home:\n\n"
-                            "             1) D:\\mcpp                  [default]\n"
-                            "             2) {}\n\n"
-                            "      Select [1/2, Enter=1]: ", fallback));
-            std::cerr.flush();
-            std::string input;
-            if (!std::getline(std::cin, input)) return 1;
-            const auto first = input.find_first_not_of(" \t\r");
-            input = first == std::string::npos ? ""
-                  : input.substr(first, input.find_last_not_of(" \t\r") - first + 1);
-            if (input.empty() || input == "1") target = "D:/mcpp";
-            else if (input == "2") target = fallback;
-            else {
-                std::println(libc::stderr(), "       Error Invalid selection; expected 1 or 2\n"
-                                     "        Hint For a custom path, run: mcpp self init --home <path>");
-                return 2;
+            // The first run on a machine with another drive to keep the home on: a choice, with that one first.
+            const auto chosen = mcpplibs::cliui::choose({
+                .question = "There is no mcpp home yet. Where is it to be?",
+                .options = {{"D:\\mcpp", "a writable local drive beside the system's"}, {fallback, "in the user's directory"}},
+                .keys = "up/down move   enter select   esc leave"});
+            if (!chosen) {
+                mcpp::ui::error("no home was made\n  help: `mcpp self init --home <path>` makes one at a path of your own");
+                return 1;
             }
+            target = *chosen == 0 ? std::string("D:/mcpp") : fallback;
         }
     }
     return mcpp::doctor::self_init(parsed.is_flag_set("force"), target,
@@ -354,12 +345,7 @@ int cmd_self_config(const mcpplibs::cmdline::ParsedArgs& parsed) {
 }
 
 int cmd_self_store(const mcpplibs::cmdline::ParsedArgs& parsed) {
-    auto sub = parsed.has_subcommand() && parsed.subcommand_name() == "dedupe" ? parsed.subcommand() : std::nullopt;
-    if (!sub) {
-        std::println(libc::stderr(), "error: `mcpp self store` requires a subcommand: dedupe");
-        return 2;
-    }
-    return mcpp::doctor::store_dedupe(sub->get().is_flag_set("apply"));
+    return mcpp::doctor::store_dedupe(parsed.subcommand()->get().is_flag_set("apply"));
 }
 
 int cmd_explain_action(const mcpplibs::cmdline::ParsedArgs& parsed) {

@@ -486,10 +486,10 @@ cxx_runtime = { shared = "self-contained" }
             {"pinned/mcpp.toml", "[package]\nname = \"pinned\"\nversion = \"0.2.0\"\n\n[toolchain]\ndefault = \"gcc@16.1.0\"\n\n[targets.pinned]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
             {"pinned/src/main.cpp", "int main() { return 0; }\n"},
         });
-        constexpr std::string_view legend = "effective toolchain from project mcpp.toml";
+        constexpr std::string_view legend = "the project's, from mcpp.toml [toolchain]";
         const auto root = s::text(ws.mcpp({"toolchain", "list"}, inherited));
         // A home with no toolchain payload visible lists none; the assertions need one.
-        if (!e2e::contains(root, "no toolchains installed")) {
+        if (!e2e::contains(root, "no toolchain is installed")) {
             expect(fatal(e2e::contains(root, legend))) << "control: the workspace root's [toolchain] is not reported: " << root;
             const auto pinned = s::text(ws.mcpp_in("pinned", {"toolchain", "list"}, inherited));
             expect(fatal(e2e::contains(pinned, legend))) << "control: a member's own [toolchain] is not reported: " << pinned;

@@ -130,10 +130,13 @@ import mcpp.pm.index_route;
 import mcpp.pm.dependency_selector;   // `mcpp info`: the package named, as `mcpp add` reads it
 import mcpp.pm.package_manifest;    // a package's features (mcpp#992)
 import mcpp.ui;
+import mcpplibs.cliui;
 import mcpp.provider.select;
-import mcpp.diag;   // the closing `tip:` line
+import mcpp.diag;
 
 namespace mcpp::pm {
+
+namespace cliui = mcpplibs::cliui;
 
 NamedPackage name_hit(const Fetcher::SearchHit& hit, const Fetcher::HitDescription& d) {
     NamedPackage out;
@@ -277,8 +280,8 @@ int search_packages(const std::string& keyword, bool allVersions, bool json) {
     if (!hits) { mcpp::ui::error(hits.error().message); return 1; }
 
     if (hits->empty()) {
-        std::println("No package matches {}", keyword);
-        std::println("help: mcpp index update refreshes the indices");
+        cliui::show(cliui::Message{.summary = std::format("No package matches {}", keyword),
+                                   .next = {{"mcpp index update", "refreshes the indices"}}}, cliui::screen::Kind::Message);
         return 0;
     }
     // ONE LINE A PACKAGE, IN TWO SECTIONS (design 2026-12-06 §4.5.2): what a
@@ -320,39 +323,25 @@ int search_packages(const std::string& keyword, bool allVersions, bool json) {
         if (official(a.named) != official(b.named)) return official(a.named);
         return a.named.identity < b.named.identity;
     });
-    std::size_t nameWidth = 0, versionWidth = 0;
-    for (auto const& r : rows) {
-        nameWidth = std::max(nameWidth, r.named.identity.size());
-        versionWidth = std::max(versionWidth, r.versions.empty() ? std::size_t{1} : r.versions.front().size());
-    }
-    // A terminal shows each line whole or cut at its edge with `...`; a pipe
-    // and an agent read the whole line.
-    const auto columns = mcpp::ui::result_columns();
+    using namespace mcpplibs::cliui;
     std::size_t libraries = 0, tools = 0;
     for (auto const& r : rows) ++(r.named.kind == PackageKind::Library ? libraries : tools);
+    Rows found{.columns = {{Overflow::Keep}, {allVersions ? Overflow::Wrap : Overflow::Keep}, {Overflow::Cut}}};
     std::optional<PackageKind> section;
     for (auto const& r : rows) {
         if (section != r.named.kind) {
             const bool lib = r.named.kind == PackageKind::Library;
-            mcpp::ui::report_heading(std::format("{} ({}):", lib ? "Libraries" : "Tools and runtimes", lib ? libraries : tools),
-                                     /*first=*/!section);
+            found.rows.push_back({.heading = std::format("{} ({})", lib ? "Libraries" : "Tools and runtimes", lib ? libraries : tools)});
             section = r.named.kind;
         }
-        const std::string version = r.versions.empty() ? std::string("-") : r.versions.front();
-        const std::size_t column = 2 + nameWidth + 3 + versionWidth + 3;
-        std::string description = r.description;
-        if (columns > column + 4 && column + description.size() > columns)
-            description = description.substr(0, columns - column - 3) + "...";
-        std::println("  {}{}   {}{}   {}", mcpp::ui::styled(mcpp::ui::Role::Literal, r.named.identity),
-                     std::string(nameWidth - r.named.identity.size(), ' '), version,
-                     std::string(versionWidth - version.size(), ' '), description);
-        if (allVersions && r.versions.size() > 1)
-            std::println("{}{}", std::string(2 + nameWidth + 3, ' '),
-                         mcpp::manifest::join_versions_desc(r.versions, r.versions.size()));
+        const auto versions = r.versions.empty() ? std::string("-") : allVersions ? mcpp::manifest::join_versions_desc(r.versions, r.versions.size())
+                                                                                  : r.versions.front();
+        found.rows.push_back({.cells = {prose::qualified_name(r.named.identity), {{versions}}, {{r.description, Role::Muted}}}});
     }
+    show(found, screen::Kind::Rows);
     // Where to go next, as the last line and in one short sentence (design 2026-12-06 §4.4): the
     // table `add` writes to is the line `add` prints, and the kinds are the sections above.
-    mcpp::diag::closing("search", "mcpp info <name> shows a package; mcpp add <name> adds it");
+    mcpp::diag::closing("search", "`mcpp info <name>` shows a package; `mcpp add <name>` adds it");
     return 0;
 }
 
@@ -393,41 +382,28 @@ int index_list(bool json) {
         mcpp::wire::emit(env);
         return 0;
     }
-    if (repos->empty()) {
-        for (auto& r : cfg->indexRepos) {
-            bool isDefault = (r.name == cfg->defaultIndex);
-            std::println("  {:<15}  {}{}",
-                         r.name, r.url, isDefault ? "  (default)" : "");
-        }
-    } else {
-        for (auto& r : *repos)
-            std::println("  {:<15}  {}{}", r.name, r.url, r.name == cfg->defaultIndex ? "  (default)" : "");
-    }
+    using namespace mcpplibs::cliui;
+    Rows listed{.columns = {{Overflow::Keep}, {Overflow::Keep}, {Overflow::Keep}}};
+    const auto add = [&](std::string_view name, std::string_view where, std::string_view remark) {
+        listed.rows.push_back({.cells = {{{std::string(name), Role::Plain, true}}, {{std::string(remark), Role::Muted}}, {{std::string(where)}}}});
+    };
+    if (repos->empty())
+        for (auto& r : cfg->indexRepos) add(r.name, r.url, r.name == cfg->defaultIndex ? "default" : "");
+    else
+        for (auto& r : *repos) add(r.name, r.url, r.name == cfg->defaultIndex ? "default" : "");
 
-    // Show project-level custom indices from mcpp.toml [indices].
-    auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
-    if (root) {
-        // The effective `[indices]`: a member's own, `[workspace.indices]`, and
-        // a workspace root's own read by position (#690; SPEC-004 §9.12, §9.13).
-        // One function with the index router, so the list names what
-        // resolution searches.
-        const auto indices = mcpp::pm::effective_indices(*root);
-        if (!indices.empty()) {
-            std::println("");
-            std::println("Project indices (mcpp.toml):");
-            for (auto& [name, spec] : indices) {
-                if (spec.is_local()) {
-                    std::println("  {:<15}  {}  (local path)", name, spec.path.string());
-                } else {
-                    std::string suffix;
-                    if (spec.is_builtin()) suffix = "  (pin)";
-                    else if (!spec.tag.empty()) suffix = std::format("  (tag: {})", spec.tag);
-                    else if (!spec.rev.empty()) suffix = std::format("  (rev: {})", spec.rev.substr(0, 8));
-                    std::println("  {:<15}  {}{}", name, spec.url, suffix);
-                }
-            }
+    // The indices of the project's mcpp.toml: a member's own, `[workspace.indices]`,
+    // and a workspace root's own read by position (#690; SPEC-004 §9.12, §9.13).
+    // One function with the index router, so the list names what resolution searches.
+    if (auto root = mcpp::project::find_manifest_root(std::filesystem::current_path()))
+        if (const auto indices = mcpp::pm::effective_indices(*root); !indices.empty()) {
+            listed.rows.push_back({.heading = "Of this project (mcpp.toml)"});
+            for (auto& [name, spec] : indices)
+                if (spec.is_local()) add(name, spec.path.string(), "local path");
+                else add(name, spec.url, spec.is_builtin() ? std::string("pin") : !spec.tag.empty() ? std::format("tag {}", spec.tag)
+                                       : !spec.rev.empty() ? std::format("rev {}", spec.rev.substr(0, 8)) : std::string{});
         }
-    }
+    show(listed, screen::Kind::Rows);
     return 0;
 }
 
@@ -437,7 +413,7 @@ int index_add(const std::string& name, const std::string& url) {
     mcpp::fetcher::Fetcher f(*cfg);
     auto r = f.add_repo(name, url);
     if (!r) { mcpp::ui::error(r.error().message); return 1; }
-    mcpp::ui::status("Added", std::format("registry `{}` -> {}", name, url));
+    mcpp::ui::done(std::format("Added the index {}", name), url);
     return 0;
 }
 
@@ -447,16 +423,16 @@ int index_remove(const std::string& name) {
     mcpp::fetcher::Fetcher f(*cfg);
     auto r = f.remove_repo(name);
     if (!r) { mcpp::ui::error(r.error().message); return 1; }
-    mcpp::ui::status("Removed", std::format("registry `{}`", name));
+    mcpp::ui::done(std::format("Removed the index {}", name));
     return 0;
 }
 
 void report_newer_packagings(const mcpp::provider::Provider& p) {
     const auto stale = mcpp::provider::not_current(p);
     if (stale.empty()) return;
-    mcpp::ui::status("Note", "the index has newer packagings of installed payloads:");
-    for (const auto& st : stale) mcpp::ui::line(std::format("           {}", mcpp::provider::describe_currency(st)));
-    mcpp::ui::line("           builds keep the installed ones; `mcpp toolchain install <toolchain>` takes the new one");
+    std::string text = "the index has newer packagings of installed payloads; builds keep the installed ones";
+    for (const auto& st : stale) text += "\n  " + mcpp::provider::describe_currency(st);
+    mcpp::diag::note("index/packagings", text + "\n  help: `mcpp toolchain install <toolchain>` takes the new one");
 }
 
 // The project's own indices. A git index is mcpp's checkout (mcpp.pm.index_copy); an artifact is the
@@ -468,7 +444,7 @@ int update_project_indices(const mcpp::config::GlobalConfig& cfg, const std::fil
     for (auto const& [name, spec] : indices) {
         if (spec.is_builtin() || (!filterName.empty() && name != filterName)) continue;
         if (spec.is_local()) {
-            mcpp::ui::status("Skipped", std::format("index `{}` is a local path", name));
+            mcpp::ui::done(std::format("The index {} is a local path: there is nothing to refresh", name));
             continue;
         }
         if (!index_copy::applies(spec)) {
@@ -477,8 +453,8 @@ int update_project_indices(const mcpp::config::GlobalConfig& cfg, const std::fil
         }
         const auto made = index_copy::fetch(root, spec);
         if (made)
-            mcpp::ui::status("Updated", std::format("project index `{}` ({}, {})", name,
-                                                    index_copy::reference(spec), made->commit.substr(0, 12)));
+            mcpp::ui::done(std::format("Updated this project's index {}", name),
+                           std::format("{}, {}", index_copy::reference(spec), made->commit.substr(0, 12)));
         else
             mcpp::ui::error(std::format("project index `{}`: {}", name, made.error()));
         failed |= !made;
@@ -488,7 +464,7 @@ int update_project_indices(const mcpp::config::GlobalConfig& cfg, const std::fil
     const auto env = mcpp::config::make_project_xlings_env(cfg, root);
     const auto fetched = mcpp::provider::open(env)->update_index();
     for (auto const& name : artifacts) {
-        if (fetched) mcpp::ui::status("Updated", std::format("project index `{}`", name));
+        if (fetched) mcpp::ui::done(std::format("Updated this project's index {}", name));
         else         mcpp::ui::error(std::format("project index `{}` was not refreshed: {}", name, fetched.error()));
     }
     return failed | !fetched;
@@ -533,7 +509,7 @@ int index_update(const std::string& filterName) {
         }
     }
 
-    mcpp::ui::status("Updated", "index refresh complete");
+    mcpp::ui::done("The package indices are up to date");
     return 0;
 }
 
@@ -549,34 +525,25 @@ int index_status() {
         if (s < 172800) return std::format("{}h ago", s / 3600);
         return std::format("{}d ago", s / 86400);
     };
-    auto show = [&](const char* label, const mcpp::provider::IndexStatus& st) {
-        std::string state = !st.present ? "missing"
-                          :  st.fresh   ? "fresh"
-                          :              "stale";
+    cliui::Rows table{.columns = {{}, {}, {}, {.rank = 1}, {.rank = 2}}, .header = {"index", "state", "refreshed", "revision", "path"}};
+    auto add = [&](std::string_view label, const mcpp::provider::IndexStatus& st) {
         // The revision is the index's CONTENT identity (see index_revision):
         // it is what actually tells you whether two machines — or a CI cache
         // and a laptop — hold the same index, which the age never could.
-        std::println("  {:<10} {:<8} {:<12} {:<12} {}",
-                     label, state, fmt_age(st.ageSeconds()),
-                     st.rev.value_or("-"), st.dir.string());
+        using cliui::Role;
+        const std::string_view state = !st.present ? "missing" : st.fresh ? "fresh" : "stale";
+        table.rows.push_back({.cells = {{{std::string(label), Role::Plain, true}}, {{std::string(state), st.present ? Role::Plain : Role::Warn}},
+                                        {{fmt_age(st.ageSeconds())}}, {{st.rev.value_or("-")}}, {{st.dir.string(), Role::Muted}}}});
     };
 
     auto official = mcpp::provider::open(xlEnv)->official_index_status(cfg->searchTtlSeconds);
     auto deflt    = mcpp::provider::open(xlEnv)->default_index_status(cfg->searchTtlSeconds);
-
-    std::println("");
-    std::println("  {:<10} {:<8} {:<12} {:<12} {}",
-                 "index", "state", "refreshed", "revision", "path");
-    show("xim", official);
-    show("mcpplibs", deflt);
-    std::println("");
-
-    bool anyMissing = !official.present || !deflt.present;
-    if (anyMissing) {
-        mcpp::ui::status("Hint", "an index is missing — run `mcpp index update` to fetch it");
-    } else {
-        std::println("  Up to date locally. Refresh on demand with `mcpp index update`.");
-    }
+    add("xim", official);
+    add("mcpplibs", deflt);
+    cliui::show(table, cliui::screen::Kind::Rows);
+    const bool missing = !official.present || !deflt.present;
+    mcpp::diag::closing("index", missing ? "`mcpp index update` fetches the index that is missing"
+                                         : "`mcpp index update` refreshes them");
     return 0;
 }
 
@@ -702,7 +669,7 @@ int index_pin(const std::string& name, std::string rev) {
     if (!os) { mcpp::ui::error(std::format("cannot write '{}'", tomlPath.string())); return 1; }
     os << text;
 
-    mcpp::ui::status("Pinned", std::format("index `{}` to rev {}", name, rev.substr(0, 12)));
+    mcpp::ui::done(std::format("Pinned the index {} to {}", name, rev.substr(0, 12)));
     return 0;
 }
 
@@ -769,7 +736,7 @@ int index_unpin(const std::string& name) {
         auto tableContent = lineContent.substr(braceOpen + 1, braceClose - braceOpen - 1);
         auto revPos = tableContent.find("rev");
         if (revPos == std::string::npos) {
-            mcpp::ui::info("Info", std::format("index `{}` has no rev to unpin", name));
+            mcpp::diag::note("index", std::format("index `{}` has no rev to unpin", name));
             return 0;
         }
         // Remove `, rev = "..."` or `rev = "...", ` from the inline table.
@@ -802,7 +769,7 @@ int index_unpin(const std::string& name) {
 
         text.erase(removeStart, removeEnd - removeStart);
     } else {
-        mcpp::ui::info("Info", std::format(
+        mcpp::diag::note("index", std::format(
             "index `{}` is in short form (no rev to unpin)", name));
         return 0;
     }
@@ -811,7 +778,7 @@ int index_unpin(const std::string& name) {
     if (!os) { mcpp::ui::error(std::format("cannot write '{}'", tomlPath.string())); return 1; }
     os << text;
 
-    mcpp::ui::status("Unpinned", std::format("index `{}` (rev removed)", name));
+    mcpp::ui::done(std::format("The index {} is not pinned any more", name));
     return 0;
 }
 

@@ -9,16 +9,9 @@ import std;
 import nlohmann.json;
 import mcpp.pm.index_refresh;   // staleness_note for `mcpp why deps`
 import mcpp.ui;
+import mcpplibs.cliui;
 
 namespace mcpp::doctor {
-
-// Parse the RUNPATH/RPATH search dirs out of a `readelf -d <binary>` dump.
-// readelf prints (one per DT_RUNPATH / DT_RPATH dynamic entry):
-//   0x...001d (RUNPATH)  Library runpath: [/a/lib:/b/lib:...]
-//   0x...000f (RPATH)    Library rpath:   [/a/lib:/b/lib:...]
-// We pull the text inside the [...] and split on ':'. Exported so it can be
-// unit-tested without spawning a process. Empty entries are dropped.
-export std::vector<std::string> parse_readelf_runpath(std::string_view dump);
 
 // A frozen copy of the BUILD MACHINE's own libc header, found in a GCC
 // payload's `include-fixed`.
@@ -127,7 +120,6 @@ export int self_config(std::string mirror, std::optional<std::int64_t> cacheUnus
 
 module :private;
 
-import mcpplibs.mwrap.libc;
 import mcpp.build.program_protocol;
 import mcpp.source_kind;
 import mcpp.manifest;
@@ -149,7 +141,6 @@ import mcpp.toolchain.platform;
 import mcpp.invocation;
 import mcpp.libs.toml;
 import mcpp.provider.decision;
-import mcpp.run;
 import mcpp.home.files;
 import mcpp.runtime.elf;
 import mcpp.pm.index_contract;  // the floor each index declares
@@ -169,39 +160,7 @@ import mcpp.provider.network;
 import mcpp.ui.terminal;
 import mcpplibs.os.fs;
 
-namespace libc = mcpplibs::mwrap::libc::macros;
-
 namespace mcpp::doctor {
-
-std::vector<std::string> parse_readelf_runpath(std::string_view dump) {
-    std::vector<std::string> out;
-    std::size_t pos = 0;
-    while (pos < dump.size()) {
-        auto nl = dump.find('\n', pos);
-        std::string_view line = dump.substr(pos, nl == std::string_view::npos
-            ? std::string_view::npos : nl - pos);
-        pos = (nl == std::string_view::npos) ? dump.size() : nl + 1;
-
-        if (line.find("(RUNPATH)") == std::string_view::npos
-            && line.find("(RPATH)") == std::string_view::npos)
-            continue;
-        auto lb = line.find('[');
-        auto rb = line.find(']', lb == std::string_view::npos ? 0 : lb);
-        if (lb == std::string_view::npos || rb == std::string_view::npos || rb <= lb + 1)
-            continue;
-        std::string_view body = line.substr(lb + 1, rb - lb - 1);
-        std::size_t s = 0;
-        while (s <= body.size()) {
-            auto c = body.find(':', s);
-            std::string_view tok = body.substr(s, c == std::string_view::npos
-                ? std::string_view::npos : c - s);
-            if (!tok.empty()) out.emplace_back(tok);
-            if (c == std::string_view::npos) break;
-            s = c + 1;
-        }
-    }
-    return out;
-}
 
 std::vector<FixincludesFinding>
 find_fixincludes_banners(const std::filesystem::path& payloadRoot) {
@@ -254,19 +213,20 @@ find_fixincludes_banners(const std::filesystem::path& payloadRoot) {
 }
 
 namespace {
-void report_home(const mcpp::config::GlobalConfig& cfg) {
+std::vector<mcpp::ui::Fact> home_facts(const mcpp::config::GlobalConfig& cfg) {
     const auto home = mcpp::home::selection();
-    mcpp::ui::status("Home", mcpp::home::spelling(home.effective));
+    std::vector<mcpp::ui::Fact> out{{"Home", mcpp::home::spelling(home.effective)}};
     if (home.redirected) {
-        mcpp::ui::status("Original", std::format("{} ({})", mcpp::home::spelling(home.original), home.source));
-        mcpp::ui::status("Locator", mcpp::home::spelling(home.original / "home.toml"));
+        out.push_back({"Original", std::format("{} ({})", mcpp::home::spelling(home.original), home.source)});
+        out.push_back({"Locator", mcpp::home::spelling(home.original / "home.toml")});
     }
     if (!home.previous.empty() && home.previous != home.effective
         && mcpp::home::initialized(home.previous)) {
         const bool upstream = std::ranges::find(cfg.upstreams, home.previous) != cfg.upstreams.end();
-        mcpp::ui::status("Previous", std::format("{} ({})", mcpp::home::spelling(home.previous),
-            upstream ? "retained; reused as an upstream" : "data retained; not migrated"));
+        out.push_back({"Previous", std::format("{} ({})", mcpp::home::spelling(home.previous),
+            upstream ? "retained; reused as an upstream" : "data retained; not migrated")});
     }
+    return out;
 }
 }
 
@@ -276,33 +236,40 @@ int env_report() {
     if (!cfg) { mcpp::ui::error(cfg.error().message); return 4; }
 
     // The home's narration first, then the report (as `self config` does).
-    report_home(*cfg);
-    mcpp::config::print_env(*cfg);
-    const auto row = [](std::string_view key, std::string_view value) { mcpp::ui::report_row(key, value, 20, 2); };
-    mcpp::ui::report_heading("Toolchain:");
+    // Where the home is, is a row of the report itself; how it came to be there is said first.
+    if (const auto facts = home_facts(*cfg); facts.size() > 1) mcpp::ui::facts(facts);
+    std::vector<mcpplibs::cliui::Field> tools;
+    const auto row = [&](std::string_view key, std::string_view value) {
+        tools.push_back({.label = std::string(key), .value = mcpplibs::cliui::prose::read(value)});
+    };
     row("default toolchain", mcpp::config::default_toolchain_line(*cfg));
-    auto tc = mcpp::toolchain::detect();
-    if (tc) {
+    if (auto tc = mcpp::toolchain::detect()) {
         row("toolchain", tc->label());
-        row("std module src", tc->stdModuleSource.string());
+        row("std module src", tc->stdModuleSource.empty() ? "none" : tc->stdModuleSource.string());
     } else {
         row("toolchain", std::format("none ({})", tc.error().message));
     }
+    auto report = mcpp::config::env_fields(*cfg);
+    report.groups.push_back(std::move(tools));
+    mcpp::ui::settings(report);
     return 0;
 }
 
 int doctor_report() {
     int warns = 0, errors = 0;
-    auto ok    = [](std::string_view m) { mcpp::ui::status("ok", m); };
+    auto ok   = [](std::string_view m) { mcpp::ui::found(m); };
     auto warn = [&](std::string_view m) { mcpp::diag::warning("doctor", m); ++warns; };
-    auto err   = [&](std::string_view m) { mcpp::ui::error(m);   ++errors; };
+    auto err  = [&](std::string_view m) { mcpp::ui::error(m); ++errors; };
 
     auto cfg = mcpp::config::load_or_init(true, {}, {}, mcpp::config::Initialization::ReadOnly);
     if (cfg) {
-        report_home(*cfg);
-        if (mcpp::config::report_network(*cfg)) ++warns;
+        mcpp::ui::facts(home_facts(*cfg));
+        mcpp::ui::section("network");
+        const auto network = mcpp::config::check_network(*cfg);
+        if (!network.said.empty()) ok(network.said);
+        if (network.trouble) ++warns;
         const auto provider = mcpp::provider::open(mcpp::config::make_xlings_env(*cfg));
-        mcpp::ui::status("Mirror", mcpp::config::describe_mirror(cfg->xlingsHome(), provider->mirror()));
+        ok(std::format("mirror {}", mcpp::config::describe_mirror(cfg->xlingsHome(), provider->mirror())));
     }
 
     // ONE PREPARE, READ-ONLY, AND THE SECTIONS BELOW REPORT ON IT (design
@@ -371,7 +338,7 @@ int doctor_report() {
             warn(std::format("payload {}", mcpp::provider::describe_currency(s0)));
     };
 
-    mcpp::ui::status("Checking", "toolchain");
+    mcpp::ui::section("toolchain");
     std::optional<mcpp::toolchain::Toolchain> tc;
     if (pctx) {
         tc = pctx->tc;
@@ -416,7 +383,7 @@ int doctor_report() {
     // at nothing are dropped by the next install; the rest needs the
     // provider's own repair, run in that home.
     if (cfg) {
-        mcpp::ui::status("Checking", "package home");
+        mcpp::ui::section("package home");
         auto provider = mcpp::provider::open(mcpp::config::make_xlings_env(*cfg));
         std::size_t broken = 0, notices = 0;
         std::string example;
@@ -456,7 +423,7 @@ int doctor_report() {
     // not an error — mcpp works with LLVM/Clang without it, and mcpp never
     // installs MSVC itself.
     if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
-        mcpp::ui::status("Checking", "msvc (system)");
+        mcpp::ui::section("msvc (system)");
         if (auto inst = mcpp::toolchain::msvc::detect_installation()) {
             ok(std::format("msvc {}{} (VC tools {})",
                 inst->display_version(),
@@ -515,7 +482,7 @@ int doctor_report() {
             }
         }
 
-        mcpp::ui::status("Checking", "mingw (xim:mingw-gcc)");
+        mcpp::ui::section("mingw (xim:mingw-gcc)");
         {
             auto pkgs = mcpp::provider::layout().tool_in(
                 mcpp::provider::home_store().value_or(std::filesystem::path{}), "mingw-gcc");
@@ -538,7 +505,7 @@ int doctor_report() {
         {
             auto triple = std::string(mcpp::toolchain::platform::host_arch) + "-linux-musl";
             auto label  = std::format("linux cross (xim:{}-gcc)", triple);
-            mcpp::ui::status("Checking", label);
+            mcpp::ui::section(label);
             auto pkgs = mcpp::provider::layout().tool_in(
                 mcpp::provider::home_store().value_or(std::filesystem::path{}), triple + "-gcc");
             std::error_code ec;
@@ -558,7 +525,7 @@ int doctor_report() {
         }
     }
 
-    mcpp::ui::status("Checking", "std module");
+    mcpp::ui::section("std module");
     if (tc) {
         // Entries live at <cache>/std/<identity>/{gcm,pcm}.cache/std.*; the
         // object sits at the entry root. Look for the object rather than one
@@ -586,7 +553,7 @@ int doctor_report() {
         }
     }
 
-    mcpp::ui::status("Checking", "registry");
+    mcpp::ui::section("registry");
 
     // Whose sysroot is this? gcc bakes `--sysroot=<...>/subos/default`
     // at build time, and that path is a string, not a reference -- it
@@ -642,7 +609,7 @@ int doctor_report() {
         // A run never reports this as an error (an index is data, and a run
         // that resolves what it needs has nothing to report), so doctor is
         // where the state is visible without a failing run.
-        mcpp::ui::status("Checking", "package indexes");
+        mcpp::ui::section("package indexes");
         std::error_code idxEc;
         bool anyIndex = false;
         for (auto const& root : mcpp::provider::open(mcpp::config::make_xlings_env(*cfg))->index_roots()) {
@@ -665,7 +632,7 @@ int doctor_report() {
         if (!anyIndex) ok("no package index synced yet");
 
         // Where the home is, and what it reuses (design 2026-10-16 §8, §10, §11).
-        mcpp::ui::status("Checking", "home");
+        mcpp::ui::section("home");
         if ((*cfg).systemHome) ok(std::format("{} is the machine's system home", (*cfg).mcppHome.string()));
         if ((*cfg).upstreams.empty())
             ok("self-contained: no upstream ([xlings] upstream)");
@@ -690,22 +657,26 @@ int doctor_report() {
                  "budget of MCPP_HOME is not checked");
     }
 
-    mcpp::ui::status("Checking", "cache health");
-    auto bmiRoot = mcpp::toolchain::default_cache_root();
-    auto sz = mcpp::bmi_cache::dir_size(bmiRoot);
-    if (sz > std::uintmax_t(4) * 1024 * 1024 * 1024) {
-        warn(std::format("build cache occupies {} "
-                         "(`mcpp cache gc --max-size 4GiB` to collect)",
-                         mcpp::bmi_cache::human_bytes(sz)));
-    } else {
-        ok(std::format("build cache size = {}", mcpp::bmi_cache::human_bytes(sz)));
+    mcpp::ui::section("cache health");
+    {
+        // What `mcpp cache info` says, against the limit the collection after a build keeps.
+        const auto cache = mcpp::bmi_cache::cache_stats_json();
+        const auto occupied = cache["occupied"].get<std::uintmax_t>(), most = cache["limits"]["max_size"].get<std::uintmax_t>();
+        const auto size = mcpp::bmi_cache::human_bytes(occupied);
+        if (most != 0 && occupied > most)
+            warn(std::format("the build cache occupies {}, over the {} of [cache] max_size\n"
+                             "  help: `mcpp cache gc --max-size {}GiB` collects down to it", size,
+                             mcpp::bmi_cache::human_bytes(most), std::max<std::uintmax_t>(most >> 30, 1)));
+        else
+            ok(std::format("the build cache occupies {}{}", size,
+                           most == 0 ? std::string{} : std::format(" of {}", mcpp::bmi_cache::human_bytes(most))));
     }
 
     // Reuse the verdict produced at the link seam.  Doctor deliberately does
     // not parse the artifact or inspect the current host: either would answer
     // a different question after a SubOS/driver update and could contradict
     // the exact RuntimeBinding the build used.
-    mcpp::ui::status("Checking", "last runtime closure verdict");
+    mcpp::ui::section("last runtime closure verdict");
     if (auto projectRoot = mcpp::project::find_manifest_root(
             std::filesystem::current_path())) {
         auto stored = mcpp::build::runtime_validation::latest_stored_verdict(
@@ -760,7 +731,7 @@ int doctor_report() {
         }
     }
 
-    mcpp::ui::status("Checking", "runtime capabilities");
+    mcpp::ui::section("runtime capabilities");
     {
         // Capability/provider-driven — no platform special-casing in mcpp.
         // Required capabilities and the sonames to probe come entirely from the
@@ -819,7 +790,7 @@ int doctor_report() {
         //   1. a compiler RUNPATH entry pointing at a now-missing dir, and
         //   2. dangling symlinks under <xlingsHome>/subos/default/lib
         //      (std::filesystem::exists follows symlinks → false for dangling).
-        mcpp::ui::status("Checking", "toolchain runtime deps");
+        mcpp::ui::section("toolchain runtime deps");
         if (cfg) {
             auto pkgsDir = mcpp::provider::open(mcpp::config::make_xlings_env(*cfg))->store();
             std::error_code ec;
@@ -860,16 +831,12 @@ int doctor_report() {
 
                         auto label = s.display();
 
-                        // readelf is part of binutils, always present in our sandbox.
-                        auto r = mcpp::run::execute({ "readelf", "-d", bin.string() },
-                                                    { .streams = mcpp::run::Streams::output_error_shown });
-                        if (r.exit_code != 0) {
-                            warn(std::format(
-                                "{}: could not read RUNPATH from '{}' (readelf exit {})",
-                                label, bin.string(), r.exit_code));
+                        const auto facts = mcpp::runtime::elf::inspect_elf_runtime(bin);
+                        if (!facts) {
+                            warn(std::format("{}: the search path of '{}' cannot be read: {}", label, bin.string(), facts.error()));
                             continue;
                         }
-                        for (auto& dir : parse_readelf_runpath(r.output)) {
+                        for (auto const& dir : facts->runpaths) {
                             // Only absolute paths name on-disk dirs we can verify;
                             // $ORIGIN-relative entries are resolved by the loader.
                             if (dir.empty() || dir.front() != '/') continue;
@@ -907,20 +874,23 @@ int doctor_report() {
             // point into payload lib dirs; a removed package leaves them broken.
             auto subosLib = mcpp::provider::open(mcpp::config::make_xlings_env(*cfg))->sysroot() / "lib";
             if (std::filesystem::exists(subosLib, ec)) {
-                bool anyDangling = false;
+                // By the package they point into: one that is gone leaves a link for each of its files.
+                std::map<std::string, std::vector<std::string>> dangling;
                 for (auto& e : std::filesystem::directory_iterator(subosLib, ec)) {
-                    if (!e.is_symlink(ec)) continue;
                     // exists() follows the link → false when the target is gone.
-                    if (!std::filesystem::exists(e.path(), ec)) {
-                        anyDangling = true;
-                        auto target = std::filesystem::read_symlink(e.path(), ec);
-                        warn(std::format(
-                            "dangling subos symlink: {} -> {}  "
-                            "(target's xim package may have been removed)",
-                            e.path().filename().string(), target.string()));
-                    }
+                    if (!e.is_symlink(ec) || std::filesystem::exists(e.path(), ec)) continue;
+                    const auto target = std::filesystem::read_symlink(e.path(), ec);
+                    const auto entry = mcpp::provider::layout().entry_of(target);
+                    dangling[entry.dir.empty() ? target.parent_path().string() : entry.dir.string()]
+                        .push_back(e.path().filename().string());
                 }
-                if (!anyDangling)
+                for (auto& [package, links] : dangling) {
+                    std::ranges::sort(links);
+                    warn(std::format("{} of {} point{} into {}, which is gone: {}{}", links.size() == 1 ? "a link" : std::format("{} links", links.size()),
+                                     subosLib.string(), links.size() == 1 ? "s" : "", package, links.front(),
+                                     links.size() == 1 ? "" : std::format(" and {} more", links.size() - 1)));
+                }
+                if (dangling.empty())
                     ok(std::format("subos lib symlinks all resolve ({})", subosLib.string()));
             }
         }
@@ -932,7 +902,7 @@ int doctor_report() {
     // ELF and spawns no `readelf`, so it runs the same way on every host
     // that has a GCC-family payload installed, including a cross gcc/
     // musl-gcc payload on a Linux, macOS or Windows mcpp.
-    mcpp::ui::status("Checking", "gcc include-fixed headers");
+    mcpp::ui::section("gcc include-fixed headers");
     if (cfg) {
         auto pkgsDir = mcpp::provider::open(mcpp::config::make_xlings_env(*cfg))->store();
         std::error_code ec;
@@ -1006,7 +976,7 @@ int doctor_report() {
     // nothing happened" becomes unanswerable. Report the EFFECTIVE value and,
     // for the ones that have one, where it came from.
     {
-        mcpp::ui::status("Checking", "build policy");
+        mcpp::ui::section("build policy");
 
         std::error_code pec;
         auto manifestPath = std::filesystem::current_path(pec) / "mcpp.toml";
@@ -1059,10 +1029,10 @@ int doctor_report() {
     // engine compares before the first compile. A machine with no rule
     // package in its project has nothing vendor-specific to say here, and says
     // nothing (`tests/unit/test_core_vendor_probes.cpp` holds that line).
-    std::println("");
-    if (errors)        std::println("Doctor result: {} errors, {} warnings", errors, warns);
-    else if (warns)    std::println("Doctor result: {} warnings", warns);
-    else               std::println("Doctor result: all checks passed");
+    using mcpplibs::cliui::Mark;
+    if (errors)     mcpp::ui::concluded(std::format("Doctor result: {} errors, {} warnings", errors, warns), {}, Mark::Failed);
+    else if (warns) mcpp::ui::concluded(std::format("Doctor result: {} warnings", warns), {}, Mark::Warn);
+    else            mcpp::ui::concluded("Doctor result: all checks passed");
     return errors ? 2 : (warns ? 1 : 0);
 }
 
@@ -1096,30 +1066,28 @@ latest_runtime_resolution(const std::filesystem::path& projectRoot) {
     return std::pair{std::move(newest), std::move(doc)};
 }
 
-int print_stored_runtime_resolution() {
+int print_stored_runtime_resolution(mcpp::ui::Report& out) {
     auto root = mcpp::project::find_manifest_root(std::filesystem::current_path());
     if (!root) {
-        std::println(libc::stderr(),
-            "error: no mcpp.toml found; `mcpp why runtime` only reads a project's stored resolution");
+        mcpp::ui::error("no mcpp.toml found; `mcpp why runtime` only reads a project's stored resolution");
         return 2;
     }
     auto stored = latest_runtime_resolution(*root);
     if (!stored) {
-        std::println(libc::stderr(),
-            "error: no stored runtime resolution; run `mcpp build` once");
+        mcpp::ui::error("no stored runtime resolution; run `mcpp build` once");
         return 2;
     }
     auto const& [path, doc] = *stored;
     auto runtime = doc.find("runtime");
     if (runtime == doc.end() || !runtime->is_object()) {
-        std::println(libc::stderr(), "error: {} has no runtime object", path.string());
+        mcpp::ui::error(std::format("{} has no runtime object", path.string()));
         return 2;
     }
-    std::println("runtime resolution: {}", path.string());
+    out.line("runtime resolution: {}", path.string());
     if (auto binding = runtime->find("binding");
         binding != runtime->end() && binding->is_object()) {
         const bool declared = binding->value("declared", true);
-        std::println("binding: {} via {} (contract {}){}",
+        out.line("binding: {} via {} (contract {}){}",
             declared ? binding->value("runtime_id", "?") : "(undeclared)",
             binding->value("provider_id", "?"),
             binding->value("contract_hash", "?"),
@@ -1130,14 +1098,14 @@ int print_stored_runtime_resolution() {
         // question this command exists to answer.
         if (auto note = binding->value("note", std::string{}); !note.empty())
             for (auto line : std::views::split(note, '\n'))
-                std::println("  {}", std::string_view(line));
+                out.line("  {}", std::string_view(line));
     }
 
-    std::println("requirements:");
+    out.line("requirements:");
     auto requirements = runtime->find("requirements");
     if (requirements == runtime->end() || !requirements->is_array()
         || requirements->empty()) {
-        std::println("  (none)");
+        out.line("  (none)");
     } else {
         for (auto const& requirement : *requirements) {
             if (!requirement.is_object()) continue;
@@ -1145,7 +1113,7 @@ int print_stored_runtime_resolution() {
             if (auto id = requirement.find("requester");
                 id != requirement.end() && id->is_object())
                 requester = id->value("canonical", "?");
-            std::println("  - {}:{} [{}] <- {} ({})",
+            out.line("  - {}:{} [{}] <- {} ({})",
                 requirement.value("kind", "?"),
                 requirement.value("value", "?"),
                 requirement.value("phase", "?"), requester,
@@ -1153,11 +1121,11 @@ int print_stored_runtime_resolution() {
         }
     }
 
-    std::println("providers:");
+    out.line("providers:");
     auto providers = runtime->find("providers");
     if (providers == runtime->end() || !providers->is_array()
         || providers->empty()) {
-        std::println("  (none resolved)");
+        out.line("  (none resolved)");
     } else {
         for (auto const& entry : *providers) {
             if (!entry.is_object()) continue;
@@ -1168,13 +1136,13 @@ int print_stored_runtime_resolution() {
                 provider = id->value("canonical", "?");
                 source = id->value("source", "");
             }
-            std::println("  - {} -> {}{}{}{}", entry.value("capability", "?"),
+            out.line("  - {} -> {}{}{}{}", entry.value("capability", "?"),
                 provider, source.empty() ? "" : " [", source,
                 source.empty() ? "" : "]");
         }
     }
 
-    std::println("artifacts:");
+    out.line("artifacts:");
     auto artifacts = runtime->find("artifacts");
     if (artifacts == runtime->end() || !artifacts->is_array()
         || artifacts->empty()) {
@@ -1182,9 +1150,9 @@ int print_stored_runtime_resolution() {
         // artifact behind it, and `(none declared)` read as a clean bill of
         // health for exactly that state — the graphics stack sat there for
         // weeks with `providers:` populated and nothing to check.
-        std::println("  (not declared by the environment — nothing to verify)");
-        std::println("  note: a resolved provider with no artifact is UNVERIFIED,");
-        std::println("        not verified-good");
+        out.line("  (not declared by the environment — nothing to verify)");
+        out.line("  note: a resolved provider with no artifact is UNVERIFIED,");
+        out.line("        not verified-good");
     } else {
         for (auto const& artifact : *artifacts) {
             if (!artifact.is_object()) continue;
@@ -1193,25 +1161,25 @@ int print_stored_runtime_resolution() {
                 id != artifact.end() && id->is_object())
                 provider = id->value("canonical", "?");
             auto identity = artifact.value("identity", "unverified");
-            std::println("  - {} {} <- {} [{}; abi={}; identity={}]",
+            out.line("  - {} {} <- {} [{}; abi={}; identity={}]",
                 artifact.value("role", "?"), artifact.value("path", "?"),
                 provider, artifact.value("provenance", "?"),
                 artifact.value("abi", "?"), identity);
             if (identity == "mismatch") {
-                std::println("      ^ STALE BINDING: this resolves into a "
+                out.line("      ^ STALE BINDING: this resolves into a "
                              "different version than the one declared.");
-                std::println("        The declaration is a promise about which "
+                out.line("        The declaration is a promise about which "
                              "payload the loader reaches;");
-                std::println("        a later install repointed it.");
+                out.line("        a later install repointed it.");
             } else if (identity == "missing") {
-                std::println("      ^ declared, but nothing is at that path");
+                out.line("      ^ declared, but nothing is at that path");
             }
         }
     }
 
     if (auto search = runtime->find("search");
         search != runtime->end() && search->is_object()) {
-        std::println("search: format={} link={} transitive={} runtime={}",
+        out.line("search: format={} link={} transitive={} runtime={}",
             search->value("format", "?"), search->value("link_library", "?"),
             search->value("transitive_needed", "?"),
             search->value("runtime", "?"));
@@ -1221,37 +1189,37 @@ int print_stored_runtime_resolution() {
         // says only which mechanism is used.
         if (auto closure = search->find("closure");
             closure != search->end() && closure->is_array() && !closure->empty()) {
-            std::println("  runtime search closure (loader order):");
+            out.line("  runtime search closure (loader order):");
             for (auto const& dir : *closure) {
                 if (!dir.is_object()) continue;
-                std::println("    {:<12} {}{}",
+                out.line("    {:<12} {}{}",
                     dir.value("origin", "?"), dir.value("path", "?"),
                     dir.value("machine_local", false) ? "  [machine-local]" : "");
             }
-            std::println("    note: the mutable SubOS farm is LAST on purpose — "
+            out.line("    note: the mutable SubOS farm is LAST on purpose — "
                          "libc stays pinned to its payload");
         }
     }
     if (auto validation = runtime->find("validation");
         validation != runtime->end() && validation->is_object()) {
-        std::println("validation: {} (source {})",
+        out.line("validation: {} (source {})",
             validation->value("status", "?"),
             validation->value("source", "?"));
         if (auto checked = validation->find("artifacts");
             checked != validation->end() && checked->is_array()) {
             for (auto const& artifact : *checked) {
                 if (!artifact.is_object()) continue;
-                std::println("  - {}: {}", artifact.value("path", "?"),
+                out.line("  - {}: {}", artifact.value("path", "?"),
                              artifact.value("status", "?"));
                 if (auto diagnostics = artifact.find("diagnostics");
                     diagnostics != artifact.end() && diagnostics->is_array())
                     for (auto const& diagnostic : *diagnostics)
                         if (diagnostic.is_string())
-                            std::println("      {}", diagnostic.get<std::string>());
+                            out.line("      {}", diagnostic.get<std::string>());
             }
         }
     }
-    std::println("provider and host-service re-diagnostics are owned by xlings; run `xlings doctor`");
+    out.line("provider and host-service re-diagnostics are owned by xlings; run `xlings doctor`");
     return 0;
 }
 
@@ -1519,18 +1487,18 @@ nlohmann::json source_json(const mcpp::build::SourceDecision& d) {
 
 void print_sources(const std::vector<mcpp::build::SourceDecision>& sources,
                    std::string_view topic, std::string_view subject,
-                   const std::filesystem::path& root) {
-    std::println("sources:");
+                   const std::filesystem::path& root, mcpp::ui::Report& out) {
+    out.line("sources:");
     bool any = false;
     for (auto const& d : sources) {
         if (!source_matches(d, topic, subject)) continue;
         any = true;
-        std::println("  {}  {}", d.subject, d.value);
-        std::println("      {}{}", mcpp::build::source_tag(d, root),
+        out.line("  {}  {}", d.subject, d.value);
+        out.line("      {}{}", mcpp::build::source_tag(d, root),
                      d.decidedFor.empty() ? std::string{} : "  for " + d.decidedFor);
-        for (auto const& c : d.considered) std::println("      considered: {}", c);
+        for (auto const& c : d.considered) out.line("      considered: {}", c);
     }
-    if (!any) std::println("  (none{})", subject.empty() ? "" : std::format(" matching '{}'", subject));
+    if (!any) out.line("  (none{})", subject.empty() ? "" : std::format(" matching '{}'", subject));
 }
 } // namespace
 
@@ -1800,17 +1768,18 @@ int why_report(const std::string& topic, const WhyRequest& request,
         "payload", "build-programs", "compat", "flags", "platform", "features", "defines",
     };
     if (!topic.empty() && std::ranges::find(kTopics, std::string_view(topic)) == std::end(kTopics)) {
-        std::println(libc::stderr(), "error: '{}' is not a topic of `mcpp why`; the topics are "
+        mcpp::ui::error(std::format("'{}' is not a topic of `mcpp why`; the topics are "
                      "target, toolchain, sysroot, runtime, deps, runners, sources, tool <name>, "
                      "payload <ns:name>, build-programs, compat, flags [<unit>], platform, "
-                     "features and defines", topic);
+                     "features and defines", topic));
         return 2;
     }
 
     // The dedicated runtime view is a pure interpreter of the build's stored
     // facts: no dependency resolution, xlings invocation, hardware query, or
     // artifact re-parse is allowed on this path.
-    if (topic == "runtime") return print_stored_runtime_resolution();
+    mcpp::ui::Report out;
+    if (topic == "runtime") return print_stored_runtime_resolution(out);
 
     // `--features` reaches the resolution this report reads (#649 E8): the
     // graph of a feature build is a different graph, and before this it was
@@ -1818,7 +1787,7 @@ int why_report(const std::string& topic, const WhyRequest& request,
     const auto ov = overrides_of(request);
     auto ctx = mcpp::build::prepare_build(/*print_fingerprint=*/false,
                                           /*includeDevDeps=*/false, {}, ov);
-    if (!ctx) { std::println(libc::stderr(), "error: {}", ctx.error()); return 2; }
+    if (!ctx) { mcpp::ui::error(ctx.error()); return 2; }
     auto& tc   = ctx->tc;
 
     // THE SELECTION (SPEC-016 §4): the request, the identity and provider it
@@ -1826,16 +1795,16 @@ int why_report(const std::string& topic, const WhyRequest& request,
     if (all || topic == "target") {
         auto const& s = ctx->targetSelection;
         if (s.request.empty()) {
-            std::println("target: {}  (the host's own build; no request to select for)", s.identity);
+            out.line("target: {}  (the host's own build; no request to select for)", s.identity);
         } else {
-            std::println("target: {} → {}", s.request, s.identity);
-            std::println("  provider: {}{}", s.provider.empty() ? std::string("(the platform's)") : s.provider,
+            out.line("target: {} → {}", s.request, s.identity);
+            out.line("  provider: {}{}", s.provider.empty() ? std::string("(the platform's)") : s.provider,
                          s.provider.empty() ? std::string{} : std::format("  (priority {})", s.priority));
-            if (s.fallback) std::println("  fallback: {}", s.why);
-            if (!s.candidates.empty()) std::println("  candidates, in order:");
+            if (s.fallback) out.line("  fallback: {}", s.why);
+            if (!s.candidates.empty()) out.line("  candidates, in order:");
             for (auto const& c : s.candidates) {
                 const bool taken = c.identity == s.identity && c.provider == s.provider;
-                std::println("    {:<26} {:<14} {:>4}  {:<9} {}", c.identity,
+                out.line("    {:<26} {:<14} {:>4}  {:<9} {}", c.identity,
                              c.provider.empty() ? std::string("(platform)") : c.provider, c.priority, c.tier,
                              taken ? std::string("taken")
                                    : c.available ? std::string("available") : "not available: " + c.why);
@@ -1848,27 +1817,27 @@ int why_report(const std::string& topic, const WhyRequest& request,
         namespace mp = mcpp::manifest::platform;
         const auto at = platform_at_hand(*ctx);
         if (!at.statement) {
-            std::println("platform: none  (the build of {} uses no platform package)", ctx->targetSelection.identity);
+            out.line("platform: none  (the build of {} uses no platform package)", ctx->targetSelection.identity);
             return 0;
         }
         const auto name = mp::platform_name(at.name);
-        std::println("platform: {} {}", at.name, at.version);
-        for (auto const& d : at.statement->defines) std::println("  defines {}", d.triple);
+        out.line("platform: {} {}", at.name, at.version);
+        for (auto const& d : at.statement->defines) out.line("  defines {}", d.triple);
         for (auto const& s : mp::served_identities(*at.statement, name))
-            std::println("  serves  {:<28} {:<20} priority {}", s.identity, s.provider, s.priority);
+            out.line("  serves  {:<28} {:<20} priority {}", s.identity, s.provider, s.priority);
         for (auto const& w : mp::check_statement(*at.statement, name).warnings)
-            std::println("  warning: {}", w);
+            out.line("  warning: {}", w);
         return 0;
     }
     // THE FEATURES OF EACH PACKAGE OF THE GRAPH (mcpp#992): those it declares,
     // which are its defaults, and which this build activates.
     if (topic == "features") {
-        std::println("features:");
+        out.line("features:");
         for (auto const& p : graph_features_json(ctx->plan.resolution_record())) {
-            std::println("  {}{}", p["package"].value("canonical", std::string("?")),
+            out.line("  {}{}", p["package"].value("canonical", std::string("?")),
                          p.value("root", false) ? "  (root)" : "");
             auto const& f = p["features"];
-            if (f["list"].empty()) std::println("    (declares none)");
+            if (f["list"].empty()) out.line("    (declares none)");
             for (auto const& e : f["list"]) {
                 const auto name = e.value("name", std::string{});
                 std::string marks;
@@ -1885,9 +1854,9 @@ int why_report(const std::string& topic, const WhyRequest& request,
                 if (auto en = joined("enables"); !en.empty()) edges += (edges.empty() ? "" : "; ") + en;
                 auto line = std::format("    {:<20} {:<16} {}", name, marks, edges);
                 while (line.ends_with(' ')) line.pop_back();
-                std::println("{}", line);
+                out.line("{}", line);
                 if (auto d = e.value("description", std::string{}); !d.empty())
-                    std::println("      {}", d);
+                    out.line("      {}", d);
             }
             const auto pkgName = p["package"].value("name", std::string{});
             const auto pkgNs   = p["package"].value("namespace", std::string{});
@@ -1897,13 +1866,13 @@ int why_report(const std::string& topic, const WhyRequest& request,
                 const std::string instSuffix =
                     g.instance == mcpp::build::MutexGroupInstance::Build ? " [build]" : "";
                 if (g.status == mcpp::build::MutexGroupStatus::Dormant) {
-                    std::println("    group {}: dormant (gate '{}' inactive){}",
+                    out.line("    group {}: dormant (gate '{}' inactive){}",
                                  g.group, g.gate, instSuffix);
                 } else if (g.source == mcpp::build::MutexGroupSource::None) {
-                    std::println("    group {}: none active (optional; no request, no default){}",
+                    out.line("    group {}: none active (optional; no request, no default){}",
                                  g.group, instSuffix);
                 } else {
-                    std::println("    group {}: {} ({}){}",
+                    out.line("    group {}: {} ({}){}",
                                  g.group, g.active,
                                  mcpp::build::mutex_group_source_name(g.source), instSuffix);
                 }
@@ -1913,39 +1882,39 @@ int why_report(const std::string& topic, const WhyRequest& request,
     }
     // Assignable macros of this build: the resolved word and where it came from.
     if (topic == "defines") {
-        std::println("defines:");
-        if (ctx->defineResolutions.empty()) std::println("  (no assignable macro)");
+        out.line("defines:");
+        if (ctx->defineResolutions.empty()) out.line("  (no assignable macro)");
         for (auto const& r : ctx->defineResolutions)
-            std::println("  {} {} = {}  ({})", r.package, r.macro, r.value, r.source);
+            out.line("  {} {} = {}  ({})", r.package, r.macro, r.value, r.source);
         return 0;
     }
     // EVERY WORD OF A UNIT'S COMMAND LINE AND WHO GAVE IT (mcpp#911 G2).
     if (topic == "flags") {
         const auto o = mcpp::build::flag_origins(ctx->plan, subject);
         if (o.units.empty())
-            std::println("flags: no unit {}", subject.empty() ? std::string("of the root package")
+            out.line("flags: no unit {}", subject.empty() ? std::string("of the root package")
                                                           : std::format("ends with '{}'", subject));
         for (auto const& u : o.units) {
-            std::println("flags of {} (package {}, for {}):", u.file, u.package, o.identity);
+            out.line("flags of {} (package {}, for {}):", u.file, u.package, o.identity);
             for (auto const& w : u.words)
-                std::println("  {:<9} {}{}", w.layer, w.word,
+                out.line("  {:<9} {}{}", w.layer, w.word,
                              w.detail.empty() ? std::string{} : std::format("   [{}]", w.detail));
         }
-        std::println("link flags (for {}):", o.identity);
+        out.line("link flags (for {}):", o.identity);
         for (auto const& w : o.link)
-            std::println("  {:<9} {}{}", w.layer, w.word,
+            out.line("  {:<9} {}{}", w.layer, w.word,
                          w.detail.empty() ? std::string{} : std::format("   [{}]", w.detail));
         for (auto const& u : o.images) {
-            std::println("shared images on the link of {}:", u.file);
-            for (auto const& w : u.words) std::println("  {}   [{}]", w.word, w.detail);
+            out.line("shared images on the link of {}:", u.file);
+            for (auto const& w : u.words) out.line("  {}   [{}]", w.word, w.detail);
         }
         return 0;
     }
 
     if (all || topic == "toolchain") {
         const auto prof = mcpp::toolchain::abi_profile(tc);
-        std::println("toolchain: {}", tc.label());
-        std::println("  abi(libc)={}  cxxstdlib={}  arch={}  os={}  triple={}",
+        out.line("toolchain: {}", tc.label());
+        out.line("  abi(libc)={}  cxxstdlib={}  arch={}  os={}  triple={}",
                      prof.libc, prof.cxxStdlib, prof.arch, prof.os, tc.targetTriple);
         // The reason the decision record states (mcpp#755), not a sentence
         // describing every way a toolchain can be chosen.
@@ -1953,38 +1922,38 @@ int why_report(const std::string& topic, const WhyRequest& request,
                 [](const mcpp::build::SourceDecision& d) {
                     return d.subject == "toolchain.build"; });
             it != ctx->sources.end())
-            std::println("  source: {}", mcpp::build::source_tag(*it, ctx->projectRoot));
+            out.line("  source: {}", mcpp::build::source_tag(*it, ctx->projectRoot));
         if (!ctx->compilerChoice.origin.empty())
-            std::println("  reason: {}{}", ctx->compilerChoice.origin,
+            out.line("  reason: {}{}", ctx->compilerChoice.origin,
                          ctx->compilerChoice.requiredBy.empty() ? std::string{}
                              : " (" + ctx->compilerChoice.requiredBy + ")");
         // The std module source with where it came from, and the answers a
         // driver gave that lay outside the build's roots (design 2026-11-27
         // §3.1.3); a tree's facts with their sources (§3.1.2).
-        std::println("  std module: {}", !tc.hasImportStd ? std::string("none")
+        out.line("  std module: {}", !tc.hasImportStd ? std::string("none")
             : std::format("{} ({})", tc.stdModuleSource.generic_string(),
                           !tc.base.layers.stdModule.empty() ? "the target base's"
                           : !tc.pairedSysroot.empty()       ? "the paired system's"
                                                             : "the driver's answer"));
         if (!tc.stdModuleRejected.empty()) {
-            std::println("  answers not taken (outside the toolchain's tree and the target base):");
+            out.line("  answers not taken (outside the toolchain's tree and the target base):");
             for (auto line : std::views::split(std::string_view(tc.stdModuleRejected), '\n')) {
                 std::string_view l(line.begin(), line.end());
                 while (l.starts_with(' ')) l.remove_prefix(1);
-                std::println("    {}", l);
+                out.line("    {}", l);
             }
         }
-        for (auto const& f : tc.treeFacts) std::println("  {}: {}", f.name, f.value);
+        for (auto const& f : tc.treeFacts) out.line("  {}: {}", f.name, f.value);
         // Which locks a build of this request holds, and why (design
         // 2026-11-27 §3.7.1, SPEC-019 `plan-locks`).
-        std::println("  plan locks: {} ({})", ctx->planLocks, ctx->planLocksWhy);
+        out.line("  plan locks: {} ({})", ctx->planLocks, ctx->planLocksWhy);
         if (!ctx->manifest.package.platforms.empty()) {
             std::string ps;
             for (auto& p : ctx->manifest.package.platforms) {
                 if (!ps.empty()) ps += ", ";
                 ps += p;
             }
-            std::println("  declared platforms: {}  (CI matrix hint)", ps);
+            out.line("  declared platforms: {}  (CI matrix hint)", ps);
         }
         // The declaration, beside the platform one it mirrors. What a build
         // actually targets is a different question and a different field
@@ -1995,7 +1964,7 @@ int why_report(const std::string& topic, const WhyRequest& request,
                 if (!as.empty()) as += ", ";
                 as += a;
             }
-            std::println("  declared accelerators: {}  (CI matrix hint)", as);
+            out.line("  declared accelerators: {}  (CI matrix hint)", as);
         }
     }
     // THE TARGET BASE (design 2026-10-23 §4.10): what was stated, where, and
@@ -2003,45 +1972,45 @@ int why_report(const std::string& topic, const WhyRequest& request,
     if (all || topic == "sysroot") {
         namespace tb = mcpp::toolchain::base;
         const auto& b = tc.base;
-        std::println("sysroot: {}", b.stated() ? b.text : std::string("(the ecosystem's default)"));
-        std::println("  address={}  runtime={}{}", tb::address_name(b.address),
+        out.line("sysroot: {}", b.stated() ? b.text : std::string("(the ecosystem's default)"));
+        out.line("  address={}  runtime={}{}", tb::address_name(b.address),
                      tb::runtime_name(b.runtime),
                      b.root.empty() ? std::string{} : "  root=" + b.root.generic_string());
         if (!b.libc.empty())
-            std::println("  c-abi={}{}{}", b.libc, b.libcVersion.empty() ? "" : " " + b.libcVersion,
+            out.line("  c-abi={}{}{}", b.libc, b.libcVersion.empty() ? "" : " " + b.libcVersion,
                          b.multiarch ? "  multiarch=" + b.multiarchTuple : std::string{});
-        if (!b.loader.empty()) std::println("  loader={}", b.loader.generic_string());
-        for (auto const& d : b.runtimeDirs) std::println("  runtime dir {}", d.generic_string());
-        if (!b.identity.empty()) std::println("  identity={}", b.identity);
+        if (!b.loader.empty()) out.line("  loader={}", b.loader.generic_string());
+        for (auto const& d : b.runtimeDirs) out.line("  runtime dir {}", d.generic_string());
+        if (!b.identity.empty()) out.line("  identity={}", b.identity);
         if (auto it = std::ranges::find_if(ctx->sources,
                 [](const mcpp::build::SourceDecision& d) { return d.subject == "sysroot"; });
             it != ctx->sources.end())
-            std::println("  source: {}{}", mcpp::build::source_tag(*it, ctx->projectRoot),
+            out.line("  source: {}{}", mcpp::build::source_tag(*it, ctx->projectRoot),
                          b.stated() || it->detail.empty() ? std::string{} : " " + it->detail);
         if (!ctx->runUnder.empty()) {
             std::string shown;
             for (auto const& a : ctx->runUnder) shown += (shown.empty() ? "" : " ") + a;
-            std::println("run_under: {}  [{}]", shown, ctx->runUnderOrigin);
+            out.line("run_under: {}  [{}]", shown, ctx->runUnderOrigin);
         }
     }
     if (all || topic == "sources" || topic == "tool" || topic == "payload")
         print_sources(ctx->sources, all ? std::string_view("sources") : std::string_view(topic),
-                      subject, ctx->projectRoot);
+                      subject, ctx->projectRoot, out);
     // mcpp#797: which build programs' graph compiled each program, from what.
     if (all || topic == "build-programs") {
-        std::println("build programs:");
+        out.line("build programs:");
         const auto graphs = build_programs_json(ctx->projectRoot);
-        if (graphs.empty()) std::println("  (none)");
+        if (graphs.empty()) out.line("  (none)");
         for (auto const& g : graphs) {
-            std::println("  graph {}", g.value("workspace", std::string{}));
+            out.line("  graph {}", g.value("workspace", std::string{}));
             for (auto const& p : g["programs"]) {
-                std::println("    {}  ({})", p.value("package", std::string("?")),
+                out.line("    {}  ({})", p.value("package", std::string("?")),
                              p.value("source", std::string("?")));
                 std::string libs;
                 for (auto const& l : p.value("libraries", nlohmann::json::array()))
                     libs += (libs.empty() ? "" : ", ") + l.get<std::string>();
-                std::println("      uses: {}", libs.empty() ? std::string("(no library)") : libs);
-                std::println("      identity {}  binary {}", p.value("identity", std::string("?")),
+                out.line("      uses: {}", libs.empty() ? std::string("(no library)") : libs);
+                out.line("      identity {}  binary {}", p.value("identity", std::string("?")),
                              p.value("binary", std::string("?")));
             }
         }
@@ -2049,18 +2018,18 @@ int why_report(const std::string& topic, const WhyRequest& request,
     // The deprecated readings this project and its dependencies use, with
     // when each is removed (the deprecation registry, docs/51).
     if (all || topic == "compat") {
-        std::println("deprecated readings:");
+        out.line("deprecated readings:");
         const auto uses = compat_uses_json();
-        if (uses.empty()) std::println("  (none)");
+        if (uses.empty()) out.line("  (none)");
         for (auto const& u : uses)
-            std::println("  {}: {}  ({})\n      deprecated since {}, removed from {}; write {}{}",
+            out.line("  {}: {}  ({})\n      deprecated since {}, removed from {}; write {}{}",
                          u.value("id", std::string{}), u.value("detail", std::string{}),
                          u.value("where", std::string{}), u.value("since", std::string{}),
                          u.value("floor", std::string{}), u.value("canonical", std::string{}),
                          u.value("warned", false) ? std::string{}
                              : "\n      (in a package this build does not edit: not warned)");
     }
-    if (all) (void)print_stored_runtime_resolution();
+    if (all) (void)print_stored_runtime_resolution(out);
     // WHERE A NAMED RUNNER BECOMES DISCOVERABLE.
     //
     // The engine knows no runner names, which is what keeps `mcpp flash` from
@@ -2071,9 +2040,9 @@ int why_report(const std::string& topic, const WhyRequest& request,
     // is the same read, reported alone.
     if (all || topic == "runners") {
         const auto& bc = ctx->manifest.buildConfig;
-        std::println("runners:");
+        out.line("runners:");
         if (bc.runner.empty() && bc.namedRunners.empty()) {
-            std::println("  (none; `mcpp run` executes the artifact directly)");
+            out.line("  (none; `mcpp run` executes the artifact directly)");
         } else {
             auto join = [](const std::vector<std::string>& v) {
                 std::string o;
@@ -2081,9 +2050,9 @@ int why_report(const std::string& topic, const WhyRequest& request,
                 return o;
             };
             if (!bc.runner.empty())
-                std::println("  (default)  {}", join(bc.runner));
+                out.line("  (default)  {}", join(bc.runner));
             for (auto const& [name, r] : bc.namedRunners)
-                std::println("  --runner {}  {}{}", name, join(r.argv),
+                out.line("  --runner {}  {}{}", name, join(r.argv),
                              r.longLived ? "   (long-lived)" : "");
         }
     }
@@ -2093,14 +2062,14 @@ int why_report(const std::string& topic, const WhyRequest& request,
         // frequently has "because that is the newest one your local index
         // knows" as its answer — which is unguessable without this line.
         if (auto cfgW = mcpp::config::load_or_init(true, {}, {}, mcpp::config::Initialization::ReadOnly)) {
-            std::println("package index: {}",
+            out.line("package index: {}",
                 mcpp::pm::staleness_note(mcpp::config::make_xlings_env(*cfgW)));
         }
         // The resolved graph first (#634, X). It is read back from the
         // resolution record the preparation above just wrote, so what is
         // printed is what a tool reading `resolution.json` sees, and a `path`
         // dependency, which `mcpp.lock` does not record, is listed too.
-        std::println("dependency graph:");
+        out.line("dependency graph:");
         {
             const auto recordPath = ctx->plan.resolution_record();
             std::ifstream record(recordPath);
@@ -2109,17 +2078,17 @@ int why_report(const std::string& topic, const WhyRequest& request,
             const auto graph = doc.is_object() ? doc.find("graph") : doc.end();
             if (!doc.is_object() || graph == doc.end() || !graph->is_object()
                 || !graph->contains("packages")) {
-                std::println("  (no graph in {})", recordPath.generic_string());
+                out.line("  (no graph in {})", recordPath.generic_string());
             } else {
                 for (auto const& entry : (*graph)["packages"]) {
                     auto const& pkg = entry["package"];
                     const auto source = pkg.value("source", std::string{});
-                    std::println("  {}{}{}",
+                    out.line("  {}{}{}",
                         pkg.value("canonical", std::string("?")),
                         entry.value("root", false) ? "  (root)" : "",
                         source.empty() ? std::string{} : "  " + source);
                     for (auto const& r : entry.value("requested_by", nlohmann::json::array()))
-                        std::println("      requested by {} as '{}' in {}",
+                        out.line("      requested by {} as '{}' in {}",
                             r.value("requester", std::string("?")),
                             r.value("key", std::string("?")),
                             r.value("table", std::string("?")));
@@ -2130,32 +2099,32 @@ int why_report(const std::string& topic, const WhyRequest& request,
                         std::string list;
                         for (auto const& x : *inst)
                             list += (list.empty() ? "" : ", ") + x.get<std::string>();
-                        std::println("      instances: {}", list);
+                        out.line("      instances: {}", list);
                     }
                     if (!entry.value("root", false) && entry.contains("manifest_dir"))
-                        std::println("      root: {}", entry.value("manifest_dir", std::string{}));
+                        out.line("      root: {}", entry.value("manifest_dir", std::string{}));
                     // A package with no target instance is linked into nothing here.
                     const auto inst = entry.value("instances", nlohmann::json::array());
                     const bool linked = !inst.is_array() || inst.empty()
                         || std::ranges::any_of(inst, [](auto const& x) { return x == "target"; });
                     if (auto taken = entry.find("prebuilt"); linked && taken != entry.end()) {
                         const auto reason = taken->value("reason", std::string{});
-                        std::println("      {}{}{}", taken->value("form", std::string("?")),
+                        out.line("      {}{}{}", taken->value("form", std::string("?")),
                             taken->value("package", std::string{}).empty() || !reason.empty()
                                 ? std::string{} : " from " + taken->value("package", std::string{}),
                             reason.empty() ? std::string{} : ": " + reason);
                     }
                     if (auto link = entry.find("link"); linked && link != entry.end())
-                        std::println("      linked {} ({})",
+                        out.line("      linked {} ({})",
                             link->value("form", std::string("?")),
                             link->value("reason", std::string("?")));
                 }
             }
         }
-        std::println("dependencies (mcpp.lock):");
+        out.line("dependencies (mcpp.lock):");
         std::ifstream in(ctx->projectRoot / "mcpp.lock");
         if (!in) {
-            std::println("  (no mcpp.lock — run `mcpp build` or `mcpp update`)");
+            out.line("  (no mcpp.lock — run `mcpp build` or `mcpp update`)");
         } else {
             std::string line, cur;
             auto quoted = [](const std::string& l) -> std::string {
@@ -2166,7 +2135,7 @@ int why_report(const std::string& topic, const WhyRequest& request,
             while (std::getline(in, line)) {
                 if (line.find("[package.\"") != std::string::npos) cur = quoted(line);
                 else if (!cur.empty() && line.find("version") != std::string::npos) {
-                    std::println("  - {} {}", cur, quoted(line));
+                    out.line("  - {} {}", cur, quoted(line));
                     cur.clear();
                 }
             }
@@ -2241,17 +2210,17 @@ int self_init(bool force, std::string_view target, std::string_view provider, st
             mcpp::ui::error(saved.error());
             return 1;
         }
-        mcpp::ui::status("Home", mcpp::home::spelling(selected->effective));
-        mcpp::ui::status("Default", std::format("Saved from {}", mcpp::home::spelling(selected->original)));
+        mcpp::ui::done(std::format("The home is {}", mcpp::home::spelling(selected->effective)),
+                       std::format("saved from {}", mcpp::home::spelling(selected->original)));
     } else if (force) {
         const auto selected = mcpp::home::selection();
         if (selected.redirected) {
-            mcpp::ui::status("Home", mcpp::home::spelling(selected.effective));
-            mcpp::diag::warning("doctor", "--force rebuilds this home's registry and caches; its locator and previous home data are retained");
+            mcpp::diag::warning("doctor", std::format("--force rebuilds the registry and the caches of {}; its locator and "
+                                                      "previous home data are retained", mcpp::home::spelling(selected.effective)));
         }
         // --force: delete registry (sandbox) + caches and re-bootstrap.
         // Preserves: bin/mcpp (self-contained mode), config.toml, log/.
-        mcpp::ui::info("Resetting", "mcpp sandbox (registry, caches)");
+        mcpp::ui::info("Resetting", "mcpp's registry and caches");
 
         // Resolve MCPP_HOME without running bootstrap (which may fail). The
         // shared resolver also covers self-contained installs — the local copy
@@ -2267,7 +2236,7 @@ int self_init(bool force, std::string_view target, std::string_view provider, st
     }
 
     // (Re-)run the full load_or_init, which does bootstrap.
-    mcpp::ui::info("Initializing", "mcpp sandbox");
+    mcpp::ui::info("Initializing", "mcpp's registry");
     auto cfg = mcpp::config::load_or_init();
     if (!cfg) {
         mcpp::ui::error(cfg.error().message);
@@ -2281,9 +2250,9 @@ int self_init(bool force, std::string_view target, std::string_view provider, st
                 return 1;
             }
         }
-        mcpp::ui::status("Provider", provider == decision::kXlings
-            ? std::format("the machine's xlings, home {}", mcpp::home::spelling(chosenHome))
-            : std::string("mcpp's own registry"));
+        mcpp::ui::done(provider == decision::kXlings
+            ? std::format("The provider is the machine's xlings, home {}", mcpp::home::spelling(chosenHome))
+            : std::string("The provider is mcpp's own registry"));
     }
 
     // Verify result.
@@ -2293,7 +2262,7 @@ int self_init(bool force, std::string_view target, std::string_view provider, st
         return 1;
     }
 
-    mcpp::ui::status("Ready", "sandbox initialized");
+    mcpp::ui::done(std::format("The home {} is ready", mcpp::home::spelling(cfg->mcppHome)));
     return 0;
 }
 
@@ -2311,28 +2280,33 @@ int store_dedupe(bool apply) {
         return 4;
     }
     if (cfg->upstreams.empty()) {
-        std::println("no upstream is configured ([xlings] upstream in config.toml); nothing to compare with");
+        mcpp::ui::concluded("No upstream is configured ([xlings] upstream in config.toml): there is nothing to compare with");
         return 0;
     }
     auto provider = mcpp::provider::open(mcpp::config::make_xlings_env(*cfg));
     const auto found = provider->duplicates();
     int failed = 0;
+    mcpplibs::cliui::Rows shared{.columns = {{}, {mcpplibs::cliui::Overflow::Wrap}}, .header = {"payload here", "the same of an upstream"}};
     for (const auto& d : found) {
         if (!apply) {
-            std::println("{}  =  {}", d.local.string(), d.upstream.string());
+            shared.rows.push_back({.cells = {{{d.local.string()}}, {{d.upstream.string(), mcpplibs::cliui::Role::Muted}}}});
             continue;
         }
         if (auto why = provider->link_to_upstream(d); why.empty())
-            std::println("linked {} -> {}", d.local.string(), d.upstream.string());
+            mcpp::ui::concluded(std::format("Linked {}", d.local.string()), std::format("to {}", d.upstream.string()));
         else {
             mcpp::ui::error(why);
             ++failed;
         }
     }
-    if (found.empty()) std::println("no payload here is also in an upstream");
-    else if (!apply)
-        std::println("{} payload(s) could be links to an upstream's; `mcpp self store dedupe --apply` makes them so",
-                     found.size());
+    if (found.empty()) {
+        mcpp::ui::concluded("No payload here is also in an upstream");
+    } else if (!apply) {
+        mcpplibs::cliui::show(shared, mcpplibs::cliui::screen::Kind::Rows);
+        mcpplibs::cliui::show(mcpplibs::cliui::Message{
+            .summary = std::format("{} payload(s) could be links to an upstream's", found.size()),
+            .next = {{"mcpp self store dedupe --apply", "makes them so"}}}, mcpplibs::cliui::screen::Kind::Message);
+    }
     return failed == 0 ? 0 : 1;
 }
 
@@ -2343,7 +2317,7 @@ int set_reused_mirror(const mcpp::config::GlobalConfig& cfg, mcpp::provider::Pro
     const auto home = mcpp::home::spelling(cfg.xlingsHome());
     const auto now  = provider.mirror();
     if (now == mirror) {
-        mcpp::ui::status("Configured", std::format("the mirror of the machine's xlings ({}) is {} already", home, now));
+        mcpp::ui::done(std::format("The mirror of the machine's xlings ({}) is {} already", home, now));
         return 0;
     }
     if (!confirmed && !(mcpp::ui::terminal::input_is_terminal()
@@ -2351,22 +2325,19 @@ int set_reused_mirror(const mcpp::config::GlobalConfig& cfg, mcpp::provider::Pro
         mcpp::build::refusal::record(mcpp::build::refusal::Code::ProviderNotOwned);
         mcpp::ui::error(std::format(
             "the mirror is the machine's xlings', whose home {} is this home's provider [provider-not-owned]\n"
-            "       Every program that uses that xlings sees the change. Confirm it: mcpp self config --mirror {} -y\n"
-            "       or set it there: xlings config --mirror {}", home, mirror, mirror));
+            "  Every program that uses that xlings sees the change.\n"
+            "  help: `mcpp self config --mirror {} -y` confirms it\n"
+            "  help: `xlings config --mirror {}` sets it there", home, mirror, mirror));
         return 2;
     }
     if (!confirmed) {
-        mcpp::ui::terminal::write(mcpp::ui::terminal::Stream::Err, std::format(
-            "      Mirror This home uses the machine's xlings, home {}\n"
-            "             {} -> {}, for every program that uses that xlings\n"
-            "      Change it? [y/N]: ", home, now.empty() ? "not stated" : now, mirror));
-        std::string answer;
-        std::getline(std::cin, answer);
-        while (!answer.empty() && (answer.back() == '\r' || answer.back() == ' ')) answer.pop_back();
-        answer = upper_ascii(std::move(answer));
-        if (answer != "Y" && answer != "YES") {
-            mcpp::ui::status("Unchanged", std::format("the mirror of the machine's xlings is {}",
-                                                      now.empty() ? "not stated" : now));
+        mcpplibs::cliui::show(mcpplibs::cliui::Message{
+            .summary = std::format("The mirror is the machine's xlings', whose home is {}\n"
+                                   "{} -> {}, for every program that uses that xlings",
+                                   home, now.empty() ? "not stated" : now, mirror)},
+            mcpplibs::cliui::screen::Kind::Message, mcpplibs::cliui::screen::Stream::Err);
+        if (!mcpplibs::cliui::confirm("Change it?", false).value_or(false)) {
+            mcpp::ui::done(std::format("Unchanged: the mirror of the machine's xlings is {}", now.empty() ? "not stated" : now));
             return 1;
         }
     }
@@ -2374,7 +2345,7 @@ int set_reused_mirror(const mcpp::config::GlobalConfig& cfg, mcpp::provider::Pro
         mcpp::ui::error(std::format("the machine's xlings ({}) did not take the mirror {}: {}", home, mirror, set.error()));
         return 1;
     }
-    mcpp::ui::status("Configured", std::format("the mirror of the machine's xlings ({}) = {}", home, mirror));
+    mcpp::ui::done(std::format("The mirror of the machine's xlings ({}) is {}", home, mirror));
     return 0;
 }
 
@@ -2400,8 +2371,7 @@ int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays,
                 mcpp::ui::error(w.error().message);
                 return 1;
             }
-            mcpp::ui::status("Configured", std::format("{}.{} = {}{}", section, key, *value,
-                                                       *value == 0 ? " (keep all)" : " days"));
+            mcpp::ui::done(std::format("{}.{} = {}{}", section, key, *value, *value == 0 ? " (keep all)" : " days"));
         }
         if (cacheMaxSize) {
             const auto bytes = mcpp::bmi_cache::parse_size(*cacheMaxSize);
@@ -2413,8 +2383,7 @@ int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays,
                 mcpp::ui::error(w.error().message);
                 return 1;
             }
-            mcpp::ui::status("Configured", std::format("cache.max_size = {}",
-                                                       *bytes ? mcpp::bmi_cache::human_bytes(*bytes) : "0 (no limit)"));
+            mcpp::ui::done(std::format("cache.max_size = {}", *bytes ? mcpp::bmi_cache::human_bytes(*bytes) : "0 (no limit)"));
         }
         if (updateNotice) {
             if (auto w = mcpp::config::write_config_value(*cfg, "notices", "update", *updateNotice ? "true" : "false");
@@ -2422,7 +2391,7 @@ int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays,
                 mcpp::ui::error(w.error().message);
                 return 1;
             }
-            mcpp::ui::status("Configured", std::format("notices.update = {}", *updateNotice));
+            mcpp::ui::done(std::format("notices.update = {}", *updateNotice));
         }
         if (mirror.empty()) return 0;
     }
@@ -2459,7 +2428,7 @@ int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays,
             mcpp::wire::emit({.kind = "mcpp.config", .effects = {}, .data = data});
             return 0;
         }
-        report_home(*cfg);
+        if (const auto facts = home_facts(*cfg); facts.size() > 1) mcpp::ui::facts(facts);
         mcpp::config::print_configuration(data);
         return 0;
     }
@@ -2475,12 +2444,12 @@ int self_config(std::string mirror, std::optional<std::int64_t> cacheUnusedDays,
         // installed yet is checked at its first initialization.
         const auto at = mcpp::provider::network::this_machine();
         mcpp::config::write_mirror_basis(cfg->xlingsHome(), mirror, mcpp::provider::network::basis(at));
-        (void)mcpp::config::report_network(*cfg, /*quiet=*/true, /*choose=*/true);
+        (void)mcpp::config::check_network(*cfg, /*choose=*/true);
     } else {
         mcpp::config::forget_mirror_basis(cfg->xlingsHome());
     }
-    mcpp::ui::status("Configured", std::format("xlings mirror = {}", mcpp::config::describe_mirror(
-                                                   cfg->xlingsHome(), mcpp::provider::open(env)->mirror())));
+    mcpp::ui::done(std::format("xlings mirror = {}", mcpp::config::describe_mirror(
+                                   cfg->xlingsHome(), mcpp::provider::open(env)->mirror())));
     return 0;
 }
 

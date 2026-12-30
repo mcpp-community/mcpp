@@ -53,6 +53,11 @@ enum class SourceKind {
     // and its object is linked unconditionally (module initializers can run
     // even when nothing references a symbol in it).
     ModuleInterface,
+    // An interface unit, or a partition an interface needs, of a prebuilt
+    // library, which holds the unit's object: compiled for the BMI its
+    // importers read, and never linked. A file has this role because a build
+    // program names it (`prebuilt-interface`), not by its extension.
+    PrebuiltInterface,
     // C++ translation unit that is not a module interface.
     Cxx,
     // C / Objective-C. Routed to the C compile rule; never scanned for imports
@@ -345,6 +350,7 @@ bool contains(std::span<const std::string_view> set, std::string_view ext) {
 std::string_view to_string(SourceKind k) {
     switch (k) {
         case SourceKind::ModuleInterface: return "module-interface";
+        case SourceKind::PrebuiltInterface: return "prebuilt-interface";
         case SourceKind::Cxx:             return "c++";
         case SourceKind::C:               return "c";
         case SourceKind::GasAsm:          return "gas";
@@ -487,7 +493,9 @@ bool needs_explicit_cxx_language(const std::filesystem::path& p) {
     return p.extension() == kBuildProgramExtension;
 }
 
-bool produces_bmi(SourceKind k) { return k == SourceKind::ModuleInterface; }
+bool produces_bmi(SourceKind k) {
+    return k == SourceKind::ModuleInterface || k == SourceKind::PrebuiltInterface;
+}
 
 bool links_unconditionally(SourceKind k) { return k == SourceKind::ModuleInterface; }
 
@@ -497,12 +505,11 @@ bool is_scan_exempt(SourceKind k) {
 }
 
 bool is_cxx_like(SourceKind k) {
-    return k == SourceKind::ModuleInterface || k == SourceKind::Cxx;
+    return produces_bmi(k) || k == SourceKind::Cxx;
 }
 
 bool affects_graph_shape(SourceKind k) {
-    return k == SourceKind::ModuleInterface || k == SourceKind::Cxx
-        || k == SourceKind::C              || k == SourceKind::Header;
+    return is_cxx_like(k) || k == SourceKind::C || k == SourceKind::Header;
 }
 
 std::vector<std::string> default_source_globs(const ExtensionTable& t) {

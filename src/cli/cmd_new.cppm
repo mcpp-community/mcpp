@@ -14,14 +14,11 @@ export int cmd_new(const mcpplibs::cmdline::ParsedArgs& parsed);
 
 module :private;
 
-import mcpplibs.mwrap.libc;
 import mcpp.scaffold;
 import mcpp.scaffold.create;
 import mcpp.scaffold.project_name;
 import mcpp.ui;
 import mcpp.diag;
-
-namespace libc = mcpplibs::mwrap::libc::macros;
 
 namespace mcpp::cli {
 
@@ -49,7 +46,7 @@ int cmd_new(const mcpplibs::cmdline::ParsedArgs& parsed) {
 
     std::string name = parsed.positional(0);
     if (name.empty()) {
-        std::println(libc::stderr(), "error: `mcpp new` requires a package name (e.g. `mcpp new hello`)");
+        mcpp::ui::error("a package is created under a name\n  help: `mcpp new hello` creates one called hello");
         return 2;
     }
 

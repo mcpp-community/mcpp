@@ -70,7 +70,8 @@ member_path_of(const mcpp::manifest::Manifest& ws,
 // `-p` that names no member (the refusal lists the members) or several (it
 // names every match), `--exclude` together with `-p`, `--exclude` without an
 // "all" form, an `--exclude` that names no member, and an `--exclude` that
-// removes every member.
+// removes every member. Outside a workspace, a `-p` that is not the package's
+// own name, and any `--exclude`.
 std::expected<MemberSelection, std::string>
 select_members(const mcpp::manifest::Manifest& ws,
                const std::filesystem::path& wsRoot,
@@ -210,10 +211,15 @@ select_members(const MemberRequest& req,
     // diagnostic; it is not a selection question.
     if (!m) return std::optional<MemberSelection>{};
 
+    const auto own = m->package;
     auto outside = [&]() -> std::expected<std::optional<MemberSelection>, std::string> {
         if (!req.excludes.empty())
             return std::unexpected(std::string(
                 "--exclude names members of a workspace, and this directory is not in one"));
+        for (auto const& p : req.packages)
+            if (!mcpp::project::names_package(own, *root, p))
+                return std::unexpected(std::format(
+                    "-p '{}' names no member: this directory is not in a workspace, and its package is '{}'", p, own.name));
         return std::optional<MemberSelection>{};
     };
 

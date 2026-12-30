@@ -115,8 +115,8 @@ On the same machine, whose only C++ compiler is the GCC 13 above.
 
 ```console
 $ mcpp new hello
-     Created bin package hello at ./hello (git repository, branch main)
-tip: cd hello && mcpp run
+✓  Created bin package hello in ./hello   git repository, branch main
+tip: `cd hello && mcpp run` builds and runs it
 ```
 
 Four files, and the manifest is five lines:
@@ -157,7 +157,7 @@ Built with import std + std::println on modular C++23.
 
 ```console
 $ mcpp self env
-default toolchain   = gcc@16.1.0
+   default toolchain  gcc@16.1.0
 ```
 
 mcpp installed GCC 16 and used it. Nothing on the host was modified, and a

@@ -39,7 +39,6 @@ export int cmd_pack(const mcpplibs::cmdline::ParsedArgs& parsed);
 
 module :private;
 
-import mcpplibs.mwrap.libc;
 import mcpp.build.advice;
 import mcpp.build.prepare;   // profile_override_from_flags
 import mcpp.build.progress;  // the build's report (build progress design 2026-09-29)
@@ -70,8 +69,6 @@ import mcpp.pack.compress;          // --compress
 import mcpp.toolchain.triple;       // which --target values are images' rows
 import mcpp.pack.distribution;      // --merge
 import mcpplibs.os.platform;
-
-namespace libc = mcpplibs::mwrap::libc::macros;
 
 namespace mcpp::cli {
 
@@ -321,8 +318,7 @@ int cmd_place_dlls(const mcpplibs::cmdline::ParsedArgs& parsed) {
     const std::filesystem::path stamp{parsed.option_or_empty("output").value()};
     const std::filesystem::path depfile{parsed.option_or_empty("depfile").value()};
     if (stamp.empty() || depfile.empty() || parsed.positional_count() < 1) {
-        std::println(libc::stderr(),
-            "error: place-dlls requires --output, --depfile and a program");
+        mcpp::ui::error("place-dlls requires --output, --depfile and a program");
         return 2;
     }
     const std::filesystem::path program{parsed.positional(0)};
@@ -380,7 +376,7 @@ int cmd_place_dlls(const mcpplibs::cmdline::ParsedArgs& parsed) {
     auto placed = mcpp::pack::place_runtime_dlls(program, dirs, placedBefore, placedByOthers,
                                                  crtRule);
     if (!placed) {
-        std::println(libc::stderr(), "error: {}", placed.error().message);
+        mcpp::ui::error(placed.error().message);
         return 1;
     }
     // What the placement has to say on success goes to the edge-advice
@@ -415,14 +411,14 @@ int cmd_place_dlls(const mcpplibs::cmdline::ParsedArgs& parsed) {
         for (auto const& src : placed->sources) d << " \\\n  " << dep_word(src);
         d << '\n';
         if (!d) {
-            std::println(libc::stderr(), "error: cannot write '{}'", depfile.string());
+            mcpp::ui::error(std::format("cannot write '{}'", depfile.string()));
             return 1;
         }
     }
     std::ofstream st(stamp, std::ios::trunc);
     for (auto const& n : placed->names) st << n << '\n';
     if (!st) {
-        std::println(libc::stderr(), "error: cannot write '{}'", stamp.string());
+        mcpp::ui::error(std::format("cannot write '{}'", stamp.string()));
         return 1;
     }
     return 0;

@@ -176,6 +176,8 @@ int main() {
 | `mcpp::define(s)` | `mcpp:cfg=` (i.e. `-D<s>`, or `/D<s>` for `cl.exe`: the spelling of the toolchain the target is built with, as for `link_lib` and `link_search`) |
 | `mcpp::generated(p)` | `mcpp:generated=` |
 | `mcpp::source(p)` | `mcpp:source=` |
+| `mcpp::prebuilt_interface(p)` *(protocol 24)* | `mcpp:prebuilt-interface=` — a module unit of a prebuilt library the program links; see below |
+| `mcpp::source_cxxflag(p, s)` *(protocol 24)* | `mcpp:source-cxxflag=<p>\t<s>` — one word of the C++ command of the source `p` alone: an entry of `[build] flags` for a path the program finds |
 | `mcpp::include_dir(d)` / `mcpp::include_dir_after(d)` | `mcpp:include-dir=` / `mcpp:include-dir-after=` |
 | `mcpp::rerun_if_changed(p)` / `mcpp::rerun_if_env_changed(v)` | the matching `rerun-*` directives |
 | `mcpp::rerun_if_changed_glob(pat)` *(2026.8.6.2+)* | `mcpp:rerun-if-changed-glob=` — re-run when the **set** of files matching `pat` changes (see below) |
@@ -193,7 +195,7 @@ int main() {
 | `mcpp::run_host(h)` *(protocol 17)* | `mcpp:run-host=` — `"same-arch"` or `"any"`; `runner.host` |
 | `mcpp::runner(tok)` *(2026.8.19.2+)* | `mcpp:runner=` — see below |
 | `mcpp::runner_spec` *(protocol 19)* | `mcpp:runner-spec=` — a runner as one statement, the table of data field for field; see below |
-| `mcpp::cps_package` *(protocol 22)* | `mcpp:cps-package=` — a package another build system installed, by its CPS description, applied as `include-dir`, `cflag`, `cxxflag`, `link-flag`, `runtime-search-dir` and `rerun-if-changed`; see below |
+| `mcpp::cps_package` *(protocol 22)* | `mcpp:cps-package=` — a package another build system installed, by its CPS description, applied as `include-dir`, `cflag`, `cxxflag`, `link-flag`, `runtime-search-dir`, `rerun-if-changed` and, for its modules, `prebuilt-interface`, `source` and `source-cxxflag`; see below |
 | `mcpp::place_products(dir)` *(protocol 23)* | `mcpp:place-products=` — one more directory of the project where this package's products are placed after each build that succeeded; see below |
 | `mcpp::xpkg_dir(ns, name)` / `mcpp::xpkg_dir(name)` *(2026.8.19+)* | the payload directory of a package declared in `[xlings.workspace]` — by this manifest, or by a dependency compiled into this build program *(2026.9.6.6+)*; `""` when it was not declared or is not installed (see below) |
 | `mcpp::xpkg_source(ns, name)` / `mcpp::xpkg_program(ns, name)` *(protocol 15)* | where that payload comes from — `payload`, `override`, `pending`, or `""` — and the program an override named |
@@ -391,7 +393,25 @@ changed description runs the program again. The prefix exists when the program
 runs. The search, the match, the configuration and the refusals
 (`cps-no-matching-package`, `cps-components-unstated`,
 `cps-component-not-found`, `cps-description-invalid`) are stated in
-[14 — The Common Package Specification](14-cps.md).
+[14 — The Common Package Specification](14-cps.md), with the modules of a
+package (2026.12.31.1+).
+
+### `prebuilt_interface` — the modules of a prebuilt library (2026.12.31.1+, protocol 24)
+
+```cpp
+mcpp::link_flag("/opt/geo/lib/libgeo.a");
+mcpp::prebuilt_interface("/opt/geo/modules/geo.cppm");
+mcpp::prebuilt_interface("/opt/geo/modules/shape.ixx");      // export module geo:shape;
+mcpp::source_cxxflag("/opt/geo/modules/geo.cppm", "-DGEO_DEPTH=3");
+```
+
+A library built elsewhere holds the objects of its interface units, and its
+consumers need the units compiled for the BMI alone. A unit named so is compiled
+with the package's flags, imported by its module name, and its object joins no
+image. The file declares a module, whatever its extension, and is there when the
+program ends. A unit whose object no library holds is a `source`. The interface
+such a library states by a CPS description is declared with `cps_package`, which
+emits these directives.
 : `toolchain_dir` / `sysroot_dir` (2026.8.19.4+)
 
 ```cpp

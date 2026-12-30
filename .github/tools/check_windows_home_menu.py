@@ -6,11 +6,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
 if os.name != 'nt':
     raise SystemExit('This check requires Windows')
+sys.stdout.reconfigure(encoding='utf-8')   # its own code page cannot spell the signs of a list
 
 kernel = c.WinDLL('kernel32', use_last_error=True)
 INVALID_HANDLE_VALUE = c.c_void_p(-1).value
@@ -85,7 +87,7 @@ def input_line(handle, value):
         record.type = 1
         record.event.key.down = True
         record.event.key.repeat = 1
-        record.event.key.key = 13 if char == '\r' else ord('Z') if char == '\x1a' else ord(char.upper())
+        record.event.key.key = 13 if char == '\r' else 27 if char == '\x1b' else ord('Z') if char == '\x1a' else ord(char.upper())
         record.event.key.char.UnicodeChar = char
         record.event.key.state = 8 if char == '\x1a' else 0  # LEFT_CTRL_PRESSED for EOF
         count = w.DWORD()
@@ -93,15 +95,27 @@ def input_line(handle, value):
             raise c.WinError(c.get_last_error())
         assert count.value == 1
 
-def check_layout(text):
+QUESTION = 'There is no mcpp home yet. Where is it to be?'
+
+def ready(text, numbered):
+    return '[1-2] (1)' in text if numbered else QUESTION in text and 'enter select' in text
+
+def check_layout(text, numbered):
+    """The question, the two homes in one column, the first of them with the cursor."""
     lines = text.splitlines()
-    choose = next(i for i, line in enumerate(lines) if 'Choose the mcpp home:' in line)
-    select = next(i for i, line in enumerate(lines) if 'Select [1/2, Enter=1]:' in line)
-    assert lines[choose].index('Choose') == lines[select].index('Select') == 6, text
-    assert not lines[choose + 1].strip(), text
-    assert '1) D:\\mcpp' in lines[choose + 2] and '[default]' in lines[choose + 2], text
-    assert '2) ' in lines[choose + 3], text
-    assert not lines[select - 1].strip(), text
+    first = next(i for i, line in enumerate(lines) if 'D:\\mcpp' in line)
+    # The console breaks a row of plain text that is longer than its window.
+    second = next(line for line in lines[first + 1:] if 'C:\\' in line)
+    assert lines[first].index('D:\\mcpp') == second.index('C:\\'), text
+    if numbered:
+        assert lines[first].split()[0] == '1' and second.split()[0] == '2', text
+        assert any(QUESTION in line and '[1-2] (1)' in line for line in lines[first + 2:]), text
+        return
+    # The console window has no font for the dots: the cursor is the ASCII one.
+    assert lines[first].split()[0] == '>' and '>' not in second, text
+    question = next(i for i, line in enumerate(lines) if QUESTION in line)
+    assert question == first - 2 and not lines[question + 1].strip(), text
+    assert lines[question].index('There') == lines[first].index('D:\\mcpp'), text
 
 source = Path(os.environ['MCPP']).resolve()
 with tempfile.TemporaryDirectory(prefix='mcpp-console-menu-') as temporary:
@@ -111,12 +125,18 @@ with tempfile.TemporaryDirectory(prefix='mcpp-console-menu-') as temporary:
     binary.parent.mkdir(parents=True)
     shutil.copy2(source, binary)
 
-    def run_case(name, choice):
+    # `numbered`: the list an agent gets, whose answer is typed; else the one the keys move in.
+    def run_case(name, choice, numbered=False):
         profile = root / name
         profile.mkdir()
         env = os.environ.copy()
         env.pop('MCPP_HOME', None)
         env.update(USERPROFILE=str(profile), HOME=str(profile), MCPP_OFFLINE='1')
+        for variable in ('AI_AGENT', 'CLAUDE_CODE_CHILD_SESSION', 'CODEX_SANDBOX_NETWORK_DISABLED', 'CURSOR_AGENT',
+                         'GEMINI_CLI', 'TERM', 'TERM_PROGRAM', 'WT_SESSION', 'ConEmuANSI', 'LC_ALL', 'LC_CTYPE', 'LANG'):
+            env.pop(variable, None)
+        if numbered:
+            env['AI_AGENT'] = 'menu-check'
         # A CI shell can leave its descendants ignoring Ctrl-C. Give this
         # native-console fixture an ordinary interactive launch context.
         if kernel.GetConsoleCP() == 0 and not kernel.AllocConsole():
@@ -145,12 +165,12 @@ with tempfile.TemporaryDirectory(prefix='mcpp-console-menu-') as temporary:
             output, stdin = opened('CONOUT$'), opened('CONIN$')
             while True:
                 text = screen(output)
-                if 'Select [1/2, Enter=1]:' in text:
+                if ready(text, numbered):
                     break
                 if proc.poll() is not None or time.monotonic() >= until:
                     raise AssertionError(text or 'No home menu appeared')
                 time.sleep(.02)
-            check_layout(text)
+            check_layout(text, numbered)
             if name == 'interrupt':
                 # The controller shares the child's console; only it ignores
                 # this broadcast. The child was spawned before the ignore flag.
@@ -164,13 +184,13 @@ with tempfile.TemporaryDirectory(prefix='mcpp-console-menu-') as temporary:
             code = proc.wait(timeout=20)
             text = screen(output)
             print(name, 'exit', code, '\n' + text, flush=True)
-            if name in ('invalid', 'eof', 'interrupt'):
-                if name == 'invalid':
-                    assert code == 2 and '--home' in text, text
-                elif name == 'eof':
-                    assert code == 1, (code, text)
-                else:
+            if name in ('unknown', 'leave', 'eof', 'interrupt'):
+                if name == 'interrupt':
                     assert code in (1, -1073741510, 3221225786), (code, text)
+                else:
+                    assert code == 1 and 'mcpp self init --home' in text, (code, text)
+                if name == 'unknown':  # asked again, not taken for another answer
+                    assert text.count('[1-2] (1)') == 2, text
                 assert not (profile / '.mcpp' / 'home.toml').exists()
                 assert not (profile / '.mcpp' / 'config.toml').exists()
             else:
@@ -179,7 +199,7 @@ with tempfile.TemporaryDirectory(prefix='mcpp-console-menu-') as temporary:
                                       env=env, cwd=root, capture_output=True, text=True,
                                       encoding='utf-8', timeout=10, check=True)
                 home = Path(json.loads(data.stdout)['data']['mcppHome'])
-                expected = Path('D:/mcpp') if name in ('drive', 'default') else profile / '.mcpp'
+                expected = profile / '.mcpp' if name in ('user', 'down') else Path('D:/mcpp')
                 assert os.path.samefile(home, expected), data.stdout
                 assert (expected / 'config.toml').is_file(), text
         finally:
@@ -201,11 +221,13 @@ with tempfile.TemporaryDirectory(prefix='mcpp-console-menu-') as temporary:
     marker = default / '.mcpp-console-fixture'
     marker.write_text('owned by this isolated CI test', encoding='utf-8')
     try:
-        run_case('invalid', '3')
-        run_case('eof', '\x1a')
+        run_case('unknown', '3\r\x1a', numbered=True)
+        run_case('eof', '\x1a', numbered=True)
+        run_case('user', '2', numbered=True)
+        run_case('leave', '\x1b')
         run_case('interrupt', '')
-        run_case('user', '2')
-        run_case('drive', '1')
+        run_case('down', 'j')
+        run_case('drive', '1', numbered=True)
         run_case('default', '')
         shutil.rmtree(default)  # this test exclusively reserved the directory
         target = root / 'junction-target'
