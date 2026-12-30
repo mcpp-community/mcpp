@@ -5694,10 +5694,15 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     const bool buildTimedOut = ran.timedOut;
     const bool reported = ran.reported;
     stage("ninja");
-    if (compilerRun) {
-        if (auto settled = compilerRun->finish(); !settled)
-            return std::unexpected(BuildError{settled.error(), plan.outputDir});
-    }
+    // A DEADLINE ENDS COMPILERS IN THE MIDDLE OF THEIR WORK, and one that was ended leaves no certificate: the run that
+    // is settled says so, and it is not why the build ended. Said as the reason, the deadline was reported as a compile
+    // that failed (macOS, by the moment at which the controller was ended).
+    std::string unsettled;
+    if (compilerRun)
+        if (auto settled = compilerRun->finish(); !settled) {
+            if (!buildTimedOut) return std::unexpected(BuildError{settled.error(), plan.outputDir});
+            unsettled = settled.error() + "\n";
+        }
     bool ok = (ninjaExit == 0) && !buildTimedOut;
     const auto bmiRun = mcpp::buildopt::keep::run_end(plan.outputDir);
     for (auto const& line : mcpp::buildopt::keep::summary(bmiRun))
@@ -5738,6 +5743,8 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
         std::string partial = !report ? out
             : reported || opts.verbose ? std::string{}
             : filter_ninja_output(out, command_prefixes(flags, plan));
+        if (!partial.empty() && !partial.ends_with('\n')) partial += '\n';
+        partial += unsettled;
         return std::unexpected(BuildError{
             std::format("build timed out after {}s", opts.buildTimeoutSecs),
             plan.outputDir / plan.graphFile, std::move(partial), /*timedOut=*/true});

@@ -49,7 +49,7 @@
 - `mcpp update <name>` says when `mcpp.lock` holds no such dependency, and `mcpp update` when there is no `mcpp.lock`.
   Both reported a success.
 - `mcpp clean --stale` in a project without `target/` has nothing to remove and exits 0; it was a usage error.
-- Packages are installed by libxlings 2026.12.29.2 (openxlings/xlings#824). Archives are extracted several at a time before
+- Packages are installed by libxlings 2026.12.30.1 (openxlings/xlings#824, #826). Archives are extracted several at a time before
   the registry is locked; the registry's state is a record for each release, where it was two files that grew with the
   home and were written whole for each package; and a dependency whose packaging alone changed is kept while its recipe
   allows it.
@@ -85,6 +85,8 @@
 - A file that the plan of another selection wrote is made again. The plans of a configuration keep a log each and write the
   same files, and ninja took a file for current by the log of the plan it ran: a workspace whose git dependency was at
   another revision for one build of a member went on with that revision (SPEC-011 §2).
+- `mcpp test --build-timeout` says that the time was up also where the compiler was ended in the middle of its work. The
+  account of that compiler's end was given as the reason, and the test was called one that does not compile.
 
 ## [2026.12.29.2] - 2026-12-29
 
