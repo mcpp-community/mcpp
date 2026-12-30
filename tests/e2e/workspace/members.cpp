@@ -101,6 +101,25 @@ E2E members{"members", s::home_fixture, [] {
         expect(fatal(s::contains_nocase(s::text(r), "nope"))) << "expected an error mentioning the unknown member 'nope': " << s::text(r);
     };
 
+    "dash p outside a workspace names the package itself"_test = [] {
+        // A package that is in no workspace: `-p` with its name, its qualified name, `.` or its
+        // directory builds it, and any other value is refused before anything is planned. The
+        // value was dropped without a word, so `-p typo` built the package and reported success.
+        s::project app({
+            {"mcpp.toml", "[package]\nnamespace = \"acme\"\nname = \"solo\"\nversion = \"0.1.0\"\n\n[targets.solo]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+            {"src/main.cpp", "int main() { return 0; }\n"},
+        });
+        auto r = app.mcpp({"build", "-p", "typo"});
+        expect(fatal(failed(r))) << "-p typo should have been refused: " << s::text(r);
+        expect(e2e::contains(s::text(r), "'typo'") && e2e::contains(s::text(r), "'solo'"))
+            << "the refusal names the value and the package: " << s::text(r);
+        expect(!app.exists("target")) << "a refused selection planned something";
+        for (const auto& own : {std::string("solo"), std::string("acme.solo"), std::string("."), app.dir().string()}) {
+            r = app.mcpp({"build", "-p", own});
+            expect(e2e::succeeded(r)) << "-p " << own << " names the package itself: " << s::text(r);
+        }
+    };
+
     "806 dash p resolves the package first"_test[s::gcc] = [] {
         // `-p` names a package first, then a directory: the package name, the last directory
         // component and the path each select a member, without a warning when nothing else could

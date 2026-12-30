@@ -404,7 +404,7 @@ jobs:
           grep -q "msvc@system"  <<<"$out"
 
           "$MCPP_SELF" toolchain list | tee tc-list.txt
-          grep -E '\*\s*msvc' tc-list.txt
+          grep -E '^▸ +msvc ' tc-list.txt   # the one in use
 
           "$MCPP_SELF" self doctor 2>&1 | tee doctor.txt || true
           grep -qi "msvc" doctor.txt

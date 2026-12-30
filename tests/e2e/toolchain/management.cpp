@@ -148,7 +148,7 @@ main = "src/main.cpp"
         expect(fatal(s::lacks(ninja, "/usr/bin/g++") && s::lacks(ninja, "/usr/local/bin/g++"))) << "FAIL: build.ninja referenced system path";
         r = s::mcpp({"self", "env"}, cwd, o);
         expect(fatal(e2e::succeeded(r))) << s::text(r);
-        expect(fatal(s::has_line(s::text(r), "^   default toolchain +gcc@16.1.0"))) << "FAIL: env missing default toolchain line";
+        expect(fatal(s::has_line(s::text(r), "^default toolchain   = gcc@16.1.0"))) << "FAIL: env missing default toolchain line";
         p.remove("target");
         r = tc({"remove", "gcc"});
         expect(fatal(e2e::exited(r, 2))) << "FAIL: remove without a version should exit 2 (got " << r.status << "): " << s::text(r);

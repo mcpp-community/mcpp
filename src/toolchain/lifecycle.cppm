@@ -950,7 +950,7 @@ int toolchain_list(const mcpp::config::GlobalConfig& cfg,
         return 0;
     }
     if (!targetRows.empty()) {
-        Rows table{.columns = {{}, {}, {Overflow::Wrap}}};
+        Rows table{.columns = {{}, {.rank = 1}, {Overflow::Wrap}}};
         std::string group;
         for (auto& r : targetRows) {
             // The platform package without its namespace, `name version`.

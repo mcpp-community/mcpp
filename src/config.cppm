@@ -1811,7 +1811,7 @@ void print_configuration(const nlohmann::json& d) {
     provider.push_back(p["archives"].empty() ? field("archives", "none", "[xlings] archives, MCPP_ARCHIVES")
                                              : field("archives", joined(p["archives"]), text(p["archivesFrom"])));
     provider.push_back(field("provider state", text(p["state"]), "the provider's own record; not shown"));
-    show(Fields{.groups = {std::move(own), std::move(indices), std::move(provider)}}, screen::Kind::Fields);
+    mcpp::ui::settings({.groups = {std::move(own), std::move(indices), std::move(provider)}});
 }
 
 bool ensure_project_index_dir(

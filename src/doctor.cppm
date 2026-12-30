@@ -251,7 +251,7 @@ int env_report() {
     }
     auto report = mcpp::config::env_fields(*cfg);
     report.groups.push_back(std::move(tools));
-    mcpplibs::cliui::show(report, mcpplibs::cliui::screen::Kind::Fields);
+    mcpp::ui::settings(report);
     return 0;
 }
 

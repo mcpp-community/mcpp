@@ -6,11 +6,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
 if os.name != 'nt':
     raise SystemExit('This check requires Windows')
+sys.stdout.reconfigure(encoding='utf-8')   # its own code page cannot spell the signs of a list
 
 kernel = c.WinDLL('kernel32', use_last_error=True)
 INVALID_HANDLE_VALUE = c.c_void_p(-1).value

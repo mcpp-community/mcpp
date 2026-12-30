@@ -9162,12 +9162,13 @@ export int clean_report() {
         return n;
     };
     using namespace mcpplibs::cliui;
-    constexpr Column kSize{.right = true};
+    // The columns a narrow window is without, the greatest rank first: a row is a configuration at any width.
+    constexpr auto size = [](int rank = 0) { return Column{.right = true, .rank = rank}; };
     // The configurations, each with the key that names its directory where the row has room for it; then what
     // each holds of the packages.
-    Rows table{.columns = {{}, kSize, kSize, kSize, kSize, kSize, {Overflow::Cut}},
+    Rows table{.columns = {{}, size(), size(1), size(2), size(3), size(4), {.overflow = Overflow::Cut, .rank = 5}},
                .header = {"in MiB", "total", "obj", "debug", "bmi", "bin", ""}};
-    Rows parts{.columns = {{}, kSize, kSize, kSize, {}}, .header = {"in MiB", "total", "obj", "bmi", ""}};
+    Rows parts{.columns = {{}, size(), size(1), size(2), {.rank = 3}}, .header = {"in MiB", "total", "obj", "bmi", ""}};
     const auto records = read_build_cache(*root);
     for (auto const& dir : mcpp::build::target_layout::configurations(target)) {
         const auto debug = split_debug(dir / "obj");

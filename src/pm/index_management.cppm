@@ -525,7 +525,7 @@ int index_status() {
         if (s < 172800) return std::format("{}h ago", s / 3600);
         return std::format("{}d ago", s / 86400);
     };
-    cliui::Rows table{.columns = {{}, {}, {}, {}, {}}, .header = {"index", "state", "refreshed", "revision", "path"}};
+    cliui::Rows table{.columns = {{}, {}, {}, {.rank = 1}, {.rank = 2}}, .header = {"index", "state", "refreshed", "revision", "path"}};
     auto add = [&](std::string_view label, const mcpp::provider::IndexStatus& st) {
         // The revision is the index's CONTENT identity (see index_revision):
         // it is what actually tells you whether two machines — or a CI cache

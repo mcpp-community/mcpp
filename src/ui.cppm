@@ -141,6 +141,11 @@ void found(std::string_view text);
 struct Fact { std::string label, value; };
 void facts(const std::vector<Fact>& facts);
 
+// Settings and where they are, on standard output: labels with their values on a terminal, and elsewhere
+// `label = value` from the first column, what qualifies the value in parentheses. Scripts read a home and a
+// toolchain from this form (SPEC-012 §3.1).
+void settings(const mcpplibs::cliui::Fields& block);
+
 // A report written whole, on standard output: a line that begins in the first column heads the
 // lines set in under it. On a terminal each such section stands apart and its lines keep the
 // columns they are given; elsewhere it is the text itself.
@@ -984,6 +989,22 @@ void facts(const std::vector<Fact>& facts) {
         group.push_back({.label = std::move(shown), .value = cliui::prose::read(value)});
     }
     cliui::show(block, cliui::screen::Kind::Fields, cliui::screen::Stream::Err);
+}
+
+void settings(const cliui::Fields& block) {
+    init();
+    if (in_blocks(kResult)) return cliui::show(block, cliui::screen::Kind::Fields);
+    constexpr std::size_t kLabel = 20;
+    std::string out;
+    for (const auto& group : block.groups | std::views::filter([](auto const& g) { return !g.empty(); })) {
+        if (!out.empty()) out += '\n';
+        for (const auto& field : group) {
+            const auto remark = cliui::prose::plain(field.remark);
+            out += std::format("{:<{}}{}{}{}\n", field.label, kLabel, field.label.empty() ? "  " : "= ",
+                               cliui::prose::plain(field.value), remark.empty() ? "" : std::format(" ({})", remark));
+        }
+    }
+    document(out);
 }
 
 void report(std::string_view text) {

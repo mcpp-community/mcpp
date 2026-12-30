@@ -793,7 +793,7 @@ int cache_list(bool asJson) {
         mcpp::ui::concluded("The build cache is empty");
         return 0;
     }
-    Rows table{.columns = {{}, {}, {.right = true}, {.right = true}, {Overflow::Wrap}},
+    Rows table{.columns = {{}, {.rank = 2}, {.right = true}, {.right = true, .rank = 1}, {Overflow::Wrap}},
                .header = {"key", "kind", "size", "last used", "package"}};
     std::uintmax_t total = 0;
     for (auto* set : {&stds, &entries}) {

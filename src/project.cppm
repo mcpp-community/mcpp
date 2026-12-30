@@ -306,6 +306,9 @@ resolve_member_dir(const mcpp::manifest::Manifest& rootManifest,
                    const std::filesystem::path& rootDir,
                    std::string_view package_filter);
 
+// Whether `-p <filter>` names this package itself: `.`, its name, its qualified name, or its directory.
+export bool names_package(const mcpp::manifest::Package& package, const std::filesystem::path& dir, std::string_view filter);
+
 // ─── Workspace plans (workspace design 2026-09-29 §15) ──────────────────────
 //
 // A command on a workspace selects members and plans them under one root: the
@@ -1101,6 +1104,14 @@ workspace_members(const mcpp::manifest::Manifest& rootManifest,
     return out;
 }
 
+bool names_package(const mcpp::manifest::Package& package, const std::filesystem::path& dir, std::string_view filter) {
+    if (package.name.empty() || filter.empty()) return false;
+    if (filter == "." || filter == package.name) return true;
+    if (!package.namespace_.empty() && filter == std::format("{}.{}", package.namespace_, package.name)) return true;
+    const std::filesystem::path stated{filter};
+    return stated.is_absolute() && mcpp::libs::path_identity::same(stated, dir);
+}
+
 std::expected<std::filesystem::path, std::string>
 resolve_member_dir(const mcpp::manifest::Manifest& rootManifest,
                    const std::filesystem::path& rootDir,
@@ -1109,12 +1120,7 @@ resolve_member_dir(const mcpp::manifest::Manifest& rootManifest,
     // "." and the rooted workspace's own package name select that package
     // (workspace design 2026-09-29 §7.1): it is a member of every command
     // that acts on the whole workspace, and `-p` names it like any other.
-    if (!rootManifest.package.name.empty()
-        && (package_filter == "." || package_filter == rootManifest.package.name
-            || (!rootManifest.package.namespace_.empty()
-                && package_filter == rootManifest.package.namespace_ + "."
-                                     + rootManifest.package.name)))
-        return rootDir;
+    if (names_package(rootManifest.package, rootDir, package_filter)) return rootDir;
     if (package_filter.empty()) {
         if (rootManifest.package.name.empty()) {
             return std::unexpected(std::string(
@@ -1129,7 +1135,6 @@ resolve_member_dir(const mcpp::manifest::Manifest& rootManifest,
     // member whose directory it reaches.
     if (const std::filesystem::path stated{package_filter}; stated.is_absolute()) {
         namespace identity = mcpp::libs::path_identity;
-        if (!rootManifest.package.name.empty() && identity::same(stated, rootDir)) return rootDir;
         for (auto const& m : members)
             if (identity::same(stated, m.dir)) return m.dir;
     }

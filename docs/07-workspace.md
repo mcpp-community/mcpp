@@ -485,6 +485,10 @@ because the option names a *package*:
 A value that is an absolute path names the member whose directory it reaches
 (2026.12.26.1+), whatever the command's directory within the workspace.
 
+Outside a workspace the option names the package itself: its name, its
+qualified name, `.` or its directory. Another value is refused
+(2026.12.30.1+).
+
 ```bash
 mcpp build -p server        # matches apps/server (by directory or package name)
 mcpp test -p core           # matches libs/core
