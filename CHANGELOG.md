@@ -6,7 +6,7 @@
 
 ## [Unreleased]
 
-## [2026.12.30.1] - 2026-12-30
+## [2026.12.31.1] - 2026-12-31
 
 ### Added
 
@@ -84,7 +84,8 @@
 - A line of a build exactly as wide as the window keeps its last character, which the clearing of the row's tail erased.
 - A file that the plan of another selection wrote is made again. The plans of a configuration keep a log each and write the
   same files, and ninja took a file for current by the log of the plan it ran: a workspace whose git dependency was at
-  another revision for one build of a member went on with that revision (SPEC-011 §2).
+  another revision for one build of a member went on with that revision. A shared library, which is placed by a link and
+  has the time of its source, is placed again too (SPEC-011 §2).
 - `mcpp test --build-timeout` says that the time was up also where the compiler was ended in the middle of its work. The
   account of that compiler's end was given as the reason, and the test was called one that does not compile.
 

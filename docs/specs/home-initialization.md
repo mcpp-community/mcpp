@@ -6,7 +6,7 @@
 | 标题 | home 的入口、实际目录、初始化阶段与网络边界 |
 | 状态 | 草案 v0.11 |
 | 最后修改 | 2026-12-30 |
-| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值、网络问题的提示与 `self config` 的内容 mcpp >= 2026.12.4.1；§5 查询的联网 mcpp >= 2026.12.6.1；§7 mcpp >= 2026.12.20.1；§5 复用的 xlings 的镜像 mcpp >= 2026.12.22.2；§5 依赖图的刷新 mcpp >= 2026.12.24.1；§5 第 5 条 mcpp >= 2026.12.29.1；§5 第 6 条 mcpp >= 2026.12.29.2；§4 选择的形式 mcpp >= 2026.12.30.1 |
+| 对应实现 | mcpp >= 2026.10.19.1；网络预算依赖提供者能力，逐条标注；§6 mcpp >= 2026.10.26.1、xlings >= 2026.10.26.1；§5 镜像的初值、网络问题的提示与 `self config` 的内容 mcpp >= 2026.12.4.1；§5 查询的联网 mcpp >= 2026.12.6.1；§7 mcpp >= 2026.12.20.1；§5 复用的 xlings 的镜像 mcpp >= 2026.12.22.2；§5 依赖图的刷新 mcpp >= 2026.12.24.1；§5 第 5 条 mcpp >= 2026.12.29.1；§5 第 6 条 mcpp >= 2026.12.29.2；§4 选择的形式 mcpp >= 2026.12.31.1 |
 | 相关设计文档 | `.agents/docs/2026-10-19-first-run-home-and-network-design.md`、`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md` §9.1、§10.3（D18）、`.agents/docs/2026-11-27-ecosystem-boundary-design.md` §3.13（D28 至 D31） |
 | 相关 issue | mcpp#822、mcpp#1127；openxlings/xlings#683、openxlings/xlings#707 |
 | 使用文档 | [25 — home、索引与存储](../zh/25-home-indices-and-store.md) |

@@ -800,7 +800,7 @@ step4b_replace_slot_version(PrepareState& state, WorklistItemCtx& ctx,
     return step4b_walk_slot(state, item, selfIdx, record_label(key, it->second), newRoot, std::nullopt);
 }
 
-// TWO DIFFERENT EXACT VERSIONS AMONG THREE OR MORE REQUESTS. Until 2026.12.30.1 an
+// TWO DIFFERENT EXACT VERSIONS AMONG THREE OR MORE REQUESTS. Until 2026.12.31.1 an
 // exact version that joined another request was read as a caret, so whether two
 // of them met as a conflict or as the newer one depended on the order of the
 // graph. An exact version is exact now in every order; a graph that was built by

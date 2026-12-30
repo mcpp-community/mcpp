@@ -448,7 +448,7 @@ shows its status line and finishes silently, as before.
 
 A command that builds -- `build`, `run`, `test`, `pack`, `publish`, `emit` and
 `fetch` -- narrates its work, as the next section describes. Every other command
-answers (2026.12.30.1+): what it did behind a mark, tables, labels with their
+answers (2026.12.31.1+): what it did behind a mark, tables, labels with their
 values, and a problem with the commands that follow from it. On a terminal:
 
 ```

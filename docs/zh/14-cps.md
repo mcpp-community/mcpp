@@ -57,7 +57,7 @@ mcpp 对一个包的描述是它的清单与 `mcpp-package.json`；依赖图中�
 | `compat_version` | 包兼容的最早版本：`<主>.0.0`，主版本为零时为 `0.<次>.0` |
 | `platform` | 该腿的三元组与 C++ 标准库，以 CPS 的词写出 |
 | 组件 | 以包名为名，即库与它的头文件；静态库为 `archive`，共享库为 `dylib`，PE 上导入库为 `link_location` |
-| 组件 `modules` | 包的模块 *（2026.12.30.1+）*；见下 |
+| 组件 `modules` | 包的模块 *（2026.12.31.1+）*；见下 |
 | `link_libraries` | 包的 `ldflags` 中的 `-l` 词 |
 | `link_languages` | 含 C++ 目标文件的归档为 `cpp` |
 | `requires` | 每个依赖，以其身份为名，带其要求所容许的最低版本；组件要求 `<依赖>:<名>`，静态库的 `private` 依赖为 `link_requires` |
@@ -83,7 +83,7 @@ pkg-config 没有描述模块的字段，因此只发布模块接口的包有 `.
 `usr/lib/cps/<identity>/`（`xim.pkgindex.sysroot` 的 `relocate_cps`、`declare_cps`），该环境中的 CMake 以环境的
 `usr/` 为前缀即可找到它。
 
-### 包的模块（2026.12.30.1+）
+### 包的模块（2026.12.31.1+）
 
 发布模块接口的包多一个组件 `modules`：
 
@@ -178,9 +178,9 @@ int main() {
 | C 或 C++ 的 `includes`、`definitions`、`compile_flags` | `cflag`、`cxxflag` |
 | `archive` 或 `dylib` 的库、`link_libraries`、`link_flags` | `link-flag`，库以其路径 |
 | `dylib` 所在的目录 | `runtime-search-dir` |
-| `cpp_module_metadata`：目标文件在包的库中的模块单元，即组件自己的库或它所要求的组件的库 | `prebuilt-interface` *（2026.12.30.1+）* |
-| `cpp_module_metadata`：包中没有库持有其目标文件的模块单元 | `source` *（2026.12.30.1+）* |
-| 模块单元的 `local-arguments`：`definitions`、`include-directories`、`system-include-directories` | `source-cxxflag`，只用于该单元 *（2026.12.30.1+）* |
+| `cpp_module_metadata`：目标文件在包的库中的模块单元，即组件自己的库或它所要求的组件的库 | `prebuilt-interface` *（2026.12.31.1+）* |
+| `cpp_module_metadata`：包中没有库持有其目标文件的模块单元 | `source` *（2026.12.31.1+）* |
+| 模块单元的 `local-arguments`：`definitions`、`include-directories`、`system-include-directories` | `source-cxxflag`，只用于该单元 *（2026.12.31.1+）* |
 | 读过的每个文件 | `rerun-if-changed` |
 
 编译的一面到达声明它的包，链接的一面到达其消费者的链接，`mcpp pack` 经运行时目录找到共享库，与手写同样的指令
@@ -200,7 +200,7 @@ int main() {
 **配置。** 声明的 `configuration`；否则 profile 的偏好（`dev`：`Debug`；`release`：`Release`、`RelWithDebInfo`、
 `MinSizeRel`）；否则包的 `configurations`；否则按名字的第一个。配置的列表接在组件的之后，它的位置取代组件的。
 
-**模块**（2026.12.30.1+）。声明它的包的源码按名字导入组件的模块；mcpp 打出的包兼有头文件与模块时，以
+**模块**（2026.12.31.1+）。声明它的包的源码按名字导入组件的模块；mcpp 打出的包兼有头文件与模块时，以
 `.component("modules")` 指名组件 `modules`。每个单元由本次构建的编译器以该包的选项编译一次，得到其导入者
 读取的 BMI；它的目标文件不进入任何映像，因为库中已有。依赖该包的包也能导入这些模块，其链接带有这个库。标准库模块的单元
 （`is-std-library`）被跳过：`std` 由工具链提供。

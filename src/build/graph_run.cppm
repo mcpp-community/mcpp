@@ -286,7 +286,8 @@ std::string without(std::string_view log, const std::set<std::string, std::less<
 // one's log before ninja reads it, and is made again.
 //
 // An entry's time is that of the file where the command wrote it, and that of the command's start where it left an equal
-// file alone: a file older than the entry is still this graph's.
+// file alone: a file older than the entry is still this graph's. A file placed by a link (mcpp.build.stage, a shared
+// library) is the exception: its time is its source's and says nothing of when it was placed, so it is placed again.
 void forget_rewritten(const Graph& graph) {
     const auto own = logs_of(graph);
     const auto logs = logs_beside(graph, own);
@@ -305,7 +306,9 @@ void forget_rewritten(const Graph& graph) {
     const auto compare = [&](const ninja::BuildLog::LogEntry& theirs) {
         const auto* ours = log.LookupByOutput(theirs.output);
         if (!ours || ours->command_hash == theirs.command_hash || ours->mtime >= theirs.mtime) return;
-        if (disk.Stat(theirs.output, &why) >= theirs.mtime) rewritten.insert(theirs.output);
+        std::error_code ec;
+        const auto names = std::filesystem::hard_link_count(graph.dir / theirs.output, ec);
+        if (disk.Stat(theirs.output, &why) >= theirs.mtime || (!ec && names > 1)) rewritten.insert(theirs.output);
     };
     for (const auto& [file, stated] : logs) {
         if (before.contains(stated)) continue;

@@ -331,10 +331,10 @@ imaging.submit();
 `version` 要求一个版本，`configuration` 覆盖 profile 的偏好。引擎在各前缀中找到 `<name>.cps`，以构建的平台核对它的
 平台，按组件的要求闭合组件，并在应用与记录任何指令之前，把它们所陈述的作为上表中的指令应用：程序的记录持有这些
 指令，描述改变时程序重新运行。程序运行时前缀已经存在。查找、匹配、配置与拒绝（`cps-no-matching-package`、
-`cps-components-unstated`、`cps-component-not-found`、`cps-description-invalid`）以及包的模块（2026.12.30.1+）见
+`cps-components-unstated`、`cps-component-not-found`、`cps-description-invalid`）以及包的模块（2026.12.31.1+）见
 [14 —— Common Package Specification](14-cps.md)。
 
-### `prebuilt_interface` —— 预编译库的模块（2026.12.30.1+，协议 24）
+### `prebuilt_interface` —— 预编译库的模块（2026.12.31.1+，协议 24）
 
 ```cpp
 mcpp::link_flag("/opt/geo/lib/libgeo.a");

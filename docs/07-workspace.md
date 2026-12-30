@@ -487,7 +487,7 @@ A value that is an absolute path names the member whose directory it reaches
 
 Outside a workspace the option names the package itself: its name, its
 qualified name, `.` or its directory. Another value is refused
-(2026.12.30.1+).
+(2026.12.31.1+).
 
 ```bash
 mcpp build -p server        # matches apps/server (by directory or package name)
@@ -566,7 +566,7 @@ the time of its **run**, and the final `slowest:` line ranks members by it.
 Members that do not plan together take more plans, and what the plans share is
 compiled for each. A member that cannot be planned fails with its own reason,
 and the others are planned without it. Where a refusal names no member, the
-group is halved until each part plans (2026.12.30.1+). The end of the run states
+group is halved until each part plans (2026.12.31.1+). The end of the run states
 the plans that were needed beyond one for each configuration, with the reason:
 
 ```
@@ -808,7 +808,7 @@ myproject/
   its programs load placed beside them. Two members with the same package
   name use `bin/<namespace>.<name>/`. A rooted workspace's own package keeps
   `bin/`; a member named like one of its programs or tests, which are files
-  there, uses `bin/<namespace>.<name>/` as well (2026.12.30.1+). Without a
+  there, uses `bin/<namespace>.<name>/` as well (2026.12.31.1+). Without a
   namespace that member cannot be planned beside the program, and is refused
   with the reason token `product-directory-collision`.
 - A shared library placed in several product directories is one file with

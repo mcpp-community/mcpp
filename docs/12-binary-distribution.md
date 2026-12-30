@@ -436,7 +436,7 @@ component named after the package (`archive` or `dylib`, with the import
 library as `link_location` on PE), `@prefix@/include`, the `-l` words as
 `link_libraries`, the dependencies as requirements on their own components,
 the leg's platform (`isa`, `kernel`, the C and C++ run-time vendors) and the
-tag as `x_mcpp_abi`. Since mcpp 2026.12.30.1 it names the package's module
+tag as `x_mcpp_abi`. Since mcpp 2026.12.31.1 it names the package's module
 units in `interface/<identity>.modules.json` under a component of their own,
 `modules`, and a package of modules alone has a `.cps`. CMake 4.3 and later finds
 it with `CMAKE_PREFIX_PATH=<package>/lib/<triple>`, and a program links

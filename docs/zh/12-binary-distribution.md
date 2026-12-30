@@ -348,7 +348,7 @@ x86_64-linux-gnu --target x86_64-openkal`）。向打开它的程序提供接口
 
 每条腿在其旁另有一份 CPS 描述 `lib/<triple>/cps/<identity>/<identity>.cps`，取自同一组事实：一个以包名为名的组件
 （`archive` 或 `dylib`，PE 上导入库为 `link_location`）、`@prefix@/include`、`-l` 词作 `link_libraries`、依赖作对其
-自身组件的要求、该腿的平台（`isa`、`kernel`、C 与 C++ 运行时的厂商）与以 `x_mcpp_abi` 写出的标签。自 mcpp 2026.12.30.1
+自身组件的要求、该腿的平台（`isa`、`kernel`、C 与 C++ 运行时的厂商）与以 `x_mcpp_abi` 写出的标签。自 mcpp 2026.12.31.1
 起，它在单独的组件 `modules` 之下以 `interface/<identity>.modules.json` 指出包的模块单元，只有模块的包也有 `.cps`。
 CMake 4.3 及以后以 `CMAKE_PREFIX_PATH=<包>/lib/<triple>` 找到它，程序为头文件链接 `<identity>::<name>`，为模块链接
 `<identity>::modules`；两个方向见

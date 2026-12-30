@@ -122,4 +122,4 @@ cmake --build build
 `consume-c` includes the C header and links `mathkit::mathkit`;
 `consume-modules` imports `mathkit` and links `mathkit::modules`, the component
 that names the package's module units, `interface/mathkit.modules.json`
-(mcpp 2026.12.30.1+). See [docs/14](../../docs/14-cps.md).
+(mcpp 2026.12.31.1+). See [docs/14](../../docs/14-cps.md).

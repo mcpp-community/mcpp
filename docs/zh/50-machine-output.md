@@ -729,7 +729,7 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `lock-unavailable` | 系统无法为 mcpp 需要的文件加锁：权限、只读或不支持锁的文件系统、描述符耗尽；等待不会结束 *(2026.12.4.1+)* |
 | `vcs-unavailable` | `mcpp new` 被要求建立仓库而 git 无法运行 *(2026.12.4.1+)* |
 | `test-output-collision` | 同一个包的测试程序与可执行目标写同一个文件；消息写出应改名的测试文件或目录 *(2026.12.4.1+)* |
-| `product-directory-collision` | 工作空间自己的包的程序或测试是文件 `bin/<name>`，而一个没有命名空间的被选中成员的产物在同名目录中 *(2026.12.30.1+)* |
+| `product-directory-collision` | 工作空间自己的包的程序或测试是文件 `bin/<name>`，而一个没有命名空间的被选中成员的产物在同名目录中 *(2026.12.31.1+)* |
 | `toolchain-has-no-archiver` | 以路径点名的工具链在树中与 PATH 上都没有归档器 *(2026.12.4.1+)* |
 | `compiler-without-modules` | 有单元声明或导入模块，而编译器没有 C++ 模块（GCC 14 之前，或拒绝模块单元的树的驱动） *(2026.12.4.1+)* |
 | `not-a-package-of-mcpp-pack` | `mcpp emit xpkg --package` 收到的归档不是 `mcpp pack` 写出的 *(2026.12.4.1+)* |

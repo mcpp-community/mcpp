@@ -44,6 +44,10 @@ struct Graph {
 // Commands of the system's interpreter, as text of a rule.
 constexpr bool kWindows = mcpplibs::os::is_windows;
 constexpr std::string_view kCopy  = kWindows ? "cmd /c copy /y $in $out" : "cp $in $out";
+// Writes the file anew: `copy` of Windows gives it the time of its source, which no compiler does.
+constexpr std::string_view kWrite = kWindows ? "cmd /c type $in > $out" : "cat $in > $out";
+// Places the file as another name of its source, whose time it then has (mcpp.build.stage, a shared library).
+constexpr std::string_view kLink  = kWindows ? "cmd /c (if exist $out del $out) & mklink /H $out $in > nul" : "ln -f $in $out";
 // Leaves a file that is there as it is.
 constexpr std::string_view kKeep  = kWindows ? "cmd /c if not exist $out echo kept> $out" : "test -e $out || echo kept > $out";
 constexpr std::string_view kFail  = kWindows ? "cmd /c echo no such luck& exit 3" : "echo no such luck; exit 3";
@@ -169,17 +173,22 @@ UTest what_a_command_read_is_asked_of_the_log{"GraphRun/WhatACommandReadIsAskedO
     expect(graph_run::up_to_date(g.of(), {}));
 }};
 
-// Two plans of one configuration: a graph and logs each, and one file both write.
-UTest what_another_graph_wrote_is_made_again{"GraphRun/WhatAnotherGraphWroteIsMadeAgain", [] {
-    Graph g("");
-    for (const std::string_view plan : {"a", "b"}) {
-        fs::create_directories(g.dir / "plans" / plan);
-        g.write(std::format("{}.txt", plan), plan);
-        g.write(std::format("plans/{}/build.ninja", plan),
-                std::format("builddir = plans/{0}\nrule copy\n  command = {1}\nrule keep\n  command = {2}\n  restat = 1\n"
-                            "build out.txt: copy {0}.txt\nbuild same.txt: keep {0}.txt\n", plan, kCopy, kKeep));
+// Two plans of one configuration: a graph and logs each, and files both write. `out.txt` is made by `rule` from the
+// plan's own `<plan>.txt`; `same.txt` is left alone once it is there.
+struct TwoPlans {
+    Graph g{""};
+
+    explicit TwoPlans(std::string_view rule) {
+        for (const std::string_view plan : {"a", "b"}) {
+            fs::create_directories(g.dir / "plans" / plan);
+            g.write(std::format("{}.txt", plan), plan);
+            g.write(std::format("plans/{}/build.ninja", plan),
+                    std::format("builddir = plans/{0}\nrule make\n  command = {1}\n  restat = 1\nrule keep\n  command = {2}\n"
+                                "  restat = 1\nbuild out.txt: make {0}.txt\nbuild same.txt: keep {0}.txt\n", plan, rule, kKeep));
+        }
     }
-    const auto run = [&](std::string_view plan) {
+    // Runs the plan, whose own text the file then holds; the steps it took.
+    std::size_t run(std::string_view plan) {
         const auto r = g.run({}, std::format("plans/{}/build.ninja", plan));
         expect(eq(r.exit_code, 0)) << g.lines;
         std::ifstream in(g.dir / "out.txt");
@@ -187,17 +196,31 @@ UTest what_another_graph_wrote_is_made_again{"GraphRun/WhatAnotherGraphWroteIsMa
         std::getline(in, text);
         expect(eq(text, std::string(plan))) << g.lines;
         return g.steps;
-    };
-    expect(eq(run("a"), 2uz));
-    expect(eq(run("a"), 0uz));
-    expect(eq(run("b"), 2uz));
+    }
+};
+
+UTest what_another_graph_wrote_is_made_again{"GraphRun/WhatAnotherGraphWroteIsMadeAgain", [] {
+    TwoPlans plans(kWrite);
+    expect(eq(plans.run("a"), 2uz));
+    expect(eq(plans.run("a"), 0uz));
+    expect(eq(plans.run("b"), 2uz));
     // Only the file the other one wrote: `same.txt` was left alone by it.
-    expect(eq(run("a"), 1uz)) << g.lines;
-    expect(eq(run("a"), 0uz)) << g.lines;
-    expect(eq(run("b"), 1uz)) << g.lines;
+    expect(eq(plans.run("a"), 1uz)) << plans.g.lines;
+    expect(eq(plans.run("a"), 0uz)) << plans.g.lines;
+    expect(eq(plans.run("b"), 1uz)) << plans.g.lines;
     // Asked without running, the answer is the same.
-    auto a = g.of();
+    auto a = plans.g.of();
     a.file = "plans/a/build.ninja";
     expect(!graph_run::up_to_date(a, {}));
     expect(graph_run::up_to_date(a, {"same.txt"}));
+}};
+
+// The time of a file placed by a link is its source's, older than any step that placed it.
+UTest what_another_graph_linked_is_linked_again{"GraphRun/WhatAnotherGraphLinkedIsLinkedAgain", [] {
+    TwoPlans plans(kLink);
+    expect(eq(plans.run("a"), 2uz));
+    expect(eq(plans.run("b"), 2uz));
+    expect(eq(plans.run("a"), 1uz)) << plans.g.lines;
+    expect(eq(plans.run("a"), 0uz)) << plans.g.lines;
+    expect(eq(plans.run("b"), 1uz)) << plans.g.lines;
 }};

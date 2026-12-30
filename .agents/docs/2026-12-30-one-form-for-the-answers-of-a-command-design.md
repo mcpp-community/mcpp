@@ -4,7 +4,7 @@ status: landed
 ---
 # 不构建的命令以一种形式作答
 
-**日期：** 2026-12-30 · **状态：** 已实现（mcpp 2026.12.30.1、xlings 2026.12.29.2、mcpplibs.cliui）
+**日期：** 2026-12-30 · **状态：** 已实现（mcpp 2026.12.31.1、xlings 2026.12.29.2、mcpplibs.cliui）
 
 规范：[SPEC-012](../../docs/specs/human-output.md) §1.1、§3.1。使用文档：[docs/09](../../docs/zh/09-commands-by-scenario.md)「命令如何作答」。
 

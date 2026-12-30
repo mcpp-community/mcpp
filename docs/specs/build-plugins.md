@@ -7,7 +7,7 @@
 | 状态 | 草案 v0.22 |
 | 版本 | 0.22 |
 | 最后修改 | 2026-12-30 |
-| 对应实现 | 逐条标注。未注明版本的「已实现」条款对应 mcpp >= 2026.9.26.1;注明 mcpp#702 的条款对应 mcpp >= 2026.9.26.2;注明 mcpp#707、#708、#709、#711 的条款对应 mcpp >= 2026.9.27.1;注明 mcpp#723 的条款对应 mcpp >= 2026.9.28.1;注明 mcpp 2026.9.28.2 的条款对应该版本;§9 与注明 mcpp#734 的条款对应 mcpp >= 2026.9.28.3;注明 mcpp#778 的条款对应 mcpp >= 2026.10.10.1;§10 对应 mcpp >= 2026.10.11.1;R9.10 与协议 17 对应 mcpp >= 2026.10.27.1;§3.1 与协议 18 对应 mcpp >= 2026.11.5.1;协议 19 对应 mcpp >= 2026.11.16.1;协议 20 与 R3.16、R3.17、R6.7、R10.7 对应 mcpp >= 2026.11.19.1;协议 21 与 R10.8–R10.10 对应 mcpp >= 2026.11.21.1;协议 22 与 R2.5 对应 mcpp >= 2026.12.4.1;R3.18 对应 mcpp >= 2026.12.22.1;R2.1 的拼写对应 mcpp >= 2026.12.27.3;协议 23、R2.6 与 R9.11 对应 mcpp >= 2026.12.29.1;协议 24 与 R2.7 对应 mcpp >= 2026.12.30.1 |
+| 对应实现 | 逐条标注。未注明版本的「已实现」条款对应 mcpp >= 2026.9.26.1;注明 mcpp#702 的条款对应 mcpp >= 2026.9.26.2;注明 mcpp#707、#708、#709、#711 的条款对应 mcpp >= 2026.9.27.1;注明 mcpp#723 的条款对应 mcpp >= 2026.9.28.1;注明 mcpp 2026.9.28.2 的条款对应该版本;§9 与注明 mcpp#734 的条款对应 mcpp >= 2026.9.28.3;注明 mcpp#778 的条款对应 mcpp >= 2026.10.10.1;§10 对应 mcpp >= 2026.10.11.1;R9.10 与协议 17 对应 mcpp >= 2026.10.27.1;§3.1 与协议 18 对应 mcpp >= 2026.11.5.1;协议 19 对应 mcpp >= 2026.11.16.1;协议 20 与 R3.16、R3.17、R6.7、R10.7 对应 mcpp >= 2026.11.19.1;协议 21 与 R10.8–R10.10 对应 mcpp >= 2026.11.21.1;协议 22 与 R2.5 对应 mcpp >= 2026.12.4.1;R3.18 对应 mcpp >= 2026.12.22.1;R2.1 的拼写对应 mcpp >= 2026.12.27.3;协议 23、R2.6 与 R9.11 对应 mcpp >= 2026.12.29.1;协议 24 与 R2.7 对应 mcpp >= 2026.12.31.1 |
 | 相关设计文档 | `.agents/docs/2026-09-26-compile-database-and-issue-699-design.md`(§5)、`.agents/docs/2026-09-28-ecosystem-design-and-optimisation-plan.md`(WS1、WS3)、`.agents/docs/2026-09-28-build-cost-foreign-toolsets-and-library-surface-design.md`(§3、§4)、`.agents/docs/2026-10-10-one-source-one-meaning-design.md`(§4)、`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`、`.agents/docs/2026-12-28-build-directories-plugins-first-and-contribution-design.md`(§2、§3)、`.agents/docs/2026-12-30-modules-through-cps-design.md` |
 | 相关 issue | mcpp#699、mcpp#701、mcpp#702、mcpp#703、mcpp#707、mcpp#708、mcpp#709、mcpp#711、mcpp#734、mcpp#755、mcpp#778、mcpp#797、mcpp#852、mcpp#991、mcpp#1114 |
 | 使用文档 | [docs/30 - build.mcpp](../30-build-mcpp.md)、[docs/31 - 编写规则包](../31-authoring-a-rule-package.md) |
@@ -111,7 +111,7 @@
   闭合,属性取 profile 所偏好的配置;结果**必须**以本表中前述各行的指令应用(`include-dir`、`cflag`、`cxxflag`、
   `link-flag`、`runtime-search-dir`、`rerun-if-changed`;组件的模块清单 `cpp_module_metadata` 中的单元,目标文件在
   包的库(组件自己的,或它所要求的本包组件的)中时为 `prebuilt-interface`,否则为 `source`,其 `local-arguments` 为
-  `source-cxxflag`,标准库的单元跳过,mcpp >= 2026.12.30.1),程序的记录持有这些指令而不持有声明。读取的结果不是依赖图
+  `source-cxxflag`,标准库的单元跳过,mcpp >= 2026.12.31.1),程序的记录持有这些指令而不持有声明。读取的结果不是依赖图
   的节点。无法回答的声明被拒绝,原因码为 `cps-no-matching-package`、`cps-components-unstated`、
   `cps-component-not-found`、`cps-description-invalid`(docs/14)。工具链阶段与平台阶段**禁止**这条声明。
   (**已实现**,mcpp >= 2026.12.4.1)
@@ -126,7 +126,7 @@
   它的目标文件**禁止**进入任何映像,因为库持有它。文件**必须**在程序结束时存在并声明一个模块(接口单元或分区),扩展名不限;
   没有库持有其目标文件的单元**必须**用 `source`。该单元不属于声明包的公共模块(SPEC-008),也不受模块命名规则约束;
   `mcpp pack` **必须**拒绝发布的接口导入它的库,因为包的使用方没有提供该模块的单元。缓存键**必须**包含该文件的内容。
-  (**已实现**,mcpp >= 2026.12.30.1)
+  (**已实现**,mcpp >= 2026.12.31.1)
 
 ## 3. 施工:action
 
@@ -342,7 +342,7 @@
   | 21 | 2026.11.21.1 | 类型化读取者按弃用的读法回答时陈述 `mcpp:deprecated=<id>\t<问题>\t<拼写>`(R10.10) |
   | 22 | 2026.12.4.1 | 以 CPS 描述声明的包:`cps_package`(`mcpp:cps-package=`,一个 JSON 载荷,R2.5) |
   | 23 | 2026.12.29.1 | 产物另外放置的目录:`place_products`(`mcpp:place-products=`,R2.6) |
-  | 24 | 2026.12.30.1 | 预编译库的模块单元:`prebuilt_interface`(`mcpp:prebuilt-interface=`,R2.7);一个源文件自己的编译选项:`source_cxxflag`(`mcpp:source-cxxflag=<路径>\t<词>`) |
+  | 24 | 2026.12.31.1 | 预编译库的模块单元:`prebuilt_interface`(`mcpp:prebuilt-interface=`,R2.7);一个源文件自己的编译选项:`source_cxxflag`(`mcpp:source-cxxflag=<路径>\t<词>`) |
 
 - **R9.3** 构建信息以事实陈述解析出的工具链,不针对任何外部构建系统:`tool(role)`(这一行的
   工具)、`abi_tool(role)`(目标 ABI 的原生工具,MSVC ABI 上为工具集的 `cl`、`link`、`lib`、
@@ -469,4 +469,4 @@
 | 0.18 | 2026-12-21 | 随 mcpp 2026.12.22.1(设计 2026-12-21 D10,mcpp#1114):新增 R3.18,`${mcpp.self}` 是启动引擎的词,映像形态为运行器与映像两个词。 |
 | 0.21 | 2026-12-28 | 随 mcpp 2026.12.29.1(设计 2026-12-28 §2、§3,mcpp#1156、#1163):§0 插件优先;R2.1 的表与 R9.2 的协议表增加协议 23,新增 R2.6 `place_products`;新增 R9.11,不处理源文件的 `rule_module` 以 `apply()` 调用;R9.6 的保留段增加 `layout`。 |
 | 0.19 | 2026-12-26 | 随 mcpp 2026.12.26.1(设计 2026-12-25 M128):R10.7 补充:目标持有的包在一个构建程序中的依赖取该程序解析得到的版本。 |
-| 0.22 | 2026-12-30 | 随 mcpp 2026.12.30.1(设计 2026-12-30):R2.1 的表与 R9.2 的协议表增加协议 24(`prebuilt_interface`、`source_cxxflag`);新增 R2.7 预编译库的模块单元;R2.5 读取组件的模块清单。 |
+| 0.22 | 2026-12-30 | 随 mcpp 2026.12.31.1(设计 2026-12-30):R2.1 的表与 R9.2 的协议表增加协议 24(`prebuilt_interface`、`source_cxxflag`);新增 R2.7 预编译库的模块单元;R2.5 读取组件的模块清单。 |

@@ -820,7 +820,7 @@ a program classifying the outcome reads `reason`:
 | `lock-unavailable` | the system cannot lock a file mcpp needs: permissions, a read-only or lockless file system, no descriptor left; waiting would not end *(2026.12.4.1+)* |
 | `vcs-unavailable` | `mcpp new` was asked for a repository and git cannot run *(2026.12.4.1+)* |
 | `test-output-collision` | a test program and an executable target of one package write one file; the message names the test's file or directory to rename *(2026.12.4.1+)* |
-| `product-directory-collision` | a program or a test of the workspace's own package is the file `bin/<name>`, and a selected member without a namespace has its products in the directory of that name *(2026.12.30.1+)* |
+| `product-directory-collision` | a program or a test of the workspace's own package is the file `bin/<name>`, and a selected member without a namespace has its products in the directory of that name *(2026.12.31.1+)* |
 | `toolchain-has-no-archiver` | a toolchain named by path has no archiver, in its tree or on PATH *(2026.12.4.1+)* |
 | `compiler-without-modules` | a unit declares or imports a module, and the compiler has no C++ modules (GCC before 14, or a tree's driver that refused a module unit) *(2026.12.4.1+)* |
 | `not-a-package-of-mcpp-pack` | `mcpp emit xpkg --package` was given an archive that `mcpp pack` did not write *(2026.12.4.1+)* |

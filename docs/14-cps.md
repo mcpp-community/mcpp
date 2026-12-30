@@ -65,7 +65,7 @@ Each leg of a library package carries
 | `compat_version` | the oldest version the package is compatible with: `<major>.0.0`, or `0.<minor>.0` below 1 |
 | `platform` | the leg's triple and C++ standard library, in CPS's words |
 | the component | named after the package, the library with its headers; `archive` for a static library, `dylib` for a shared one, with the import library as `link_location` on PE |
-| the component `modules` | the package's modules *(2026.12.30.1+)*; see below |
+| the component `modules` | the package's modules *(2026.12.31.1+)*; see below |
 | `link_libraries` | the `-l` words of the package's `ldflags` |
 | `link_languages` | `cpp` for an archive that holds C++ objects |
 | `requires` | each dependency, by its identity, with the lowest version its requirement admits; a component requires `<dependency>:<name>`, and a `private` dependency of a static library is a `link_requires` |
@@ -97,7 +97,7 @@ package's absolute `prefix` and places it into the environment's
 `xim.pkgindex.sysroot`), so CMake in that environment finds it with the
 environment's `usr/` as a prefix.
 
-### The modules of a package (2026.12.30.1+)
+### The modules of a package (2026.12.31.1+)
 
 A package that publishes a module interface has one more component, `modules`:
 
@@ -202,9 +202,9 @@ these directives, which the program's record then holds:
 | `includes` for C or C++, `definitions`, `compile_flags` | `cflag`, `cxxflag` |
 | an `archive`'s or a `dylib`'s library, `link_libraries`, `link_flags` | `link-flag`, a library by its path |
 | the directory of a `dylib` | `runtime-search-dir` |
-| `cpp_module_metadata`: a module unit whose object a library of the package holds, the component's own or that of a component it requires | `prebuilt-interface` *(2026.12.30.1+)* |
-| `cpp_module_metadata`: a module unit of a package that has no library for it | `source` *(2026.12.30.1+)* |
-| the `local-arguments` of a module unit: `definitions`, `include-directories`, `system-include-directories` | `source-cxxflag`, for that unit alone *(2026.12.30.1+)* |
+| `cpp_module_metadata`: a module unit whose object a library of the package holds, the component's own or that of a component it requires | `prebuilt-interface` *(2026.12.31.1+)* |
+| `cpp_module_metadata`: a module unit of a package that has no library for it | `source` *(2026.12.31.1+)* |
+| the `local-arguments` of a module unit: `definitions`, `include-directories`, `system-include-directories` | `source-cxxflag`, for that unit alone *(2026.12.31.1+)* |
 | every file read | `rerun-if-changed` |
 
 The compile side reaches the declaring package, the link side its consumers'
@@ -234,7 +234,7 @@ preference (`dev`: `Debug`; `release`: `Release`, `RelWithDebInfo`,
 `MinSizeRel`); else the package's `configurations`; else the first by name.
 A configuration's lists follow the component's, and its locations replace them.
 
-**Modules** (2026.12.30.1+). The sources of the declaring package import the
+**Modules** (2026.12.31.1+). The sources of the declaring package import the
 modules of the components by name; of a package mcpp packed with headers and
 modules, the component `modules` is asked for:
 `.component("modules")`. Each unit is compiled once, by the build's

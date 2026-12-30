@@ -29,7 +29,7 @@
 // does: a consumer that compiles the interface for its BMI alone (CMake) links
 // it from there. One that links the object it compiled (mcpp) names it before
 // the archive, and a linker takes a member only for a name nothing before it
-// defines. Until 2026.12.30.1 the published units' objects were deleted from
+// defines. Until 2026.12.31.1 the published units' objects were deleted from
 // the archive, and whoever did not compile them met undefined references: a
 // function of the interface unit, a class's vtable, the module's initializer.
 //

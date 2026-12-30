@@ -394,9 +394,9 @@ runs. The search, the match, the configuration and the refusals
 (`cps-no-matching-package`, `cps-components-unstated`,
 `cps-component-not-found`, `cps-description-invalid`) are stated in
 [14 — The Common Package Specification](14-cps.md), with the modules of a
-package (2026.12.30.1+).
+package (2026.12.31.1+).
 
-### `prebuilt_interface` — the modules of a prebuilt library (2026.12.30.1+, protocol 24)
+### `prebuilt_interface` — the modules of a prebuilt library (2026.12.31.1+, protocol 24)
 
 ```cpp
 mcpp::link_flag("/opt/geo/lib/libgeo.a");
