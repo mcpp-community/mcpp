@@ -786,6 +786,10 @@ struct BuildPlan {
     std::vector<mcpp::manifest::RuntimeRequirement> runtimeRequirements;
     std::vector<mcpp::manifest::RuntimeArtifact>    runtimeArtifacts;
     mcpp::manifest::LinkIntent                      linkIntent;
+    // The names a link statement gives that this build answers without a file
+    // of their own (the C library's, and the graph's library targets): a
+    // direct link is given no word for one (SPEC-013 §9.2).
+    std::set<std::string>                           answeredLibraries;
     // The complete run-time search closure of the artifacts this plan will
     // produce, in loader order and tagged with where each directory came from
     // (`mcpp.runtime.search`).

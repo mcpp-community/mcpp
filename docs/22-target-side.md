@@ -847,6 +847,22 @@ list back when a link names one of the `link`-shaped entries, so
 `undefined reference to 'fork'` arrives with the sentence that says whether it
 is a defect or a limit of the environment this program was built for.
 
+**Names a C library contains (`[c-abi-link]`, releases after 2026.12.31.2).**
+A link that a platform drives with `ld.lld` has no library of a system, so a
+library stated by name is either answered by the C library, supplied by the
+graph, or refused (see [platforms](35-platforms.md)). Which names the C library
+contains is data: the engine's table states musl's (`c`, `m`, `rt`, `pthread`,
+`crypt`, `util`, `xnet`, `resolv`, `dl`), and the package that supplies the C
+library may add its own:
+
+```toml
+[c-abi-link]
+names = ["m", "pthread"]
+```
+
+Only a package whose `provides` lists `mcpp:c-abi=<name>` may write the table,
+and it is top-level for the reason below.
+
 **An engine that predates these keys, and why both tables are top-level.**
 An older mcpp ignores an unknown TOP-LEVEL table and refuses an unknown MEMBER
 of a table it knows --- the second is what keeps a misspelled `presents` from

@@ -2794,6 +2794,9 @@ struct Manifest {
     // manifest carrying a value here is one this engine has already confirmed
     // the right to state it.
     std::optional<mcpp::targetside::CAbiDecl>       cAbiDecl;
+    // [c-abi-link] names — the names this C library answers from itself
+    // (SPEC-013 §9.2): a link statement of one needs no library of its own.
+    std::vector<std::string>                        cAbiLinkNames;
     // [kernel-abi] — the interfaces a package PROVIDES or REQUIRES, named in
     // the vocabulary of the specification that owns the layer and never in
     // this engine's (design 2026-09-20 §5.5). Both lists are opaque strings

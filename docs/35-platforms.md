@@ -375,11 +375,17 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
 - **A direct link takes the dependencies' statements** (2026.12.26.1+). With
   `driver = "lld"`, a dependency's `[build] ldflags` (`-Wl,` written as the
   words it carries), `link_library_dirs` and `libraries` reach the `ld.lld`
-  line. No run-time search path is written. A name in `libraries` that no
-  directory of the build holds is a library of the system, which an artifact
-  linked so has none of. `m`, `pthread` and the other names its C library
-  answers are left out; any other is left out with a notice
-  (`build/library-not-at-hand`).
+  line. No run-time search path is written.
+- **A library stated by name has a source** (releases after 2026.12.31.2). An
+  artifact linked so has no library of a system. A name the graph's C library
+  contains (`m`, `pthread`, `dl`, `rt` and the others of musl, and the names a
+  C library's package states in `[c-abi-link]`) is answered and adds no word to
+  the link. Any other name is a file in a directory the build holds, one an
+  action of the build makes, or a library target of a package of the graph.
+  Otherwise the build is refused before the link (`library-not-at-hand`),
+  naming the package that stated it: depend on a package that provides it, or
+  state it only where a system has it
+  (`[target.'cfg(not(os = "openkal"))'.build]`).
 - **Images that packages carry** (2026.12.26.1+). A shared image that a
   dependency's link statement names, with the suffix of `shared`, is part of
   `{needed}`; with `driver = "lld"` it is also placed beside the programs.

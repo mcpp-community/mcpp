@@ -425,6 +425,7 @@ reason interface-not-provided
 reason layer-cycle
 reason layer-ordering
 reason layer-requirement
+reason library-not-at-hand
 reason lld-required-absent
 reason local-toolchain
 reason lock-unavailable

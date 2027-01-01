@@ -1906,6 +1906,7 @@ std::expected<void, std::string> step13_finish_platform(PrepareState& state, Bui
                 mcpp::ui::info("", std::format("{:<17} {}", label, value));
     }
     ctx.plan.platform = std::move(P);
+    if (auto r = check_named_libraries(state, ctx, linksSomething); !r) return r;
     // THE HOST GRAPH'S, when the build programs were built under it (§6.1).
     ctx.hostPlatform = state.hostPlatform;
     if (ctx.hostPlatform.active)

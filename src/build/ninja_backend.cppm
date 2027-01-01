@@ -1683,7 +1683,10 @@ std::string graph_link_library_advice(std::string_view output,
         if (!listed.empty()) listed += ", ";
         listed += "-l" + n;
     }
-    const bool allMusl = std::ranges::all_of(names, musl_answers);
+    const auto answeredByMusl = mcpp::toolchain::target::c_library_link_names("musl");
+    const bool allMusl = std::ranges::all_of(names, [&](const std::string& n) {
+        return std::ranges::contains(answeredByMusl, std::string_view(n));
+    });
     const bool muslOrUnknown = cAbiName.empty() || cAbiName == "musl";
 
     std::string out = std::format(

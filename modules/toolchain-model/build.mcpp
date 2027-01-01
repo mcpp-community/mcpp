@@ -33,6 +33,7 @@ constexpr std::string_view kKernelAbiKeys[] = { "header", "version", "packed", "
 constexpr std::string_view kPackedKeys[] = { "macro", "bits" };
 constexpr std::string_view kObjectFormats[] = { "elf", "mach-o", "pe", "wasm", "coff" };
 constexpr std::string_view kExecutesKeys[] = { "host", "arches" };
+constexpr std::string_view kCLibraryKeys[] = { "interface", "link-names" };
 constexpr std::string_view kPayloadKeys[] = {
     "name", "aliases", "family", "serves", "hosts", "frontend-dir", "frontends", "builds-for", "glibc-fixup", "family-version",
     "tools",
@@ -398,6 +399,14 @@ std::string default_entry(const toml::Table& t, Arrays& arrays) {
                        lit(of), lit(use), arrays.add(hosts), lit(when), lit(text(t, "target", where)), lit(floor));
 }
 
+std::string c_library_entry(const toml::Table& t, Arrays& arrays) {
+    known_keys(t, kCLibraryKeys, "[[c-library]]");
+    const auto interface = text(t, "interface", "[[c-library]]");
+    if (interface.empty()) throw Failure{"[[c-library]]: an entry without `interface`"};
+    return std::format("    {{ .interfaceName = {}, .linkNames = {} }},\n", lit(interface),
+                       arrays.add(words(t, "link-names", "[[c-library]] " + interface)));
+}
+
 const toml::Array& entries(const toml::Document& doc, std::string_view path) {
     static const toml::Array none;
     auto* v = doc.get(path);
@@ -410,7 +419,7 @@ std::string generate(const toml::Document& doc) {
     Arrays arrays;
     std::set<std::string> rowNames;
     std::set<std::string> systemNames, executesHosts;
-    std::string rows, providers, systems, executes, payloads, offers, defaults;
+    std::string rows, providers, systems, executes, payloads, offers, defaults, libraries;
     for (auto const& e : entries(doc, "platform.define")) {
         if (!e.is_table()) throw Failure{"[[platform.define]]: an entry that is not a table"};
         rows += row_entry(e.as_table(), arrays, rowNames);
@@ -435,6 +444,10 @@ std::string generate(const toml::Document& doc) {
         if (!e.is_table()) throw Failure{"[[toolchain.offer]]: an entry that is not a table"};
         offers += offer_entry(e.as_table(), arrays);
     }
+    for (auto const& e : entries(doc, "c-library")) {
+        if (!e.is_table()) throw Failure{"[[c-library]]: an entry that is not a table"};
+        libraries += c_library_entry(e.as_table(), arrays);
+    }
     for (auto const& e : entries(doc, "default")) {
         if (!e.is_table()) throw Failure{"[[default]]: an entry that is not a table"};
         defaults += default_entry(e.as_table(), arrays);
@@ -457,8 +470,9 @@ std::string generate(const toml::Document& doc) {
         "inline constexpr mcpp::toolchain::target::Payload kPayloads[] = {{\n{}}};\n\n"
         "inline constexpr mcpp::toolchain::target::Offer kOffers[] = {{\n{}}};\n\n"
         "inline constexpr mcpp::toolchain::target::Default kDefaults[] = {{\n{}}};\n\n"
+        "inline constexpr mcpp::toolchain::target::CLibrary kCLibraries[] = {{\n{}}};\n\n"
         "}} // namespace mcpp::toolchain::builtin\n",
-        arrays.decls, executes, rows, providers, systems, payloads, offers, defaults);
+        arrays.decls, executes, rows, providers, systems, payloads, offers, defaults, libraries);
 }
 
 } // namespace

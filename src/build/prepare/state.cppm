@@ -2020,6 +2020,10 @@ void step5_platform_toolchain(PrepareState& state);
 bool is_platform_plugin(const PrepareState& state, const std::filesystem::path& root);
 bool platform_plugin_runs(const PrepareState& state);
 void step13_platform_statement(PrepareState& state);
+// A library a link without a system's libraries names must have a source, or
+// the build is refused before it links (SPEC-013 §9.2, link_names.cpp).
+std::expected<void, std::string>
+check_named_libraries(PrepareState& state, BuildContext& ctx, bool linksSomething);
 // The platform's statement and the compile words it states for a unit of C++,
 // as they stand now (the std module's are asked for before step 13).
 mcpp::manifest::platform::Statement platform_statement(const PrepareState& state,

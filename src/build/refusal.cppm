@@ -211,6 +211,9 @@ enum class Code {
     // (or `[target.<selector>.tools]`) says which package builds it. Named
     // `image-tool-absent` in 2026.10.26.2, before ok images were a platform.
     PlatformToolAbsent,
+    // A library stated by name that a link without a system's libraries has no
+    // source of.
+    LibraryNotAtHand,
     // The package selected as the platform has no `[platform]` section.
     PlatformNotAPlatform,
     // The platform does not serve the target: the triple is not among its
@@ -381,6 +384,7 @@ constexpr std::string_view name(Code c) {
         case Code::TargetBase:           return "target-base";
         case Code::LtoExportDiscovery:   return "lto-export-discovery";
         case Code::PlatformToolAbsent:   return "platform-tool-absent";
+        case Code::LibraryNotAtHand:     return "library-not-at-hand";
         case Code::PlatformNotAPlatform: return "platform-not-a-platform";
         case Code::PlatformTargetUnserved:
                                          return "platform-target-unserved";

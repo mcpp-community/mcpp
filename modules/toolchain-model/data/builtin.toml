@@ -1200,3 +1200,10 @@ of    = "okrun"
 use   = "okrun@0.9.0"
 floor = "0.8.5"
 hosts = ["*"]
+
+# THE NAMES A C LIBRARY ANSWERS FROM ITSELF (SPEC-013 §9.2): a link statement of one is
+# satisfied by the C library of the build and adds no word. A C library package states
+# its own (`[c-abi-link] names`); these hold for the releases published before that key.
+[[c-library]]
+interface  = "musl"
+link-names = ["c", "m", "rt", "pthread", "crypt", "util", "xnet", "resolv", "dl"]

@@ -2230,6 +2230,28 @@ std::expected<Manifest, ManifestError> parse_document(const t::Document& documen
             return std::unexpected(error(origin, *why));
         m.cAbiDecl = decl;
     }
+    // [c-abi-link] — the names the C library answers from itself (SPEC-013
+    // §9.2). A top-level table for the reason [c-abi-absent] is one: an older
+    // mcpp ignores it.
+    if (auto* lt = doc->get("c-abi-link")) {
+        if (!providesCAbi)
+            return std::unexpected(error(origin,
+                "[c-abi-link] is declared, and [package] provides does not list "
+                "`mcpp:c-abi=<impl>`.\n"
+                "       Only the package that supplies the C library states which "
+                "names it answers. Add `mcpp:c-abi=<name>` to [package] provides, "
+                "or remove [c-abi-link]."));
+        if (!lt->is_table())
+            return std::unexpected(error(origin, "[c-abi-link] must be a table: names = [\"m\", ...]"));
+        for (auto& [key, _] : lt->as_table())
+            if (key != "names")
+                return std::unexpected(error(origin, std::format(
+                    "[c-abi-link] has no member '{}'; the member is: names", key)));
+        auto names = doc->get_string_array("c-abi-link.names");
+        if (!names)
+            return std::unexpected(error(origin, "[c-abi-link].names must be an array of names"));
+        m.cAbiLinkNames = std::move(*names);
+    }
     // [kernel-abi] — which interfaces of that layer a package provides or
     // requires (design 2026-09-20 §5.5). A TOP-LEVEL table for the same
     // reason `[c-abi]` is one.

@@ -19,6 +19,10 @@
 - Every level of a host graph under a platform uses that platform where it states its C library and C++ run-time in a
   prebuilt form (`sysroot`): the build programs of a build program's dependencies are images too, the platform package's
   program does not run in that graph, and neither the C library nor the run-time is built from sources (SPEC-013 §4.2).
+- Under a platform that links with `ld.lld`, a library stated by name has a source or the build is refused before the
+  link, naming the package that stated it (`library-not-at-hand`); the notice `build/library-not-at-hand` is removed.
+  The names the C library contains (`m`, `pthread`, `dl`, `rt`, ...) are answered, as data of the engine's C library
+  table and of the C library package's `[c-abi-link] names` (SPEC-013 §9.2, SPEC-002 §3.13).
 
 ## [2026.12.31.2] - 2027-01-01
 
