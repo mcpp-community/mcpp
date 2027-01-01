@@ -834,7 +834,7 @@ static std::expected<void, std::string> planned_row_served(PrepareState& state, 
         row, shown, row));
 }
 
-// THE PLATFORM OF THIS MACHINE'S OWN ROW WHERE THE SYSTEM STARTS IMAGES ITSELF (SPEC-013 §6.1): what the host graph is
+// THE PLATFORM OF THIS MACHINE'S OWN ROW WHERE THE SYSTEM STARTS IMAGES ITSELF (SPEC-013 §4.1): what the host graph is
 // built for when nobody states its platform, since such a system has no program of its own to build. The platform of
 // the build where it is for that row, and otherwise the one the row has by the same statements.
 static std::expected<mcpp::platform::Selection, std::string>

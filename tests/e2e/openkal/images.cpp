@@ -353,7 +353,7 @@ asm(".section .text.entry,\"ax\",@progbits\n"
         // package's program is not run in that graph (B2), and neither the C library nor the run-time is built from
         // sources (B3): every record of every level names a runner.
         needs_image_row();
-        s::project app({{"mcpp.toml", "[package]\nname    = \"levels\"\nversion = \"0.1.0\"\n\n[host]\nplatform = \"openkal-platform@0.34.9\"\n\n[target.'cfg(os = \"openkal\")']\nplatform = \"openkal-platform@0.34.9\"\n"},
+        s::project app({{"mcpp.toml", "[package]\nname    = \"levels\"\nversion = \"0.1.0\"\n\n[host]\nplatform = \"openkal-platform@0.34.10\"\n\n[target.'cfg(os = \"openkal\")']\nplatform = \"openkal-platform@0.34.10\"\n"},
                         {"build.mcpp", "import mcpp;\nint main() { mcpp::define(\"BUILT_BY_AN_IMAGE=1\"); }\n"},
                         {"src/main.cpp", "#include <cstdio>\nint main() { std::printf(\"levels: %d\\n\", BUILT_BY_AN_IMAGE); return 0; }\n"}});
         auto r = app.mcpp({"run", "--target", std::format("{}-openkal", host_arch)});
@@ -405,7 +405,7 @@ asm(".section .text.entry,\"ax\",@progbits\n"
         expect(s::lacks(s::text(r), "build-program/system-macro") && s::lacks(s::text(r), "branches on"))
             << "a native program was warned: " << s::text(r);
 
-        app.write("mcpp.toml", std::string(manifest) + "\n[host]\nplatform = \"openkal-platform@0.34.9\"\n");
+        app.write("mcpp.toml", std::string(manifest) + "\n[host]\nplatform = \"openkal-platform@0.34.10\"\n");
         app.remove("target");
         r = app.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << "as an image: " << s::text(r);

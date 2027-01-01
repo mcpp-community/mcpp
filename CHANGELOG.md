@@ -60,10 +60,12 @@
   link, naming the package that stated it (`library-not-at-hand`); the notice `build/library-not-at-hand` is removed.
   The names the C library contains (`m`, `pthread`, `dl`, `rt`, ...) are answered, as data of the engine's C library
   table and of the C library package's `[c-abi-link] names` (SPEC-013 §9.2, SPEC-002 §3.13).
-- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.9` by default (the openkal 0.27.9 family, libokrt
-  1.0.4, openkal-image 0.10.9): an image's signal handlers run (`trap`, `alarm`, the end of a child, Ctrl-C), the file
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.10` by default (the openkal 0.27.10 family, libokrt
+  1.0.5, openkal-image 0.10.11). Its seal is data, so an ordinary build neither compiles nor runs the platform's program,
+  and its tools state their published images. An image's signal handlers run (`trap`, `alarm`, the end of a child,
+  Ctrl-C), a request to end reaches a copy of a program (`kill` of a background job in a shell), the file
   mode mask starts as 022, and its `chmod` states whether a file is a program where it answered `ENOSYS`. The registry's
-  `okrun` is 0.10.9.
+  `okrun` is 0.10.11.
 - `mcpp emit xpkg --package` of a tree of images whose runner the machine provides writes one `xpm.openkal` table with
   the runner as `deps.runner`; `linux`, `macosx` and `windows` inherit it and keep the dependency for hosts before
   xlings 2027.1.2.1. A self-contained tree and every other package are described as before (SPEC-014 §8).

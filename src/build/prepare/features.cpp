@@ -1368,7 +1368,7 @@ step6_tool_requests(PrepareState& state) {
 }
 
 // A tool is a program of this machine, and a system that starts images itself has those of its platform: a tool is
-// built there as the build programs are (SPEC-013 §6.1), with the platform's toolchain.
+// built there as the build programs are (SPEC-013 §4.3), with the platform's toolchain.
 static bool tools_take_the_host_platform(const PrepareState& state) {
     return !state.hostPlatformSel.none
         && mcpp::toolchain::triple::starts_images_itself(mcpp::toolchain::triple::host_triple());
