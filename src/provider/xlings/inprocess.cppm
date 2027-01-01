@@ -33,6 +33,10 @@ std::vector<std::string> environment_platforms(const std::filesystem::path& proj
 // release and not one of another platform (`<version>+<platform>`), as libxlings reads the path.
 bool own_release(std::string_view entry, std::string_view version);
 
+// A version as the provider writes a release of `platform`: alone where that is the machine's own platform, else with the
+// platform after it. One word in a request and as the name of the payload's directory.
+std::string release_of(std::string_view version, std::string_view platform);
+
 // Whether the path holds a home the library opens.
 bool holds_home(const std::filesystem::path& home);
 
@@ -348,6 +352,11 @@ std::vector<std::string> environment_platforms(const std::filesystem::path& proj
 bool own_release(std::string_view entry, std::string_view version) {
     const auto ref = libxlings::layout::payload_of(std::format("xpkgs/{}/{}", entry, version));
     return !ref || ref->platform.empty();
+}
+
+std::string release_of(std::string_view version, std::string_view platform) {
+    return libxlings::layout::payload_dir({}, {.name = "package", .version = std::string(version),
+                                               .platform = std::string(platform)}).filename().string();
 }
 
 bool holds_home(const std::filesystem::path& home) {

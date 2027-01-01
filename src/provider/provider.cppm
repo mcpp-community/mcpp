@@ -313,6 +313,11 @@ public:
     // The store of mcpp's own home, and a package found in it.
     virtual std::filesystem::path home_store() const = 0;
     virtual std::filesystem::path in_home_store(std::string_view name, std::string_view requiredRel) const = 0;
+    // THE RELEASE OF A PACKAGE OF SOURCES (SPEC-013 §4.3). mcpp reads an index entry by the table of the machine's system,
+    // and the release it asks for is that table's. This is `version` as the provider writes it in a request and names the
+    // directory of the payload; it differs where the machine's own platform is another one: a system that starts images
+    // itself is openkal's, and an entry of sources lists the systems it is built on.
+    virtual std::string source_release(std::string_view version) const = 0;
     // The store under a provider's data root (a project's).
     virtual std::filesystem::path store_in(const std::filesystem::path& dataRoot) const = 0;
     // A directory of `store` that holds the package under an older naming

@@ -1311,9 +1311,15 @@ step6_tool_requests(PrepareState& state) {
                                 edge.requestedTools.push_back(t);
             }
             std::map<std::size_t, std::set<std::string>> toolRequests;
+            // A platform's program that does not run in this build needs none of its tools (SPEC-013 §12.1).
+            const auto idle = [&](std::size_t consumer) {
+                return consumer < state.packages.size() && is_platform_plugin(state, state.packages[consumer].root)
+                    && !platform_plugin_runs(state);
+            };
             for (auto const& edge : state.dependencyEdges)
-                for (auto const& t : edge.requestedTools)
-                    toolRequests[edge.dependencyPackageIndex].insert(t);
+                if (!idle(edge.consumerPackageIndex))
+                    for (auto const& t : edge.requestedTools)
+                        toolRequests[edge.dependencyPackageIndex].insert(t);
 
             // #359: one fixpoint decides who SEES what. `toolRequests` above
             // still decides what gets BUILT — the two questions are separate,
@@ -1359,6 +1365,13 @@ step6_tool_requests(PrepareState& state) {
             }
 
     return toolRequests;
+}
+
+// A tool is a program of this machine, and a system that starts images itself has those of its platform: a tool is
+// built there as the build programs are (SPEC-013 §6.1), with the platform's toolchain.
+static bool tools_take_the_host_platform(const PrepareState& state) {
+    return !state.hostPlatformSel.none
+        && mcpp::toolchain::triple::starts_images_itself(mcpp::toolchain::triple::host_triple());
 }
 
 // A phase-local struct passed by reference to the steps of ONE requested
@@ -1556,13 +1569,18 @@ step6_resolve_tool_key(PrepareState& state, HostToolCtx& ctx) {
     // compiler this build compiles its build programs with. It
     // is handed to the sub-build as an override and recorded in
     // the key, so the two cannot disagree.
-    if (auto e = mcpp::invocation::get("MCPP_TOOLCHAIN"))
+    std::string compilerIdentity;
+    if (tools_take_the_host_platform(state)) {
+        if (auto r = load_host_platform(state); !r) return std::unexpected(r.error());
+        ctx.toolTcSpec   = state.hostPlatform.fields.toolchain.value;
+        compilerIdentity = std::format("platform {}|{}|{}", state.hostPlatform.identity(), state.hostPlatformTarget,
+                                       ctx.toolTcSpec);
+    } else if (auto e = mcpp::invocation::get("MCPP_TOOLCHAIN"))
         ctx.toolTcSpec = *e;
     else if (auto own = host_tool_declared_toolchain(
                  depPkg.manifest, depPkg.root, kCurrentPlatform))
         ctx.toolTcSpec = *own;
     ctx.groupBound = tool_of_group_member(state, ctx.depShort);
-    std::string compilerIdentity;
     if (ctx.toolTcSpec.empty()) {
         auto hostTc = state.host_tc_for_build_program();
         if (!hostTc) return std::unexpected(hostTc.error());
@@ -1749,6 +1767,14 @@ step6_plan_tool(PrepareState& state, HostToolCtx& ctx) {
     sub.target_triple = "";            // HOST — the whole point
     sub.host_target   = true;
     sub.toolchain     = ctx.toolTcSpec;
+    if (tools_take_the_host_platform(state)) {
+        sub.target_triple   = state.hostPlatformTarget;
+        sub.host_target     = false;
+        sub.toolchain       = "";
+        sub.platform_choice = host_platform_choice(state);
+        sub.programs_under_platform =
+            mcpp::platform::provider_view(state.hostPlatform.fields, state.hostPlatformTarget).sysroot.set;
+    }
     sub.profile       = "release";
     sub.cache_mode    = state.overrides.cache_mode;
     sub.for_bundle    = state.overrides.for_bundle;

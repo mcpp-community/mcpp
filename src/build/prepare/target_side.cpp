@@ -1458,7 +1458,7 @@ step9_same_os_check_and_report(PrepareState& state) {
             state.resolvedTargetSide, selected ? choice.identity : reportedTargetName,
             mcpp::log::is_verbose(), selected ? choice.request : std::string_view{},
             choice.fallback ? std::string_view(choice.why)
-                : std::string_view(state.environmentTarget.empty() ? std::string{}
+                : std::string_view(state.environmentOrder.empty() ? std::string{}
                       : std::format("the environment's order: {}", state.environmentOrder))));
     return {};
 }

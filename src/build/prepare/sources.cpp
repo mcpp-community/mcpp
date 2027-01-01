@@ -379,6 +379,17 @@ start_word_variables(std::span<const mcpp::provider::InstalledPackage> installed
     return out;
 }
 
+std::span<const mcpp::provider::InstalledPackage> registered_packages(PrepareState& state) {
+    if (!state.installedPackages) {
+        state.installedPackages.emplace();
+        if (auto cfg = state.get_cfg(true)) {
+            mcpp::log::ScopedTimer timer("provider", "the packages of the registry");
+            state.installedPackages = mcpp::provider::open(mcpp::config::make_xlings_env(**cfg))->installed();
+        }
+    }
+    return *state.installedPackages;
+}
+
 void fill_xpkg_env(PrepareState& state, mcpp::build::BuildProgramEnv& e,
                    const mcpp::manifest::Manifest& owner, std::size_t consumer) {
     // `[feature-xlings.<f>]` is provisioned when `<f>` is active, so it has
@@ -458,11 +469,7 @@ void fill_xpkg_env(PrepareState& state, mcpp::build::BuildProgramEnv& e,
         if (dir) {
             put(ref, "DIR", dir->string());
             put(ref, "SOURCE", "payload");
-            if (!state.installedPackages) {
-                mcpp::log::ScopedTimer timer("provider", "the packages of the registry");
-                state.installedPackages = mcpp::provider::open(xlEnv)->installed();
-            }
-            for (auto const& [suffix, words] : start_word_variables(*state.installedPackages, *dir))
+            for (auto const& [suffix, words] : start_word_variables(registered_packages(state), *dir))
                 put(ref, suffix, words);
             continue;
         }

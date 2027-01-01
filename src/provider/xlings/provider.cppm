@@ -50,6 +50,9 @@ public:
     std::filesystem::path in_home_store(std::string_view name, std::string_view requiredRel) const override {
         return paths::find_home_tool(name, requiredRel).value_or(std::filesystem::path{});
     }
+    std::string source_release(std::string_view version) const override {
+        return paths::source_release(version);
+    }
     std::filesystem::path store_in(const std::filesystem::path& dataRoot) const override { return dataRoot / "xpkgs"; }
     std::string legacy_install_dir(const std::filesystem::path& store, std::string_view qualifiedName,
                                    std::string_view shortName,

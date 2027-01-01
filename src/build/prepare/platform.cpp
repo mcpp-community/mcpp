@@ -834,6 +834,20 @@ static std::expected<void, std::string> planned_row_served(PrepareState& state, 
         row, shown, row));
 }
 
+// THE PLATFORM OF THIS MACHINE'S OWN ROW WHERE THE SYSTEM STARTS IMAGES ITSELF (SPEC-013 §6.1): what the host graph is
+// built for when nobody states its platform, since such a system has no program of its own to build. The platform of
+// the build where it is for that row, and otherwise the one the row has by the same statements.
+static std::expected<mcpp::platform::Selection, std::string>
+own_row_platform(const PrepareState& state, const mcpp::toolchain::triple::Triple& host,
+                 std::span<const mp::Override> project, std::span<const mp::Override> config) {
+    if (!state.platform.selection.none && target_of(state).str() == host.str()) return state.platform.selection;
+    const auto* row = mcpp::toolchain::triple::find_known_target(host);
+    const auto key = target_env_name(host, "PLATFORM");
+    const auto env = mcpp::invocation::get(key).value_or("");
+    mcpp::platform::ChoiceInputs in{ "", env, key, project, config, row ? std::string_view(row->platform) : "" };
+    return mcpp::platform::select_target(in, matcher(cfgpred::context_for(host.str())));
+}
+
 std::expected<void, std::string> step1_select_platform(PrepareState& state) {
     // A host sub-build (build programs, tools) is the host graph: its platform
     // is the one its caller states (the build programs' graph under a host
@@ -891,6 +905,12 @@ std::expected<void, std::string> step1_select_platform(PrepareState& state) {
     // The graph of a build program under a host platform is itself built for
     // that platform, and its own build programs are too (B1).
     if (state.overrides.programs_under_platform) state.hostPlatformSel = state.platform.selection;
+    if (const auto host = mcpp::toolchain::triple::host_triple();
+        !nested && state.hostPlatformSel.none && mcpp::toolchain::triple::starts_images_itself(host)) {
+        auto own = own_row_platform(state, host, project, config);
+        if (!own) return std::unexpected(own.error());
+        state.hostPlatformSel = std::move(*own);
+    }
     if (state.platform.selection.none && !state.plannedRow.empty()) {
         const auto column = index_platform_miss_note(t.str());
         refusal::record(refusal::Code::TierPlanned);
@@ -1634,9 +1654,24 @@ namespace {
 
 // A program a platform names, as a runner's program is found: the programs
 // the graph built for this machine, then the declared payloads, then PATH.
-std::optional<fs::path> locate_program(const PrepareState& state, const BuildContext& ctx,
-                                       const std::string& name) {
+// The image a declared payload registered for a program. `mcpp pack` gives a package of images a `bin/<name>` that starts
+// its image on a system that starts none, and a system that does takes the image itself.
+std::optional<fs::path> registered_image(PrepareState& state, const BuildContext& ctx, const std::string& name) {
+    namespace pid = mcpp::libs::path_identity;
+    if (!mcpp::toolchain::platform::starts_images_alone() || ctx.xlingsDepBinDirs.empty()) return std::nullopt;
+    for (auto const& package : registered_packages(state)) {
+        const auto it = package.start.find(name);
+        if (it == package.start.end() || it->second.size() != 1) continue;
+        for (auto const& dir : ctx.xlingsDepBinDirs)
+            if (pid::same(dir, package.dir) || pid::same(dir.parent_path(), package.dir))
+                return fs::path(std::u8string(it->second.front().begin(), it->second.front().end()));
+    }
+    return std::nullopt;
+}
+
+std::optional<fs::path> locate_program(PrepareState& state, const BuildContext& ctx, const std::string& name) {
     if (auto it = state.rootTools.find(name); it != state.rootTools.end()) return it->second;
+    if (auto image = registered_image(state, ctx, name)) return image;
     for (auto const& dir : ctx.xlingsDepBinDirs)
         for (auto const& n : { name, name + ".exe" }) {
             std::error_code ec;
@@ -1688,6 +1723,13 @@ void keep_platform_naming(mp::Statement& s, const mp::Statement& platform, std::
     }
 }
 } // namespace
+
+// A PREPARATION OF `mcpp pack`: one that distributes, that builds a leg of a library's package, or that plans a provided
+// format.
+static bool prepares_a_package(const PrepareState& state) {
+    const auto& ov = state.overrides;
+    return ov.distributes || ov.library_package || !ov.pack_format.empty();
+}
 
 // ── The statement every reader uses: platform → build programs → this
 // machine → the project → the environment (§4.5) ──────────────────────────
@@ -1797,7 +1839,9 @@ mp::Statement platform_statement(const PrepareState& state, std::vector<std::str
     }
     // A system that starts images itself starts an image of its own architecture directly, so the runner the
     // platform or the row states for other systems is not used; one the project or the machine states still is.
-    if (!mcpp::toolchain::triple::platform_runner_applies(mcpp::toolchain::triple::host_triple(), t)
+    // What is distributed is started on those systems, and its package names it.
+    if (!prepares_a_package(state)
+        && !mcpp::toolchain::triple::platform_runner_applies(mcpp::toolchain::triple::host_triple(), t)
         && (s.runner.origin.tier == mp::Tier::Platform || s.runner.origin.tier == mp::Tier::BuiltIn))
         s.runner = mp::Runner{};
     return s;
@@ -1838,18 +1882,15 @@ bool is_platform_plugin(const PrepareState& state, const fs::path& root) {
 // THE PHASES A PLATFORM'S PROGRAM RUNS IN (SPEC-013 §12.1), and never in the
 // graph of a build program, whose own program would need itself. A platform whose
 // program states only what a package needs says so, and an ordinary build
-// neither compiles nor runs it. A preparation of `mcpp pack` is one that
-// distributes, that builds a leg of a library's package, or that plans a
-// provided format.
+// neither compiles nor runs it.
 bool platform_plugin_runs(const PrepareState& state) {
-    // In the graph of a build program the platform is data (B2): its compile,
-    // link, seal and layers are read from its manifest.
-    if (state.overrides.build_program_graph) return false;
+    // In the graph of a build program, and of a tool built under the host
+    // platform, the platform is data (B2): its compile, link, seal and layers
+    // are read from its manifest.
+    if (state.overrides.build_program_graph || state.overrides.programs_under_platform) return false;
     auto const& phases = state.platformData.pluginPhases;
     if (!phases.set) return true;
-    const auto& ov = state.overrides;
-    const bool packing = ov.distributes || ov.library_package || !ov.pack_format.empty();
-    return std::ranges::find(phases.value, packing ? "pack" : "build") != phases.value.end();
+    return std::ranges::find(phases.value, prepares_a_package(state) ? "pack" : "build") != phases.value.end();
 }
 
 std::expected<void, std::string> step13_finish_platform(PrepareState& state, BuildContext& ctx) {
@@ -1973,11 +2014,14 @@ std::expected<void, std::string> step13_finish_platform(PrepareState& state, Bui
     if (auto r = check_named_libraries(state, ctx, linksSomething); !r) return r;
     // THE HOST GRAPH'S, when the build programs were built under it (§6.1).
     ctx.hostPlatform = state.hostPlatform;
-    if (ctx.hostPlatform.active)
+    // On a system that starts images itself every program is one, and the line says something only where the two differ.
+    if (ctx.hostPlatform.active
+        && !(mcpp::toolchain::triple::starts_images_itself(mcpp::toolchain::triple::host_triple())
+             && ctx.hostPlatform.display() == ctx.plan.platform.display()))
         mcpp::ui::info("Host", std::format("platform {} ({}): build programs are {} images run by {}",
             ctx.hostPlatform.display(), mcpp::platform::origin_text(ctx.hostPlatform.selection.origin),
             state.hostPlatformTarget,
-            state.hostPlatformRunner.empty() ? std::string("its runner")
+            state.hostPlatformRunner.empty() ? std::string("the system")
                 : std::filesystem::path(state.hostPlatformRunner.front()).filename().string()));
     if (state.overrides.configures()) {
         if (ctx.hostPlatform.active) {

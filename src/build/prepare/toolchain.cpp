@@ -588,6 +588,12 @@ static bool step1_stated_toolchain_decides(const PrepareState& state, const std:
 // `--target`, the manifest, the machine's configuration or a toolchain that decides one. A host tool is this
 // machine's.
 static void step1_environment_target(PrepareState& state) {
+    // This machine's own row, where the system starts images itself (SPEC-013 §4.3): it is a platform's row, built for
+    // as a target is, and the compiler is told of it. A graph for this machine states it as well.
+    if (const auto host = mcpp::toolchain::triple::host_triple(); mcpp::toolchain::triple::starts_images_itself(host)) {
+        state.environmentTarget = host.str();
+        return;
+    }
     if (state.overrides.host_target) return;
     const auto order = mcpp::provider::environment_platforms(
         state.runtimeWorkspaceRoot.empty() ? *state.root : state.runtimeWorkspaceRoot);

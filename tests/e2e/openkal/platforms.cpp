@@ -1361,7 +1361,8 @@ int main() {
     "1227 a platform's program runs only in the phases the platform states"_test[s::elf][s::gcc] = [] {
         // SPEC-013 §12.1 v1.24. A with `plugin_phases = ["pack"]` an ordinary build neither compiles nor runs the
         // platform package's program, and `mcpp pack` runs it; B without the key it runs in every build; C a phase
-        // no preparation has is refused naming the phases, and the key without `plugin` is refused.
+        // no preparation has is refused naming the phases, and the key without `plugin` is refused; D the tools the
+        // program asks for are built where it runs, and not by an ordinary build.
         const auto t = s::case_dir();
         const auto triple = std::format("{}-linux-gnu", host_arch);
         const auto platform = [&](std::string_view rest) {
@@ -1403,6 +1404,20 @@ int main() {
         r = app.mcpp({"build"});
         expect(fatal(failed(r))) << "C: the key without `plugin` was taken\n" << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "states no `plugin`"))) << "C: " << s::text(r);
+
+        // D
+        s::project(t / "tool", {{"mcpp.toml", "[package]\nname = \"phasetool\"\nversion = \"0.1.0\"\n"
+                                              "[targets.phasetool]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+                                // The store of built tools is keyed by content: this case's own is in it once.
+                                {"src/main.cpp", std::format("// {}\nint main() {{ return 0; }}\n", t.filename().string())}});
+        const auto built = [](const e2e::outcome& r) { return e2e::contains(s::text(r), "host tool phasetool:phasetool"); };
+        platform("plugin = \"build.mcpp\"\nplugin_phases = [\"pack\"]\n\n"
+                 "[build-dependencies]\nphasetool = { path = \"../tool\", tools = [\"phasetool\"] }\n");
+        r = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "D: build: " << s::text(r);
+        expect(fatal(!built(r))) << "D: an ordinary build built a tool of a program it does not run: " << s::text(r);
+        r = app.mcpp({"pack"});
+        expect(fatal(e2e::succeeded(r) && built(r))) << "D: mcpp pack did not build the program's tool: " << s::text(r);
     };
 
     "1231 a tool's published program is not taken on a host that builds its tools"_test[s::elf][s::gcc] = [] {

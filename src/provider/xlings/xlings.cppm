@@ -137,6 +137,9 @@ namespace paths {
     std::optional<std::string>
     pick_release(std::string_view entry, const std::vector<std::string>& installed, std::string_view request);
 
+    // `version` as the release of the table mcpp reads an entry of sources by (Layout::source_release).
+    std::string source_release(std::string_view version);
+
     // The grammar half of that resolution against an explicit xpkgs base,
     // without the record. Exists so the rule is testable without a home.
     std::optional<std::filesystem::path>

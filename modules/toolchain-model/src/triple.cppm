@@ -775,10 +775,8 @@ inline Triple host_triple_of(std::string_view arch, std::string_view system, boo
 // user-facing host default, independent of how mcpp itself was linked). The one
 // place that decides which system this is.
 inline Triple host_triple() {
-    bool loaded = true;
-    if constexpr (mcpp::toolchain::platform::kOkImage) loaded = mcpplibs::os::env::loader().has_value();
     return host_triple_of(mcpp::toolchain::platform::host_arch, mcpp::toolchain::platform::name(),
-                          mcpp::toolchain::platform::kOkImage, loaded);
+                          mcpp::toolchain::platform::kOkImage, !mcpp::toolchain::platform::starts_images_alone());
 }
 
 // What a system that starts images itself changes (design 2027-01-01 §6.3,

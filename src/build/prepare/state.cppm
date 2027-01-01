@@ -1780,6 +1780,8 @@ payloads_to_provision(PrepareState& state,
 std::optional<std::string> dependency_override_refusal(const PrepareState& state);
 // `MCPP_XPKG_<NS>_<NAME>_{DIR,SOURCE,PROGRAM}` for what `owner` and the host
 // modules compiled into consumer `consumer`'s program declared.
+// The packages the provider's scope has opted into, asked once a preparation and again after an install on request.
+std::span<const mcpp::provider::InstalledPackage> registered_packages(PrepareState& state);
 void fill_xpkg_env(PrepareState& state, mcpp::build::BuildProgramEnv& e,
                    const mcpp::manifest::Manifest& owner, std::size_t consumer);
 // After a run of `who`'s build program into `m`: when it asked for payloads,

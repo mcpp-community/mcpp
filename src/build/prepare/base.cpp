@@ -174,9 +174,11 @@ base_statement(PrepareState& state, const mcpp::toolchain::triple::Triple& t) {
         if (s) s->provides = state.platformData.sysrootProvides;
         return settle(std::move(s));
     };
-    // The graph of a build program reads one base, the prebuilt form its host
-    // platform states: its C library and C++ run-time (SPEC-013 §4.2, B3).
-    if (state.overrides.build_program_graph && state.platformEarly && state.platformData.sysroot.set)
+    // The graph of a build program, and of a tool on a system that starts
+    // images itself, reads one base, the prebuilt form its host platform
+    // states: its C library and C++ run-time (SPEC-013 §4.2, B3).
+    if ((state.overrides.build_program_graph || state.overrides.programs_under_platform)
+        && state.platformEarly && state.platformData.sysroot.set)
         return of_platform();
     // The host graph never reads the target's base (§3.6).
     if (state.overrides.host_target || state.overrides.tool_depth > 0)

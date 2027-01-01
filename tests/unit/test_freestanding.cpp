@@ -5,10 +5,13 @@ import mcpplibs.os.process;
 import mcpp.freestanding.target;
 import mcpp.freestanding.linkline;
 import mcpp.freestanding.runner;
+import mcpp.toolchain.platform;
 import mcpp.toolchain.triple;
 import mcpp.toolchain.target_rows;
 import mcpp.toolchain.target_schema;
+import mcpp.provider.select;
 import mcpp.provider.xlings;
+import mcpp.provider.xlings.inprocess;
 import mcpp.build.build_program;
 
 using namespace mcpplibs::mtest;
@@ -241,6 +244,16 @@ UTest a_pinned_ref_resolves_to_that_version_or_to_nothing{"XpkgPayload/APinnedRe
                      .has_value()));
 
     std::filesystem::remove_all(base);
+}};
+
+UTest a_release_of_another_platform_says_it_after_the_version{"XpkgPayload/AReleaseOfAnotherPlatformSaysItAfterTheVersion", [] {
+    // SPEC-013 §4.3: a package of sources is asked for by the table mcpp reads, which is this machine's own where its
+    // system starts programs; of another platform the same word names the request and the payload's directory.
+    namespace platform = mcpp::toolchain::platform;
+    const std::string own(platform::xpkg_platform());
+    expect(eq(mcpp::provider::layout().source_release("1.2.3"), std::string("1.2.3")));
+    expect(eq(mcpp::provider::xlings::inprocess::release_of("1.2.3", own), std::string("1.2.3")));
+    expect(eq(mcpp::provider::xlings::inprocess::release_of("1.2.3", "openkal"), std::string("1.2.3+openkal")));
 }};
 
 // ONE VERSION IN TWO RELEASES (xlings 2027.1). The grammar reads `1.0.0` and another platform's `1.0.0+openkal` as one

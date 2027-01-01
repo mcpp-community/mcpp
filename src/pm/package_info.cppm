@@ -56,6 +56,7 @@ import mcpp.pm.package_manifest;
 import mcpp.modgraph.scanner;       // the files a package's `sources` select
 import mcpp.modgraph.glob;
 import mcpp.scaffold;               // a package's templates
+import mcpp.provider.select;     // the release a package of sources is asked for as
 import mcpp.toolchain.platform;
 import mcpp.ui;
 import mcpp.ui.terminal;
@@ -404,7 +405,7 @@ fetch_payload(Fetcher& fetcher, std::string_view lua, std::string_view ns, std::
     auto wireAddr = mcpp::manifest::xpkg_wire_address(lua, ns, shortName);
     mcpp::ui::info("Downloading", std::format("{} v{}", fq, version));
     mcpp::fetcher::InstallProgressHandler progress;
-    std::vector<std::string> targets{std::format("{}@{}", wireAddr.target, version)};
+    std::vector<std::string> targets{std::format("{}@{}", wireAddr.target, mcpp::provider::layout().source_release(version))};
     auto r = fetcher.install(targets, &progress);
     if (!r) return std::unexpected(std::format("fetch '{}@{}': {}", fq, version, r.error().message));
     if (r->exitCode != 0) return std::unexpected(std::format("fetch '{}@{}' failed (exit {})", fq, version, r->exitCode));
@@ -427,7 +428,8 @@ int package_info(const std::string& spelling, const InfoOptions& o) {
     const std::string index = tool ? p.named.identity.substr(0, p.named.identity.find(':')) : p.hit.source;
     const auto here = in_project(p.named);
     const auto version = selected_version(p, here);
-    const auto host = mcpp::toolchain::platform::HostPlatform::current();
+    const auto host = tool ? mcpp::toolchain::platform::HostPlatform::programs()
+                           : mcpp::toolchain::platform::HostPlatform::current();
     std::vector<std::string> systems;
     for (auto const& platform : mcpp::toolchain::platform::xpkg_platforms) {
         const auto platformKey = mcpp::toolchain::platform::TargetPlatform::for_lint_of(platform);

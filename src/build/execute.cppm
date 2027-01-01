@@ -3142,7 +3142,9 @@ fast_path_identity(const std::filesystem::path& projectRoot,
     (void)mcpp::build::schedule::resolve_memory_threshold(*m, "", unread);
     if (unreadable) return std::nullopt;
     const auto order = mcpp::provider::environment_platforms(declaring_project(projectRoot));
-    const auto environmentTarget = order.empty() ? std::string{}
+    const auto host = mcpp::toolchain::triple::host_triple();
+    const auto environmentTarget = mcpp::toolchain::triple::starts_images_itself(host) ? host.str()
+        : order.empty() ? std::string{}
         : mcpp::toolchain::triple::pins::environment_target(order.front());
     return FastPathIdentity{
         mcpp::build::resolve_profile_name(*m, profileOverride),

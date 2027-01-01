@@ -13,7 +13,10 @@
   toolchain without the program refuses the build before it links (SPEC-013 §9.3).
 - An mcpp that is an image the system started answers `<arch>-openkal` as its host: the default toolchain of
   `openkal-*` hosts is data, a platform's tools are taken as published programs, and images of the machine's
-  architecture are started without the platform's runner (SPEC-013 §4.3). No such system is released yet.
+  architecture are started without the platform's runner. Build programs and the tools of dependencies are built as
+  images under the platform of that row, a package of sources is taken by the table mcpp reads, and no runner, C run-time
+  or ELF tool of another system is installed (SPEC-013 §4.1, §4.3). Checked in the system of a page (openkal-web), which
+  is not released yet.
 - Where the environment takes packages from openkal first (a project's `xlings.toml`, the environment in
   `XLINGS_HOME`, or a Luban system), a build that states no target is for `<arch>-openkal`, and the `Target` line says
   why. `--target`, `[build] target`, the configured default target and a stated toolchain that decides one keep the
@@ -45,7 +48,8 @@
   set them, and a variable the environment has keeps its value. The key belongs to the command: a statement that replaces
   `cmd` replaces it too (SPEC-013 §10).
 - `[platform] plugin_phases` names the preparations the platform's program runs in, `build` or `pack`; with `["pack"]` an
-  ordinary build neither compiles nor runs it. Without the key it runs in every build, as before (SPEC-013 §12.1).
+  ordinary build neither compiles nor runs it, nor builds the tools it asks for. Without the key it runs in every build,
+  as before (SPEC-013 §12.1).
 
 ### Changed
 

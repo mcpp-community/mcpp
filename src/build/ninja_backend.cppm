@@ -23,6 +23,7 @@ import mcpp.toolchain.detect;
 import mcpp.build.refusal;
 import mcpp.toolchain.model;
 import mcpplibs.os.platform;
+import mcpp.toolchain.platform;
 import mcpp.build.record;     // what a build ran, edge by edge (design 2026-11-20 §5.6)
 import mcpplibs.os.fs;          // the usage file's spelling for the executor
 import mcpp.ui;
@@ -2264,7 +2265,9 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // `env` prefix. macOS keeps no such path at all
     // (`runtime_library_path_key`), Windows keeps its PATH.
     const std::string toolEnv = [&]() -> std::string {
-        if ((mcpplibs::os::host() != mcpplibs::os::platform::linux) || plan.toolchain.compilerRuntimeDirs.empty()) return {};
+        if (!mcpp::toolchain::platform::starts_programs_of(mcpplibs::os::platform::linux)
+            || plan.toolchain.compilerRuntimeDirs.empty())
+            return {};
         if (auto facts = mcpp::runtime::elf::inspect_elf_runtime(flags.cxxBinary);
             facts && facts->searchPathTag != mcpp::runtime::elf::SearchPathTag::None)
             return {};

@@ -775,7 +775,7 @@ int doctor_report() {
         }
     }
 
-    if (mcpplibs::os::host() == mcpplibs::os::platform::linux) {
+    if (mcpp::toolchain::platform::starts_programs_of(mcpplibs::os::platform::linux)) {
         // ─── Toolchain runtime dependencies (Linux/ELF only) ────────────────
         //
         // Installed xim toolchains bake absolute RUNPATH entries into their

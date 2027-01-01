@@ -1137,7 +1137,7 @@ step4a_load_version_dep_fetch(PrepareState& state, LoadVersionDepCtx& ctx) {
             //
             // A namespace-less upstream package (xim `opencv`) is addressed by
             // its bare literal name, with no prefix.
-            auto target = std::format("{}@{}", wireAddr.target, version);
+            auto target = std::format("{}@{}", wireAddr.target, mcpp::provider::layout().source_release(version));
             // Keep every address we actually put on the wire. Diagnosing the
             // 2026-07-25 breakage needed MCPP_VERBOSE=1 to discover that mcpp
             // had asked for `mcpplibs:gtest` — the error itself only named the
@@ -1325,7 +1325,8 @@ step4a_load_version_dep_read_manifest(PrepareState& state, LoadVersionDepCtx& ct
         // A dependency this run used, under the address its provider installs
         // it by (`mcpp fetch --to`).
         mcpp::effects::note_package_used(std::format("{}@{}",
-            mcpp::manifest::xpkg_wire_address(*ctx.luaContent, ctx.ns, shortName).target, version));
+            mcpp::manifest::xpkg_wire_address(*ctx.luaContent, ctx.ns, shortName).target,
+            mcpp::provider::layout().source_release(version)));
         // The descriptor's two forms, and a member's inheritance from a
         // workspace inside the archive (#690), are read in one place
         // (SPEC-001 §3.5): the queries of a package's features read the same.
@@ -1455,7 +1456,8 @@ std::expected<void, std::string> phase4a_graph_load(PrepareState& state) {
                 if (!own || !own->dependencies.empty()) continue;
             }
             auto target = std::format("{}@{}",
-                mcpp::manifest::xpkg_wire_address(*ctx.luaContent, ctx.ns, ctx.shortName).target, ctx.version);
+                mcpp::manifest::xpkg_wire_address(*ctx.luaContent, ctx.ns, ctx.shortName).target,
+                mcpp::provider::layout().source_release(ctx.version));
             (ctx.useProjectEnv ? project : home).push_back({std::move(ctx), std::move(target)});
         }
         auto wave = [&](std::vector<Pending>& pending, bool projectEnv) {
