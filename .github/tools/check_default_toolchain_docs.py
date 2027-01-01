@@ -36,6 +36,15 @@ def normalise(text: str) -> str:
 def expected_phrases(spec: str, os_name: str, arch: str) -> dict[str, list[str]]:
     """The statements of this host's row, per file, with `spec` in place."""
     s = f"`{spec}`"
+    # A system that starts images itself, of which mcpp is an image it started. No CI machine is one: the row is
+    # read by the fixture tests.
+    if os_name == "openkal":
+        return {
+            "docs/01-getting-started.md": [f"| A system that starts images itself (releases after 2026.12.31.2) | {s} for `<arch>-openkal` |"],
+            "docs/zh/01-getting-started.md": [f"| 自己启动映像的系统（2026.12.31.2 之后的发布） | 面向 `<arch>-openkal` 的 {s} |"],
+            "docs/20-toolchains.md": [f"an image the system started) uses {s} for `<arch>-openkal`."],
+            "docs/zh/20-toolchains.md": [f"此时 mcpp 是系统启动的映像)使用 {s},目标为 `<arch>-openkal`。"],
+        }
     if os_name == "Linux":
         if arch in ("x86_64", "amd64"):
             return {
