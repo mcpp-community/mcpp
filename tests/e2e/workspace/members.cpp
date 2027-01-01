@@ -484,6 +484,51 @@ E2E members{"members", s::home_fixture, [] {
         expect(e2e::contains(t, "planned in 2 groups instead of 1:")) << "the summary does not say it\n" << t;
     };
 
+    "1186 a new source of the workspace's own package is built by the member that depends on it"_test = [] {
+        // The package of the workspace's directory is a library and only a member that depends on
+        // it is built. A build with nothing to do replays its graph after a look at the sources:
+        // A a file added alone is compiled by the next build, B a file added with a change of the
+        // interface is on the link line of the first build after it, by `-p` and in the member's
+        // directory; C a build with nothing to do compiles nothing.
+        const auto registers = [](int value) {
+            return std::format("module parts;\nnamespace {{ const bool added = (add({}), true); }}\n", value);
+        };
+        s::project ws({{"mcpp.toml", "[workspace]\nmembers = [\"apps/tool\"]\n\n[package]\nname = \"parts\"\nversion = \"0.1.0\"\n\n"
+                                     "[build]\nsources = [\"src/**/*.cppm\", \"src/**/*.cpp\"]\n\n[targets.parts]\nkind = \"lib\"\n"},
+                       {"src/parts.cppm", "export module parts;\nexport int sum();\nexport void add(int value);\n"},
+                       {"src/sum.cpp", "module parts;\nstatic int all = 0;\nint sum() { return all; }\nvoid add(int value) { all += value; }\n"},
+                       {"apps/tool/mcpp.toml", "[package]\nname = \"tool\"\nversion = \"0.1.0\"\n\n[dependencies]\nparts = { path = \"../..\" }\n"},
+                       {"apps/tool/src/main.cpp", "import std;\nimport parts;\nint main() { std::println(\"{}\", sum()); }\n"}});
+        const auto build = [&](bool inMember) {
+            return inMember ? s::mcpp({"build"}, ws.at("apps/tool")) : ws.mcpp({"build", "-p", "tool"});
+        };
+        const auto printed = [&] { return output_of(bin_of(ws.at("target"), "tool")); };
+        int expected = 0;
+        for (const bool inMember : {false, true}) {
+            const std::string_view how = inMember ? "in the member's directory" : "-p tool";
+            auto r = build(inMember);
+            expect(fatal(e2e::succeeded(r))) << how << ": the first build\n" << s::text(r);
+            expect(fatal(printed() == std::to_string(expected))) << how << ": " << printed();
+
+            ws.write(std::format("src/alone_{}.cpp", inMember), registers(1));
+            expected += 1;
+            r = build(inMember);
+            expect(fatal(e2e::succeeded(r))) << "A " << how << ": " << s::text(r);
+            expect(fatal(printed() == std::to_string(expected))) << "A " << how << ": a file added alone was not compiled; the program prints " << printed();
+
+            const std::string name = inMember ? "third" : "second";
+            ws.write("src/parts.cppm", s::read_file(ws.at("src/parts.cppm")) + std::format("export int {}();\n", name));
+            ws.write("src/sum.cpp", std::format("module parts;\nstatic int all = 0;\nint sum() {{ return all + {}(); }}\nvoid add(int value) {{ all += value; }}\n", name));
+            ws.write(std::format("src/{}.cpp", name), std::format("module parts;\nint {}() {{ return 0; }}\n", name));
+            r = build(inMember);
+            expect(fatal(e2e::succeeded(r))) << "B " << how << ": the new file is not on the link line\n" << s::text(r);
+            expect(fatal(printed() == std::to_string(expected))) << "B " << how << ": " << printed();
+
+            r = build(inMember);
+            expect(fatal(e2e::succeeded(r) && s::lacks(s::text(r), "Compiling"))) << "C " << how << ": " << s::text(r);
+        }
+    };
+
     "853 run keeps one member and exclude removes members"_test[s::unix_shell] = [] {
         // D: `run` takes one member (two -p are refused naming both). E: --exclude removes
         // members from --workspace and at a virtual root, and is refused when it names no member,

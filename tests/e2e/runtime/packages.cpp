@@ -799,7 +799,7 @@ int main() {
         auto r = p.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << s::text(r);
         expect(e2e::contains(s::text(r), "[targets.exactexp] exports \"missing_entry\" names a symbol the image does not define")) << s::text(r);
-        expect(e2e::contains(s::text(r), "unmatched-exact-export") || e2e::contains(s::text(r), "2027.3")) << "the report names no deprecation\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "unmatched-exact-export") || e2e::contains(s::text(r), "2028.1")) << "the report names no deprecation\n" << s::text(r);
         expect(s::lacks(s::text(r), "\"defined_entry\" names a symbol")) << "a defined name was reported";
         expect(s::lacks(s::text(r), "nomatch_")) << "a pattern was reported";
     };

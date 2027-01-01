@@ -26,9 +26,28 @@ struct Graph {
     std::string           program = graph_run::program();
 };
 
+// A step of the graph that this process does itself, as a question asked until it is answered: one that waits for
+// what was started before is no program, and holds no place among the jobs.
+struct Ended {
+    int         status = 0;
+    std::string output;
+};
+using Step = std::function<std::optional<Ended>()>;
+
+// What a step says of itself.
+struct Edge {
+    std::string_view                                  rule;
+    std::string                                       output;    // its first
+    std::function<std::string(const std::string& key)> value;     // of a variable it states
+};
+
 struct Options {
     std::vector<std::string>  goals;            // none: the graph's defaults
     int                       jobs = 0;         // 0: `capacity::usual_jobs`
+    // The steps this process does itself; empty for one that is a program. The machine's ninja runs every step as a
+    // program, so there a waiting one holds a place: `places` of them stand for a job.
+    std::function<Step(const Edge&)> own;
+    int                       places = 1;
     bool                      keep_going = false;
     bool                      verbose = false;  // a step's text is its command
     mcpp::run::Env            env;              // what its commands are given besides
@@ -81,14 +100,24 @@ public:
           deadline_(options.total.count() > 0 ? std::optional(Clock::now() + options.total) : std::nullopt),
           timedOut_(timedOut), programs_({.env = options.env, .cwd = dir.string()}) {}
 
-    // The machine is asked when there is a command to run, which most builds have not.
+    // The machine is asked when there is a command to run, which most builds have not. `jobs` bounds the programs;
+    // ninja asks again after each start, and which step it starts next is not known here: while a place is free, any
+    // number may come.
     std::size_t CanRunMore() const override {
         if (jobs_ == 0) jobs_ = static_cast<std::size_t>(mcpp::build::capacity::usual_jobs());
-        return active_.size() < jobs_ ? jobs_ - active_.size() : 0;
+        return active_.size() - own_.size() < jobs_ ? std::numeric_limits<std::size_t>::max() : 0;
     }
 
     bool StartCommand(ninja::Edge* edge) override {
         active_.insert(edge);
+        if (options_.own) {
+            const Edge said{.rule = edge->rule().name(), .output = edge->outputs_.front()->path(),
+                            .value = [edge](const std::string& key) { return edge->GetBinding(key); }};
+            if (auto step = options_.own(said)) {
+                own_.emplace_back(edge, std::move(step));
+                return true;
+            }
+        }
         programs_.start(mcpp::run::rule_command(edge->EvaluateCommand()), [this, edge](mcpp::run::RunResult r) {
             Result result;
             result.edge = edge;
@@ -106,8 +135,10 @@ public:
                 result->status = ninja::ExitInterrupted;
                 return false;
             }
+            ask_own();
             if (!ended_.empty()) break;
-            programs_.wait(std::chrono::milliseconds(100));
+            // A step of this process's own is asked as often as a program that waits would look.
+            programs_.wait(std::chrono::milliseconds(own_.empty() ? 100 : 5));
         }
         *result = std::move(ended_.front());
         ended_.pop_front();
@@ -120,11 +151,26 @@ public:
     void Abort() override {
         programs_.end();
         active_.clear();
+        own_.clear();
         ended_.clear();
     }
 
 private:
     using Clock = std::chrono::steady_clock;
+
+    void ask_own() {
+        std::erase_if(own_, [this](auto& one) {
+            auto& [edge, step] = one;
+            auto answer = step();
+            if (!answer) return false;
+            Result result;
+            result.edge = edge;
+            result.status = static_cast<ninja::ExitStatus>(answer->status);
+            result.output = std::move(answer->output);
+            ended_.push_back(std::move(result));
+            return true;
+        });
+    }
 
     bool must_end() {
         if (mcpp::run::ending()) return true;
@@ -136,7 +182,8 @@ private:
     mutable std::size_t              jobs_;     // 0: not asked yet
     std::optional<Clock::time_point> deadline_;
     bool&                            timedOut_;
-    std::set<ninja::Edge*>           active_;
+    std::set<ninja::Edge*>           active_;   // `own_` among them
+    std::list<std::pair<ninja::Edge*, Step>> own_;
     std::deque<Result>               ended_;
     mcpp::run::Programs              programs_;
 };
@@ -353,7 +400,7 @@ Outcome run_program(const Graph& graph, const Options& options, const Listener& 
     auto argv = command_line(graph);
     if (!listener.step && !options.verbose) argv.push_back("--quiet");
     if (options.verbose) argv.push_back("-v");
-    if (options.jobs > 0) argv.push_back(std::format("-j{}", options.jobs));
+    if (options.jobs > 0) argv.push_back(std::format("-j{}", options.jobs * options.places));
     if (options.keep_going) argv.insert(argv.end(), {"-k", "0"});
     if (auto topics = mcpp::invocation::get("MCPP_NINJA_DEBUG")) argv.insert(argv.end(), {"-d", *topics});
     argv.insert(argv.end(), options.goals.begin(), options.goals.end());

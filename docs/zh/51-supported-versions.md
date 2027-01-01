@@ -55,30 +55,30 @@ schema，那是 [50 —— 机器可读输出](50-machine-output.md)。
 - 被弃用的写法照常工作。构建可以编辑的清单（根、工作空间成员、工作空间内的 path 包）
   中的每次使用都给出警告，写出取代它的写法、弃用它的版本与移除它的版本；`--strict` 下拒绝。
   `mcpp why compat` 列出所有使用，包括依赖中的使用。
-- 移除以 CalVer 月份表示。弃用的版本与该月份之间至少相隔两个完整的日历月，读法在该月的
+- 移除以 CalVer 月份表示，各行相同：读法每年至多移除一次（mcpp 2026.12.31.2+）。弃用的版本与该月份之间至少相隔两个完整的日历月，读法在该月的
   第一个版本或之后移除。
 - 本表由引擎中的唯一登记表（`modules/manifest/src/compat/registry.cppm`）生成；某个版本
   到达某一行的月份而读法仍在时，引擎自己的测试失败。
 
 | 读法 | 弃用版本 | 移除版本 | 应写作 |
 |---|---|---|---|
-| `workspace-position`：工作空间根自己的 `[toolchain]`、`[indices]`、`[profile.<name>]`、`[target.<triple>]` 标量或 `[xlings]` 按位置到达成员 | 2026.10.10.1 | 2027.1 | `[workspace.toolchain]`、`[workspace.indices]`、`[workspace.profile.<name>]`、`[workspace.target.<selector>]`、`[workspace.xlings]` |
-| `host-module-in-dependencies`：`[dependencies]` 中请求 `host-module = true` 或 `rule_module` 特性的条目，按构建期依赖读取 | 2026.10.11.1 | 2027.1 | `[build-dependencies]` 中的同一条目 |
-| `abi-capability`：`abi:` 运行时能力（`abi:glibc`、`abi:libc=<c>`、`abi:cxxstdlib=<c++>`），按目标侧某一层的需求读取 | 2026.10.26.1 | 2027.1 | `requires = ["mcpp:c-abi=<impl>"]` 或 `["mcpp:c++-abi=<impl>"]` |
-| `undeclared-cxx-runtime`：链接线点名、或链接线上的库需要的、本构建之外的另一套 C++ 运行时，且没有包声明 | 2026.10.26.1 | 2027.1 | 在需要它的包中写 `requires = [{ layer = "mcpp:c++-abi=<impl>", visibility = "private" }]` |
-| `plugin-imports-from-build-dependencies`：构建插件的库导入其自身 `[build-dependencies]` 中以 `host-module = true` 写出的包 | 2026.10.11.1 | 2027.1 | 插件 `[dependencies]` 中的该包 |
-| `pack-universal`：`[pack] universal`——`true` 被拒绝，`false` 被忽略；打包的目标即其腿 | 2026.10.30.1 | 2027.1 | `[pack] targets = ["openkal"]`（全部架构），或一个 `--target` |
-| `platform-universal`：平台的 `[platform] universal`，被忽略；打包的目标即其腿 | 2026.10.30.1 | 2027.1 | 平台中不写；由打包命名目标（`--target openkal`） |
-| `no-universal-flag`：`mcpp pack --no-universal`，单目标打包不再需要它（与目标集合同用时拒绝） | 2026.10.30.1 | 2027.1 | `--target <arch>-<os>`（一条腿） |
-| `quoted-dotted-dependency-key`：带点的加引号依赖键（`"mcpplibs.cmdline" = "0.0.2"`），即一个 TOML 键，按其中的点所拼写的选择器读取；它是一个包与其父包或子包并列时的唯一写法时除外（docs/05） | 2026.11.8.1 | 2027.2 | 不加引号的选择器 `mcpplibs.cmdline = "0.0.2"` |
-| `ambiguous-contract-name`：构建程序以一个名字提问（`dep_dir`、`dep_linkage`、`dep_bin`、`xpkg_dir`），该名字的契约变量由多个依赖或载荷回答，回答为其中的第一个 | 2026.11.21.1 | 2027.2 | 精确的拼写：限定名，或 `xpkg_dir("<ns>", "<name>")`；没有可区分的拼写时，改名其中一个包 |
-| `reopened-dotted-table`：点号键定义了一个表之后，又由 `[表头]` 重新打开它（`[dependencies]` 下写了 `compat.libpng = ...` 之后又写 `[dependencies.compat]`），TOML 1.0 不允许 | 2026.11.27.1 | 2027.3 | 把表头下的条目写成它所扩展的表中的点号键，`compat.zlib = ...`；下一次对该表执行 `mcpp add` 时即如此改写 |
-| `std-in-file-flags`：`flags = [{ glob = ... }]` 条目的 `cxxflags` 中的 `-std=`，它在构建为文件陈述的档位旁另为单个文件设定档位 | 2026.12.22.3 | 2027.3 | `[package] standard = "<档位>"`（描述符中为 `standard`），即包中每个既不提供也不导入模块的单元的档位 |
-| `implicit-default-environment`：未陈述环境的工程使用机器缺省环境中已安装内容的并集：其库进入运行期搜索路径与链接期的 `--sysroot`，其 `bin` 进入测试子进程的 PATH（Windows 除外） | 2026.11.27.1 | 2027.3 | 依赖提供该库或工具的包，或写 `[xlings] subos = "default"` 陈述使用共享环境 |
-| `unmatched-exact-export`：`exports` 中不含通配符、却指名共享镜像未定义之符号的条目，被无声地从发布集合中去掉 | 2026.11.27.1 | 2027.3 | 镜像所定义的名字（C++ 名字写修饰后的形式，或以 `extern "C"` 声明该函数），或把该条目写到定义它的 `[target.<selector>]` 下 |
-| `path-dependency-by-name`：裸依赖键（`i18n = { path = ... }`），其 `path` 或 `git` 的清单声明缺省命名空间之外的命名空间，按它与声明身份共有的名字取包 | 2026.12.20.1 | 2027.3 | 以清单声明的身份为键，`<namespace>.<name> = { path = ... }` |
-| `config-xlings-binary`：config.toml 的 `[xlings] binary`，对 mcpp 的 registry 运行的 xlings 程序（registry 由 mcpp 链入的 libxlings 写入）；忽略，并给出警告 | 2026.12.20.1 | 2027.3 | `[xlings] provider = "xlings"` 与 `[xlings] home = "<它的 home>"`，或 `mcpp self init --provider xlings` |
-| `vendored-xlings-env`：环境变量 `MCPP_VENDORED_XLINGS`，代替 mcpp 自己的而运行的 xlings 程序；忽略，并给出警告 | 2026.12.20.1 | 2027.3 | `MCPP_XLINGS_PROVIDER=xlings` 与 `MCPP_XLINGS_HOME=<它的 home>` |
+| `workspace-position`：工作空间根自己的 `[toolchain]`、`[indices]`、`[profile.<name>]`、`[target.<triple>]` 标量或 `[xlings]` 按位置到达成员 | 2026.10.10.1 | 2028.1 | `[workspace.toolchain]`、`[workspace.indices]`、`[workspace.profile.<name>]`、`[workspace.target.<selector>]`、`[workspace.xlings]` |
+| `host-module-in-dependencies`：`[dependencies]` 中请求 `host-module = true` 或 `rule_module` 特性的条目，按构建期依赖读取 | 2026.10.11.1 | 2028.1 | `[build-dependencies]` 中的同一条目 |
+| `abi-capability`：`abi:` 运行时能力（`abi:glibc`、`abi:libc=<c>`、`abi:cxxstdlib=<c++>`），按目标侧某一层的需求读取 | 2026.10.26.1 | 2028.1 | `requires = ["mcpp:c-abi=<impl>"]` 或 `["mcpp:c++-abi=<impl>"]` |
+| `undeclared-cxx-runtime`：链接线点名、或链接线上的库需要的、本构建之外的另一套 C++ 运行时，且没有包声明 | 2026.10.26.1 | 2028.1 | 在需要它的包中写 `requires = [{ layer = "mcpp:c++-abi=<impl>", visibility = "private" }]` |
+| `plugin-imports-from-build-dependencies`：构建插件的库导入其自身 `[build-dependencies]` 中以 `host-module = true` 写出的包 | 2026.10.11.1 | 2028.1 | 插件 `[dependencies]` 中的该包 |
+| `pack-universal`：`[pack] universal`——`true` 被拒绝，`false` 被忽略；打包的目标即其腿 | 2026.10.30.1 | 2028.1 | `[pack] targets = ["openkal"]`（全部架构），或一个 `--target` |
+| `platform-universal`：平台的 `[platform] universal`，被忽略；打包的目标即其腿 | 2026.10.30.1 | 2028.1 | 平台中不写；由打包命名目标（`--target openkal`） |
+| `no-universal-flag`：`mcpp pack --no-universal`，单目标打包不再需要它（与目标集合同用时拒绝） | 2026.10.30.1 | 2028.1 | `--target <arch>-<os>`（一条腿） |
+| `quoted-dotted-dependency-key`：带点的加引号依赖键（`"mcpplibs.cmdline" = "0.0.2"`），即一个 TOML 键，按其中的点所拼写的选择器读取；它是一个包与其父包或子包并列时的唯一写法时除外（docs/05） | 2026.11.8.1 | 2028.1 | 不加引号的选择器 `mcpplibs.cmdline = "0.0.2"` |
+| `ambiguous-contract-name`：构建程序以一个名字提问（`dep_dir`、`dep_linkage`、`dep_bin`、`xpkg_dir`），该名字的契约变量由多个依赖或载荷回答，回答为其中的第一个 | 2026.11.21.1 | 2028.1 | 精确的拼写：限定名，或 `xpkg_dir("<ns>", "<name>")`；没有可区分的拼写时，改名其中一个包 |
+| `reopened-dotted-table`：点号键定义了一个表之后，又由 `[表头]` 重新打开它（`[dependencies]` 下写了 `compat.libpng = ...` 之后又写 `[dependencies.compat]`），TOML 1.0 不允许 | 2026.11.27.1 | 2028.1 | 把表头下的条目写成它所扩展的表中的点号键，`compat.zlib = ...`；下一次对该表执行 `mcpp add` 时即如此改写 |
+| `std-in-file-flags`：`flags = [{ glob = ... }]` 条目的 `cxxflags` 中的 `-std=`，它在构建为文件陈述的档位旁另为单个文件设定档位 | 2026.12.22.3 | 2028.1 | `[package] standard = "<档位>"`（描述符中为 `standard`），即包中每个既不提供也不导入模块的单元的档位 |
+| `implicit-default-environment`：未陈述环境的工程使用机器缺省环境中已安装内容的并集：其库进入运行期搜索路径与链接期的 `--sysroot`，其 `bin` 进入测试子进程的 PATH（Windows 除外） | 2026.11.27.1 | 2028.1 | 依赖提供该库或工具的包，或写 `[xlings] subos = "default"` 陈述使用共享环境 |
+| `unmatched-exact-export`：`exports` 中不含通配符、却指名共享镜像未定义之符号的条目，被无声地从发布集合中去掉 | 2026.11.27.1 | 2028.1 | 镜像所定义的名字（C++ 名字写修饰后的形式，或以 `extern "C"` 声明该函数），或把该条目写到定义它的 `[target.<selector>]` 下 |
+| `path-dependency-by-name`：裸依赖键（`i18n = { path = ... }`），其 `path` 或 `git` 的清单声明缺省命名空间之外的命名空间，按它与声明身份共有的名字取包 | 2026.12.20.1 | 2028.1 | 以清单声明的身份为键，`<namespace>.<name> = { path = ... }` |
+| `config-xlings-binary`：config.toml 的 `[xlings] binary`，对 mcpp 的 registry 运行的 xlings 程序（registry 由 mcpp 链入的 libxlings 写入）；忽略，并给出警告 | 2026.12.20.1 | 2028.1 | `[xlings] provider = "xlings"` 与 `[xlings] home = "<它的 home>"`，或 `mcpp self init --provider xlings` |
+| `vendored-xlings-env`：环境变量 `MCPP_VENDORED_XLINGS`，代替 mcpp 自己的而运行的 xlings 程序；忽略，并给出警告 | 2026.12.20.1 | 2028.1 | `MCPP_XLINGS_PROVIDER=xlings` 与 `MCPP_XLINGS_HOME=<它的 home>` |
 
 ## 复现一次构建
 

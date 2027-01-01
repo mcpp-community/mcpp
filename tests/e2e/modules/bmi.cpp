@@ -568,6 +568,60 @@ bmi_schedule = "on"
         helper("check_cached_object_recovery.py", {p.dir().string(), build_dir.string()});
         helper("check_completion_observation.py", {(s::case_dir() / "completion-observation").string()});
     };
+    "1184 a wait for a detached compiler is no process"_test[s::gcc] = [] {
+        // bmi_schedule = "on" gives a module two edges, of which the second waits for the compiler
+        // the first left. mcpp asks for it in its own process: A the build that replays the graph,
+        // with one job, succeeds when that edge's command cannot be started; B the command does the
+        // same for a ninja that is not mcpp's; C so does the build after a change of an interface.
+        s::project p({{"mcpp.toml", "[package]\nname = \"waits\"\nversion = \"0.1.0\"\n\n[toolchain]\ndefault = \"gcc@16.1.0\"\n\n[build]\nbmi_schedule = \"on\"\njobs = 1\n"},
+                      {"src/one.cppm", "export module waits.one;\nexport int one() { return 1; }\n"},
+                      {"src/two.cppm", "export module waits.two;\nimport waits.one;\nexport int two() { return one() + 1; }\n"},
+                      {"src/main.cpp", "import waits.two;\nint main() { return two() == 2 ? 0 : 1; }\n"}});
+        auto r = p.mcpp({"build"}, {.timeout = std::chrono::seconds{300}});
+        expect(fatal(e2e::succeeded(r))) << s::text(r);
+        const auto graphs = s::glob(p.at("target"), ".build/*/build.ninja");
+        expect(fatal(graphs.size() == 1u)) << graphs.size() << " graphs";
+        const auto text = s::read_file(graphs.front());
+        const std::regex waiting{R"((rule cxx_module_obj\n  command = )([^\n]*)(\n))"};
+        if (!std::regex_search(text, waiting)) skip("the schedule on this host has no edge that waits");
+
+        // A
+        const auto written = fs::last_write_time(graphs.front());
+        std::ofstream(graphs.front(), std::ios::binary) << std::regex_replace(text, waiting, "$1./no-such-program-of-this-graph$3");
+        fs::last_write_time(graphs.front(), written);   // the graph the build recorded
+        r = p.mcpp({"build"}, {.timeout = std::chrono::seconds{300}});
+        expect(fatal(e2e::succeeded(r))) << "A: an edge that only waits was started as a program\n" << s::text(r);
+        expect(fatal(s::read_file(graphs.front()).contains("./no-such-program-of-this-graph"))) << "A: the graph was written anew, so the replay was not tried";
+
+        // B
+        expect(fatal(std::regex_search(text, std::regex{R"(rule cxx_module_obj\n  command = \$mcpp bmi-await --slot \$slot --object \$out\n)"})))
+            << "B: the rule's command: " << text.substr(text.find("rule cxx_module_obj"), 120);
+
+        // C
+        p.write("src/one.cppm", "export module waits.one;\nexport int one() { return 1; }\nexport int more() { return 3; }\n");
+        r = p.mcpp({"run"}, {.timeout = std::chrono::seconds{300}});
+        expect(fatal(e2e::succeeded(r))) << "C: " << s::text(r);
+    };
+
+    "1185 a compile waits for memory only while another compiler runs"_test = [] {
+        // The available memory never reaches the threshold here. A a build of one compile at a time
+        // has no compiler to wait for, and no step is held back; B with two at once the second waits
+        // for the first and not for a minute of its own.
+        s::project p({{"mcpp.toml", "[package]\nname = \"scarce\"\nversion = \"0.1.0\"\n"},
+                      {"src/main.cpp", "int a(); int b();\nint main() { return a() + b() == 3 ? 0 : 1; }\n"},
+                      {"src/a.cpp", "int a() { return 1; }\n"}, {"src/b.cpp", "int b() { return 2; }\n"}});
+        const s::options scarce{.env = {{"MCPP_MEMORY_THRESHOLD", std::to_string(std::uint64_t{1} << 50)}}, .timeout = std::chrono::seconds{50}};
+        auto r = p.mcpp({"build", "-j", "1", "--cache", "off"}, scarce);
+        expect(fatal(!r.timed_out)) << "A: a step waited though no other compiler ran\n" << s::text(r);
+        expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r);
+        expect(s::lacks(s::text(r), "waited for memory")) << "A: " << s::text(r);
+
+        for (const auto* file : {"src/a.cpp", "src/b.cpp", "src/main.cpp"}) p.write(file, s::read_file(p.at(file)) + "// again\n");
+        r = p.mcpp({"build", "-j", "2", "--cache", "off"}, scarce);
+        expect(fatal(!r.timed_out)) << "B: two compilers waited for each other\n" << s::text(r);
+        expect(fatal(e2e::succeeded(r))) << "B: " << s::text(r);
+    };
+
     "1039 two builds that find the std module missing compile it once"_test = [] {
         // With the std module entry two projects use removed, the two build at once and both
         // succeed; the entry is whole afterwards (its record and its object). The entry is the

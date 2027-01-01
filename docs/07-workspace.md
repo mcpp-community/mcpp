@@ -270,7 +270,7 @@ declares none. Each use prints a `manifest/workspace-position` warning with the
 package's own and the warning appears only for a member that received a value
 from them, and for a member reached as a dependency only when the build's root
 lies outside the workspace (the root's own build already holds the entries).
-The reading is deprecated since mcpp 2026.10.10.1 and removed from mcpp 2027.1
+The reading is deprecated since mcpp 2026.10.10.1 and removed from mcpp 2028.1
 (`workspace-position`, 51 — Supported Versions). On a root without
 `[package]`, writing a table both ways is refused.
 
@@ -397,7 +397,7 @@ two kinds of tables:
 | Tables | Owner | Effect on the root package | Effect on other members |
 |---|---|---|---|
 | `[workspace]` and every `[workspace.X]` | the workspace | received, its own declarations first | received; `[workspace.dependencies]` through `x.workspace = true` |
-| every other table (`[package]`, `[build]`, `[toolchain]`, `[target.<selector>]`, `[profile.<name>]`, ...) | the root package | its own | none (the position reading above excepted, until mcpp 2027.1) |
+| every other table (`[package]`, `[build]`, `[toolchain]`, `[target.<selector>]`, `[profile.<name>]`, ...) | the root package | its own | none (the position reading above excepted, until mcpp 2028.1) |
 
 The root package's `[build] ldflags` are its own as well: they reach its own
 images, and neither the members' images nor a dependency's shared library.

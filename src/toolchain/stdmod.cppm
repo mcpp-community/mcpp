@@ -123,6 +123,7 @@ import mcpp.toolchain.clang;
 import mcpp.toolchain.fingerprint;
 import mcpp.toolchain.gcc;
 import mcpp.toolchain.hostflags;
+import mcpp.freestanding.target;
 import mcpp.toolchain.linkmodel;
 import mcpp.toolchain.msvc;
 import mcpp.toolchain.msvc_coroutines;
@@ -378,6 +379,11 @@ std::expected<StdDerivation, StdModError> derive_std_module(
     // and parentheses. Apple targets only (hostflags.cppm).
     for (auto const& w : apple_float_macro_words(tc))
         sysroot_flag += std::format(" '{}'", w);
+    // The words of a row a platform defines, as its units have them (mcpp.build.flags). Clang makes a module in two
+    // steps, and states them on both itself (clang.cppm, `module_words`).
+    if (!is_clang(tc))
+        for (auto const& w : mcpp::freestanding::hosted_row_words(tc.targetTriple))
+            sysroot_flag += " " + mcpp::build::command_line::quote(w);
 
     // Deployment target appended here rather than passed to the producer
     // ONLY to keep this command string byte-identical to what earlier

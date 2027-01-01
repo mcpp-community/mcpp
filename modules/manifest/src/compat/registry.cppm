@@ -41,10 +41,11 @@ struct Deprecation {
     std::string_view docs;       // where the reading and its replacement are described
 };
 
-// The month from which the readings deprecated in 2026.10 are removed. A row
-// may name a later floor; docs/51 requires at least two whole calendar months
-// between `since` and `floor`.
-inline constexpr std::string_view kRemovalFloor = "2027.1";
+// The month from which the deprecated readings are removed, the same for every
+// row: a removal comes at most once a year (2026.12.31.2; the rows had named
+// three months of 2027). docs/51 requires at least two whole calendar months
+// between `since` and `floor`; a row deprecated later than that names a later one.
+inline constexpr std::string_view kRemovalFloor = "2028.1";
 
 inline constexpr Deprecation kDeprecations[] = {
     {
@@ -97,7 +98,7 @@ inline constexpr Deprecation kDeprecations[] = {
         "manifest/deprecated", "docs/35-platforms.md",
     },
     {
-        "quoted-dotted-dependency-key", "2026.11.8.1", "2027.2",
+        "quoted-dotted-dependency-key", "2026.11.8.1", kRemovalFloor,
         "a quoted dependency key with dots (`\"mcpplibs.cmdline\" = \"0.0.2\"`): one TOML key, "
         "read as the selector its dots spell; not where it is the only spelling of a package "
         "beside its parent or child (docs/05)",
@@ -105,7 +106,7 @@ inline constexpr Deprecation kDeprecations[] = {
         "manifest/deprecated", "docs/05-dependencies.md",
     },
     {
-        "ambiguous-contract-name", "2026.11.21.1", "2027.2",
+        "ambiguous-contract-name", "2026.11.21.1", kRemovalFloor,
         "a build program's question (`dep_dir`, `dep_linkage`, `dep_bin`, `xpkg_dir`) by a name "
         "whose contract variable several dependencies or payloads answer, answered by the first",
         "the exact spelling: a qualified name, or `xpkg_dir(\"<ns>\", \"<name>\")`; where no "
@@ -113,7 +114,7 @@ inline constexpr Deprecation kDeprecations[] = {
         "build-program/deprecated", "docs/30-build-mcpp.md",
     },
     {
-        "reopened-dotted-table", "2026.11.27.1", "2027.3",
+        "reopened-dotted-table", "2026.11.27.1", kRemovalFloor,
         "a table that a `[header]` reopens after dotted keys defined it (`[dependencies.compat]` "
         "after `compat.libpng = ...` under `[dependencies]`), which TOML 1.0 refuses",
         "the header's entries as dotted keys of the table they extend, `compat.zlib = ...`; "
@@ -121,7 +122,7 @@ inline constexpr Deprecation kDeprecations[] = {
         "manifest/deprecated", "docs/05-dependencies.md",
     },
     {
-        "implicit-default-environment", "2026.11.27.1", "2027.3",
+        "implicit-default-environment", "2026.11.27.1", kRemovalFloor,
         "for a project that states no environment, the union of what the machine's default environment "
         "has installed: its libraries on the run-time search path and the link's `--sysroot`, its `bin` "
         "on a test's PATH outside Windows",
@@ -130,7 +131,7 @@ inline constexpr Deprecation kDeprecations[] = {
         "manifest/deprecated", "docs/23-the-project-environment.md",
     },
     {
-        "unmatched-exact-export", "2026.11.27.1", "2027.3",
+        "unmatched-exact-export", "2026.11.27.1", kRemovalFloor,
         "an `exports` entry without a wildcard that names a symbol the shared image does not define, "
         "dropped from the published set without a word",
         "the name the image defines (its mangled form for a C++ name, or the function declared "
@@ -138,14 +139,14 @@ inline constexpr Deprecation kDeprecations[] = {
         "manifest/deprecated", "docs/04-mcpp-toml.md",
     },
     {
-        "path-dependency-by-name", "2026.12.20.1", "2027.3",
+        "path-dependency-by-name", "2026.12.20.1", kRemovalFloor,
         "a bare dependency key (`i18n = { path = ... }`) whose `path` or `git` manifest declares a "
         "namespace other than the default one, taken by the name it shares with the declared identity",
         "the key as the identity the manifest declares, `<namespace>.<name> = { path = ... }`",
         "manifest/deprecated", "docs/05-dependencies.md",
     },
     {
-        "config-xlings-binary", "2026.12.20.1", "2027.3",
+        "config-xlings-binary", "2026.12.20.1", kRemovalFloor,
         "`[xlings] binary` in config.toml, an xlings program run against mcpp's registry "
         "(the registry is written by the libxlings mcpp links)",
         "[xlings] provider = \"xlings\" with [xlings] home = \"<its home>\", or "
@@ -153,13 +154,13 @@ inline constexpr Deprecation kDeprecations[] = {
         "config/deprecated", "docs/25-home-indices-and-store.md",
     },
     {
-        "vendored-xlings-env", "2026.12.20.1", "2027.3",
+        "vendored-xlings-env", "2026.12.20.1", kRemovalFloor,
         "the environment variable MCPP_VENDORED_XLINGS, an xlings program run instead of mcpp's own",
         "MCPP_XLINGS_PROVIDER=xlings with MCPP_XLINGS_HOME=<its home>",
         "config/deprecated", "docs/25-home-indices-and-store.md",
     },
     {
-        "std-in-file-flags", "2026.12.22.3", "2027.3",
+        "std-in-file-flags", "2026.12.22.3", kRemovalFloor,
         "a `-std=` among the `cxxflags` of a `flags = [{ glob = ... }]` entry, which sets the level of "
         "single files beside the one the build states for them",
         "[package] standard = \"<level>\" (`standard` in a descriptor): the level of every unit of the "
@@ -182,7 +183,7 @@ inline const Deprecation* find_deprecation(std::string_view id) {
     return nullptr;
 }
 
-// "deprecated since mcpp 2026.10.10.1 and removed from mcpp 2027.1"
+// "deprecated since mcpp 2026.10.10.1 and removed from mcpp 2028.1"
 inline std::string deprecation_clause(const Deprecation& d) {
     return std::format("deprecated since mcpp {} and removed from mcpp {}", d.since, d.floor);
 }

@@ -109,6 +109,7 @@ import mcpp.provider;
 import mcpp.provider.select;
 import mcpplibs.os.platform;
 import mcpp.build.command_line;
+import mcpp.freestanding.target;
 import mcpp.libs.path_identity;   // tree_roots: the tree a driver's link leads to
 
 // mcpp.toolchain.clang — the implementation, apart from the interface so that its
@@ -295,6 +296,18 @@ std::filesystem::path staged_std_bmi_path(const std::filesystem::path& outputDir
 // then answered `unable to load precompiled file` (design 2026-10-26 §6.4: a
 // graph-supplied libstdc++ under clang). The `.ixx` spelling is unchanged, so
 // the std module caches built from it keep their identity.
+// What a module of this toolchain is given on both of its steps, the precompile and the code generation, beside the
+// machine (`stdModuleTargetFlags`): a base package's own words (design 2026-11-10 E5, SPEC-002 §2.3
+// `std-module-flags`), which the system's headers need for the module to export them, and the words of a row a platform
+// defines, which every unit that imports the module has (SPEC-016 §2.1).
+static std::string module_words(const Toolchain& tc) {
+    std::string out;
+    for (auto const& w : tc.base.layers.stdModuleFlags) out += " " + w;
+    for (auto const& w : mcpp::freestanding::hosted_row_words(tc.targetTriple))
+        out += " " + mcpp::build::command_line::quote(w);
+    return out;
+}
+
 static std::string module_source_language_flags(const std::filesystem::path& source) {
     const auto ext = source.extension().string();
     if (ext == ".ixx") return " -x c++-module -Wno-include-angled-in-module-purview";
@@ -342,12 +355,8 @@ std::vector<std::string> std_module_build_commands(const Toolchain& tc,
     // The codegen step compiles a BMI, which already carries what the
     // headers contributed; only the machine has to be restated. See
     // Toolchain::stdModuleTargetFlags.
-    // A BASE PACKAGE'S OWN WORDS FOR ITS MODULE (design 2026-11-10 E5,
-    // SPEC-002 §2.3 `std-module-flags`): what the system's headers need for the
-    // module to export them, on both steps.
-    std::string baseModuleWords;
-    for (auto const& w : tc.base.layers.stdModuleFlags) baseModuleWords += " " + w;
-    const std::string codegenFlags = tc.stdModuleTargetFlags + baseModuleWords;
+    const std::string moduleWords  = module_words(tc);
+    const std::string codegenFlags = tc.stdModuleTargetFlags + moduleWords;
     // AND THE PRECOMPILE NEEDS THE MACHINE TOO, FROM WHICHEVER SOURCE HAS IT.
     //
     // `stdModuleTargetFlags` reached only the CODEGEN command, on the reading
@@ -376,7 +385,7 @@ std::vector<std::string> std_module_build_commands(const Toolchain& tc,
     // machine part first and appends the include part), so taking it in
     // preference keeps `--target` off the command line twice.
     std::string precompileFlags =
-        extraFlags.empty() ? codegenFlags : extraFlags + baseModuleWords;
+        extraFlags.empty() ? codegenFlags : extraFlags + moduleWords;
     for (auto const& [file, _] : std_module_files(tc, cacheDir))
         precompileFlags += " -isystem " + mcpp::build::command_line::quote(file.parent_path().string());
     if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
@@ -615,15 +624,11 @@ std::vector<std::string> std_compat_build_commands(const Toolchain& tc,
     const std::string& extraFlags = tc.stdModuleFlags;
     // Same split as the `std` builder above: the second command compiles a BMI
     // and needs the machine restated, not the include paths.
-    // A BASE PACKAGE'S OWN WORDS FOR ITS MODULE (design 2026-11-10 E5,
-    // SPEC-002 §2.3 `std-module-flags`): what the system's headers need for the
-    // module to export them, on both steps.
-    std::string baseModuleWords;
-    for (auto const& w : tc.base.layers.stdModuleFlags) baseModuleWords += " " + w;
-    const std::string codegenFlags = tc.stdModuleTargetFlags + baseModuleWords;
+    const std::string moduleWords  = module_words(tc);
+    const std::string codegenFlags = tc.stdModuleTargetFlags + moduleWords;
     // Same third kind of toolchain as the `std` builder above, same reason.
     const std::string precompileFlags =
-        extraFlags.empty() ? codegenFlags : extraFlags + baseModuleWords;
+        extraFlags.empty() ? codegenFlags : extraFlags + moduleWords;
     // std.compat depends on std, so we need -fmodule-file=std=<std.pcm>
     // Note: the path after = must NOT be shell-quoted separately; the
     // entire -fmodule-file flag is a single token to the compiler.

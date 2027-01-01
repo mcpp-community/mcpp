@@ -55,7 +55,7 @@ glfw = "3.4"                    # Explicit namespace; no fallback search
 
 带点的加引号键 `"mcpplibs.cmdline" = "0.0.2"` 是一个名字中含点的 TOML 键。
 mcpp 把它读作这些点所拼写的选择器，警告该拼法已弃用（自 2026.11.8.1 起，
-2027.2 起移除；docs/51），并给出替代它的不加引号的键：
+2028.1 起移除；docs/51），并给出替代它的不加引号的键：
 `mcpplibs.cmdline = "0.0.2"`。
 同一张表中的一个包与其命名空间下的包（`mcpplibs.mwrap` 与 `mcpplibs.mwrap.opencv`）不能都不加引号——一个名字
 会既是值又是表——因此较短的键加引号就是这些包的写法，不属于弃用。一个前缀可以与任意多个较长的键并存
@@ -635,7 +635,7 @@ protobuf     = { version = "35.1", tools = ["protoc"] }   # 构建期间运行�
 **为兼容保留的读法。** `[dependencies]` 中请求 `host-module = true`、或请求声明了
 `rule_module` 的特性的条目，按 `[build-dependencies]` 的条目读取：这个包服务构建程序
 而不进入目标，与 mcpp 2026.10.11.1 之前相同。该读法自 mcpp 2026.10.11.1 弃用，
-自 mcpp 2027.1 移除（`host-module-in-dependencies`，51 —— 支持的版本）；
+自 mcpp 2028.1 移除（`host-module-in-dependencies`，51 —— 支持的版本）；
 `mcpp why compat` 列出它的使用。
 
 **只含程序的包，只贡献它的程序（mcpp 2026.9.16.1+）。** 一个声明的

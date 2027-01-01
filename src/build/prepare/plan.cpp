@@ -230,7 +230,9 @@ static std::expected<void, std::string> step13_source_packages(PrepareState& sta
                 ctx.sourcePackages.push_back({qualified(state.packages[i].manifest),
                                               normalized,
                                               state.packages[i].manifest.modules.sources});
-            if (i == 0 || normalized == state.root->lexically_normal()) continue;
+            // The project's own tree is swept as the project's -- in a plan of one project. A
+            // workspace has no such sweep: there its package is a dependency as any other (mcpp#1186).
+            if (i == 0 || (!state.workspacePlan() && normalized == state.root->lexically_normal())) continue;
             if (!recorded(normalized))
                 roots.push_back(rootOf(i, std::move(normalized)));
         }
@@ -1333,6 +1335,7 @@ static void step13_graph_and_schedule(PrepareState& state, BuildContext& ctx) {
             machineJobs);
         ctx.plan.scheduleTag         = std::string(mcpp::build::schedule::to_string(decision.strategy));
         ctx.plan.scheduleNinjaJobs   = decision.ninjaJobs;
+        ctx.plan.schedulePlacesPerJob = decision.placesPerJob;
         ctx.plan.scheduleCompilerCap = decision.compilerCap;
         mcpp::log::verbose("build", std::format("schedule: {} — {}",
                                                 ctx.plan.scheduleTag, decision.reason));

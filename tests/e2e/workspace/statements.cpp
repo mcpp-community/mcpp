@@ -318,7 +318,7 @@ assert row["include_dirs"] == ["inc"], row
         expect(fatal(s::no_line(s::text(r), "workspace-position|deprecated since"))) << "R5: the root's own build was told about a position reading: " << s::text(r);
         r = r5.mcpp_in("sub", {"build"}, o);
         expect(fatal(e2e::succeeded(r))) << "R5: the member did not build alone: " << s::text(r);
-        expect(fatal(e2e::contains(s::text(r), "deprecated since mcpp 2026.10.10.1 and removed from mcpp 2027.1")))
+        expect(fatal(e2e::contains(s::text(r), "deprecated since mcpp 2026.10.10.1 and removed from mcpp 2028.1")))
             << "R5: the member built alone was not told the position reading is deprecated: " << s::text(r);
 
         s::project v(tmp / "v", {

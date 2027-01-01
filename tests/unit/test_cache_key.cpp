@@ -6,6 +6,8 @@ import nlohmann.json;
 import mcpp.manifest;
 import mcpp.modgraph.scanner;
 import mcpp.toolchain.detect;
+import mcpp.toolchain.target_rows;
+import mcpp.toolchain.target_schema;
 
 using namespace mcpplibs::mtest;
 
@@ -395,6 +397,34 @@ UTest a_hosted_target_has_no_target_implied_flags_either_way{"CacheKey/AHostedTa
     auto b  = ck::build_axes(tc, m, "-std=c++23", {}, "");
     expect(a.targetImpliedFlags.empty()) << a.targetImpliedFlags.size();
     expect(eq(a.targetImpliedFlags, b.targetImpliedFlags));
+}};
+
+// A ROW A PLATFORM DEFINES, WITH AN OPERATING SYSTEM UNDER IT (2026.12.31.2): its words are on every compile and were
+// not in the key, so a package compiled for one description of the row was taken for another.
+UTest the_words_of_a_defined_hosted_row_are_in_the_key{"CacheKey/TheWordsOfADefinedHostedRowAreInTheKey", [] {
+    namespace tg = mcpp::toolchain::target;
+    tg::DefinitionSet set;
+    set.source = "test:the-words-of-a-defined-hosted-row";
+    for (auto [os, flag] : { std::pair{"toykeya", "-mlong-double-64"}, {"toykeyb", "-mlong-double-80"} }) {
+        tg::Row r{};
+        r.triple       = set.keep(std::format("x86_64-{}", os));
+        r.arch         = set.keep("x86_64");
+        r.os           = set.keep(os);
+        r.objectFormat = set.keep("elf");
+        r.execution    = set.keep(os);
+        r.defined      = true;
+        r.flags        = set.keep(std::vector<std::string>{flag});
+        set.rows.push_back(r);
+    }
+    tg::define(std::move(set));
+    mcpp::manifest::Manifest m;
+    m.package.standard = "c++23";
+    const auto of = [&](std::string triple) {
+        auto tc = freestanding_tc(false); tc.targetTriple = std::move(triple);
+        return ck::build_axes(tc, m, "-std=c++23", {}, "").targetImpliedFlags;
+    };
+    expect(eq(of("x86_64-toykeya"), std::vector<std::string>{"-mlong-double-64"}));
+    expect(eq(of("x86_64-toykeyb"), std::vector<std::string>{"-mlong-double-80"}));
 }};
 
 // THE SAME CLASS OF DEFECT AS THE FREESTANDING ONE ABOVE, FOUND THE SAME WAY

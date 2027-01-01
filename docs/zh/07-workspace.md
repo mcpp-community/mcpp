@@ -243,7 +243,7 @@ default = "llvm@23.1.3"
 任何索引的成员。每次使用打印一条 `manifest/workspace-position` 警告，并给出
 `[workspace.X]` 写法；在带 `[package]` 的根上，这些表首先属于根包，警告只对确实经由它们
 得到值的成员给出；对作为依赖到达的成员，只在构建的根位于该工作空间之外时给出（根自己的构建
-已经包含这些条目）。该读法自 mcpp 2026.10.10.1 弃用，自 mcpp 2027.1 移除
+已经包含这些条目）。该读法自 mcpp 2026.10.10.1 弃用，自 mcpp 2028.1 移除
 （`workspace-position`，51 —— 支持的版本）。在不带 `[package]` 的根上，同一张表两种写法
 并存会被拒绝。
 
@@ -353,7 +353,7 @@ workspace 键。
 | 表 | 归属 | 对根包的作用 | 对其它成员的作用 |
 |---|---|---|---|
 | `[workspace]` 与每一张 `[workspace.X]` | 工作空间 | 接收，根包自己的声明优先 | 接收；`[workspace.dependencies]` 通过 `x.workspace = true` |
-| 其余每一张表（`[package]`、`[build]`、`[toolchain]`、`[target.<selector>]`、`[profile.<name>]`……） | 根包 | 本身的值 | 无（上文的按位置读取除外，直到 mcpp 2027.1） |
+| 其余每一张表（`[package]`、`[build]`、`[toolchain]`、`[target.<selector>]`、`[profile.<name>]`……） | 根包 | 本身的值 | 无（上文的按位置读取除外，直到 mcpp 2028.1） |
 
 根包的 `[build] ldflags` 同样属于它自己：它们到达根包自己的镜像，不到达成员的镜像，
 也不到达依赖的共享库。

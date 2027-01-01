@@ -26,6 +26,7 @@ export namespace mcpp::build::schedule {
 using mcpp::buildopt::schedule::Strategy;
 using mcpp::buildopt::schedule::to_string;
 using mcpp::buildopt::schedule::Decision;
+using mcpp::buildopt::schedule::kPlacesPerJob;
 using mcpp::buildopt::schedule::requested_switch;
 using mcpp::buildopt::schedule::decide_shape;
 

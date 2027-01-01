@@ -1134,6 +1134,7 @@ void write_build_cache_entries(const std::filesystem::path& path,
 struct WrittenGraph {
     bool                     capped = false;   // its compilers run through the capped executor
     bool                     scans = false;    // it has the goal of the scan pass
+    bool                     awaits = false;   // it has edges that wait for a detached compiler
     std::vector<std::string> prefixes;         // what its commands begin with: its own variables that name a tool
 };
 
@@ -1166,6 +1167,7 @@ WrittenGraph written_graph(const std::filesystem::path& ninjaPath) {
     const std::string text = mcpp::libs::contents(in);
     return {.capped = text.contains(" __compiler-cap "),
             .scans = text.contains(std::format("\nbuild {} : phony", mcpp::build::kScannedGoal)),
+            .awaits = text.contains(std::format("\nrule {}\n", mcpp::build::schedule::detach::kAwaitRule)),
             .prefixes = command_prefixes_in(text)};
 }
 
@@ -1720,9 +1722,7 @@ export std::optional<std::string> unreachable_execution(const mcpp::build::Build
 // How many compiles to run at once.
 // Concurrency and the module-edge schedule are resolved together in
 // mcpp.build.schedule.policy and stamped onto the plan, so this reads one value
-// instead of re-deriving it. `scheduleNinjaJobs` is NOT the compiler cap under
-// detach-codegen: a detached compiler stops holding a ninja slot, so ninja is
-// handed a larger number on purpose.
+// instead of re-deriving it.
 // THE read point for "how is this artifact executed".
 //
 // One function, two callers (`mcpp run` and `mcpp test`). Deriving it twice is
@@ -2909,6 +2909,7 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
 
     const auto written = written_graph(ninjaPath);
     std::optional<mcpp::build::schedule::detach::RunScope> compilerRun;
+    int jobs = 0;   // as the graph's first drive had; not stated: this machine's
     // A graph whose compilers run through the capped executor replays inside a
     // generation, as its first drive did.
     if (written.capped) {
@@ -2916,6 +2917,7 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
         // Without it the graph is replanned rather than run unbounded.
         const int cap = mcpp::build::read_compiler_cap_sidecar(stateDir);
         if (cap <= 0) return std::nullopt;
+        jobs = cap;
         auto opened = mcpp::build::schedule::detach::RunScope::begin(outputDir, stateDir, cap);
         if (!opened) { mcpp::ui::error(opened.error()); return 1; }
         compilerRun.emplace(std::move(*opened));
@@ -2945,7 +2947,10 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
     std::optional<mcpp::build::progress::Build> report;
     if (reporting) report.emplace(stateDir);
     const auto run_pass = [&](std::vector<std::string> goals, mcpp::build::progress::PassKind kind) {
-        return mcpp::build::run_graph(graph, {.goals = std::move(goals), .verbose = verbose, .env = childEnv,
+        return mcpp::build::run_graph(graph, {.goals = std::move(goals), .jobs = jobs,
+                                              .own = mcpp::build::schedule::detach::own_steps(compilerRun ? &*compilerRun : nullptr, graph.dir),
+                                              .places = written.awaits ? mcpp::build::schedule::kPlacesPerJob : 1,
+                                              .verbose = verbose, .env = childEnv,
                                               .should_stop = compilerStopped},
                                       report ? &*report : nullptr, written.prefixes, kind);
     };
@@ -2965,6 +2970,8 @@ std::optional<int> run_ninja_fast(const std::string& ninjaProgram,
     const auto bmiRun = mcpp::buildopt::keep::run_end(outputDir);
     for (auto const& line : mcpp::buildopt::keep::summary(bmiRun))
         mcpp::ui::info("note", line);
+    if (const auto held = mcpp::build::schedule::detach::memory_note(usageFile); !held.empty())
+        mcpp::ui::info("note", held);
     if (bmiRun.objectsSame)
         mcpp::log::verbose("build", std::format("{} object(s) compiled to the bytes they had: not archived or linked again",
                                                 bmiRun.objectsSame));

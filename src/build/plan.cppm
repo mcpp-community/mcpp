@@ -651,6 +651,8 @@ struct BuildPlan {
     // when it publishes, so this must exceed the real compiler cap or the ready
     // frontier starves — see the hazard note in schedule/detach_codegen.
     int                             scheduleNinjaJobs = 0;
+    // For the machine's ninja: its slots for one job (buildopt::schedule::Decision).
+    int                             schedulePlacesPerJob = 1;
     int                             scheduleCompilerCap = 0;
     // The memory a compiler may start below (design 2026-11-20 §5.5), in bytes:
     // the compiler executor waits below it (MCPP_MEMORY_THRESHOLD in its env).

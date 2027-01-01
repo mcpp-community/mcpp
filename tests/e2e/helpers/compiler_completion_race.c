@@ -20,7 +20,8 @@ static int waiter(void) {
     size_t n = fread(command, 1, sizeof command - 1, in);
     fclose(in); command[n] = 0;
     char *arg = memchr(command, 0, n);
-    return arg && (!strcmp(arg + 1, "bmi-await") || !strcmp(arg + 1, "bmi-compile"));
+    /* The build itself asks for the compilers it detached; `bmi-await` does where another ninja runs the graph. */
+    return arg && (!strcmp(arg + 1, "build") || !strcmp(arg + 1, "bmi-await") || !strcmp(arg + 1, "bmi-compile"));
 }
 
 static int first_field(const char *path, char *value, size_t capacity) {

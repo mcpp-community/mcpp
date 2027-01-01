@@ -447,8 +447,8 @@ const char* same    = mcpp::xpkg_dir("picolibc-riscv");          // bare name
 
 带命名空间的形式只对该命名空间下声明的包作答，应当优先使用；裸名形式是常见的单条
 声明的便利写法。两个命名空间都声明同一个名字时，裸名按「两个依赖共有的名字不属于任何一个包」
-判定：2027.2 之前它回答**先声明**的那个，构建以弃用的读法 `ambiguous-contract-name` 警告；
-自 2027.2 起它结束程序，并写出带命名空间的形式。两者在包
+判定：2028.1 之前它回答**先声明**的那个，构建以弃用的读法 `ambiguous-contract-name` 警告；
+自 2028.1 起它结束程序，并写出带命名空间的形式。两者在包
 未声明或未安装时都返回 `""` —— 缺失是否致命只有调用方知道，所以由它自己说。
 
 做成接口而不是给一条路径约定，是因为另一种做法是让构建程序把
@@ -1815,8 +1815,8 @@ mcpp 2026.10.11.1 之前的两种写法保留其含义并被弃用（51 —— �
 
 | 写法 | 读作 | 移除版本 |
 |---|---|---|
-| `[dependencies] x = { host-module = true }`，或请求 `rule_module` 特性的 `[dependencies]` 条目 | `[build-dependencies]` 中的同一条目（`host-module-in-dependencies`） | mcpp 2027.1 |
-| 插件的库导入其自身 `[build-dependencies]` 中以 `host-module = true` 写出的包 | 该条目同时作为插件的 `[dependencies]`（`plugin-imports-from-build-dependencies`） | mcpp 2027.1 |
+| `[dependencies] x = { host-module = true }`，或请求 `rule_module` 特性的 `[dependencies]` 条目 | `[build-dependencies]` 中的同一条目（`host-module-in-dependencies`） | mcpp 2028.1 |
+| 插件的库导入其自身 `[build-dependencies]` 中以 `host-module = true` 写出的包 | 该条目同时作为插件的 `[dependencies]`（`plugin-imports-from-build-dependencies`） | mcpp 2028.1 |
 
 每次使用在清单可编辑处给出警告，`mcpp why compat` 列出所有使用。
 
@@ -1881,10 +1881,10 @@ int main() { return grpcgen::generate_all() ? 0 : 1; }
   变量不属于其中任何一个：`MCPP_DEP_AMBIGUOUS_<NAME>` 列出各自只指向其中一个的拼写（对于清单都写 `rules`
   的 `openmui.rules` 与 `gongfu.rules`，即两个限定名），`dep_dir`、`dep_linkage`、`dep_bin` 与 `xpkg_dir`
   以这个名字询问时结束程序，并写出这些拼写。没有任何拼写在变量保留的字符上不同时（`foo-bar` 与 `foo_bar`），
-  列表为空，消息说明需要改名其中一个包。2026.11.21.1 之前回答了的变量（回答两者中的第一个）在 2027.2 之前
+  列表为空，消息说明需要改名其中一个包。2026.11.21.1 之前回答了的变量（回答两者中的第一个）在 2028.1 之前
   照旧回答，属于弃用的读法 `ambiguous-contract-name`：程序询问它的每次构建都警告，`mcpp why compat` 列出它，
   `--strict` 拒绝它（docs/51）。没有程序询问的名字，构建不警告。不经类型化接口、直接读取变量的程序得到相同
-  的值，没有警告；自 2027.2 起第一个回答不再发布。
+  的值，没有警告；自 2028.1 起第一个回答不再发布。
 
 #### 旧版 mcpp 读到用了这些键的 manifest
 
