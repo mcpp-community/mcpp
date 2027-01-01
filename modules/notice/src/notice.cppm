@@ -23,6 +23,7 @@ struct Kind {
 inline constexpr Kind kKinds[] = {
     {"build-program/includes-header", Policy::Once, "docs/30-build-mcpp.md, \"Headers or modules\""},
     {"build-program/reads-outside",   Policy::Once, "docs/30-build-mcpp.md, \"Headers or modules\""},
+    {"build-program/system-macro",    Policy::Once, "docs/30-build-mcpp.md, \"A build program that runs as an image\""},
     {"toolchain/default-changed",     Policy::Once, "docs/20-toolchains.md, \"Resolution and the lock\""},
     {"host-input",                    Policy::Once, "docs/25-home-indices-and-store.md, \"Host inputs\""},
     {"machine-path-in-manifest",      Policy::Once, "docs/25-home-indices-and-store.md, \"Archive directories\""},

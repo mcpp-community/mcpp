@@ -41,6 +41,7 @@ import mcpp.cli.cmd_toolchain;
 import mcpp.pm.commands;
 import mcpp.cli.sheet_subjects;  // `--agent-skill-doc` of what a command's argument names
 import mcpp.toolchain.fingerprint;   // MCPP_VERSION
+import mcpp.toolchain.platform;      // kOkImage
 import mcpp.wire;
 import nlohmann.json;
 import mcpp.cli.cmd_sbom;
@@ -259,7 +260,7 @@ int enter_system_home(int argc, char** argv) {
     // inherited from the directory decides. An ok image cannot set the mask:
     // openkal states no creation mask (mcpplibs.os leaves it undefined there),
     // so the inherited one stands, and is said.
-    if constexpr (mcpplibs::os::is_openkal) {
+    if constexpr (mcpp::toolchain::platform::kOkImage) {
         if (mcpplibs::os::host() != mcpplibs::os::platform::windows)
             mcpp::diag::degraded("home/creation-mask",
                 "this mcpp is an ok image, which cannot set the process's creation mask (umask)",

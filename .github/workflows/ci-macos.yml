@@ -335,6 +335,11 @@ jobs:
         run: |
           python3 .github/tools/check_default_toolchain_docs.py --mcpp "$MCPP_FRESH"
 
+      # A program that ended by a signal says why in its crash report alone; the system writes it a moment later.
+      - name: Forensics — the crash reports of the job (on failure)
+        if: failure()
+        run: sleep 5 && python3 .github/tools/crash_reports.py
+
       - name: Forensics — test-binary link + load state (on failure)
         if: failure()
         run: |
@@ -359,26 +364,6 @@ jobs:
           "$BIN" > run.out 2>&1
           echo "exit=$?"
           head -20 run.out
-          sleep 5
-          echo "--- newest crash report (termination) ---"
-          CR=$(ls -t "$HOME/Library/Logs/DiagnosticReports"/*.ips 2>/dev/null | head -1)
-          if [ -n "$CR" ]; then
-            python3 - "$CR" <<'PY'
-          import json, sys
-          lines = open(sys.argv[1]).read().splitlines()
-          meta = json.loads(lines[0]); body = json.loads("\n".join(lines[1:]))
-          print("proc:", meta.get("app_name"), "| exc:", body.get("exception", {}))
-          print("termination:", body.get("termination", {}))
-          t = [th for th in body.get("threads", []) if th.get("triggered")]
-          for fr in (t[0].get("frames", [])[:12] if t else []):
-              print("  ", fr.get("imageIndex"), fr.get("symbol", fr.get("imageOffset")))
-          imgs = body.get("usedImages", [])
-          for i, im in enumerate(imgs[:12]):
-              print("img", i, im.get("path"))
-          PY
-          else
-            echo "none"
-          fi
 
       - name: "Toolchain: LLVM — build mcpp (self-host)"
         run: |

@@ -227,6 +227,8 @@ mcpp run --pkg-format app --runner other    # a typed --runner still wins
 | default | runs to completion; the exit code is the verdict |
 | `runner_longlived(name)` | has no natural end; the operator ends it |
 | runner 表中的 `longlived = true` | 同上，以数据陈述（2026.11.16.1+） |
+| runner 表中的 `test_env = { NAME = "1" }` | `mcpp test` 为运行器设置、`mcpp run` 不设置的变量；环境已有的变量保持原值（2027.1.2.1+） |
+| runner 表中的 `not_run_exit = 77` | runner 说明它什么都没有运行的状态（2027.1.2.1+） |
 
 `openocd -c "program image.elf verify reset exit"` 会终止，
 `openocd -c "init"` 不会，两者的拼写直到包所选的那个参数为止都一样。
@@ -235,6 +237,22 @@ mcpp run --pkg-format app --runner other    # a typed --runner still wins
 
 `mcpp run --runner debug` 启动一个**服务端**，到此为止。连上去的客户端
 是用户的调试器或 IDE，它通过机器输出协议获得所需信息。
+
+### 没有东西可供运行的 runner（2027.1.2.1+）
+
+面向硬件的 runner 可能找不到接上的板子，或端口被别的程序占用。它的状态此时与
+"测试运行了并且失败"同类，没有接板子的机器会报告与程序无关的失败。
+`not_run_exit` 指出表示这种情形的状态：
+
+```toml
+[target.thumbv7em-none-eabihf]
+runner = { cmd = ["probe-rs", "run", "--chip", "STM32L475VG", "{}"], not_run_exit = 77 }
+```
+
+`mcpp test` 把这样的测试计为未运行，以 runner 输出的最后一行为原因，命令以 2
+退出，与任何未运行的测试相同（[08 — 测试](08-testing.md)）；同时有测试失败时为 1。
+`mcpp run` 原样返回该状态。自己没有这种状态的工具，由一个先查找板子的脚本启动。
+该状态应是程序自己不返回的。
 
 ## 不能重叠的运行
 

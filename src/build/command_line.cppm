@@ -100,6 +100,11 @@ std::string display(const std::vector<std::string>& argv);
 // `"`, `\` or a newline.
 std::vector<std::string> shell_words(std::string_view text);
 
+// The words of a command started without a shell (a host that starts images itself, SPEC-013 §4.3): read as
+// `shell_words` reads them, with no expansion; an operator outside quotes (`| & ; < > ( )` or a newline) and a
+// quote left open are refused, naming the command.
+std::expected<std::vector<std::string>, std::string> direct_words(std::string_view command);
+
 // The words of a response file (`@<file>`) as GCC, Clang and their linkers
 // read one: separated by white space, a part in single or double quotes taken
 // as it is, and a backslash taking the next character, inside quotes or not.
@@ -269,7 +274,8 @@ std::string quote_through_shell(std::string_view s) {
 
 namespace {
 
-std::vector<std::string> split(std::string_view text, bool responseFile) {
+// `syntax`, where asked for: the first operator that stands outside quotes, or the quote left open.
+std::vector<std::string> split(std::string_view text, bool responseFile, char* syntax = nullptr) {
     std::vector<std::string> words;
     std::string cur;
     bool any = false;
@@ -291,14 +297,17 @@ std::vector<std::string> split(std::string_view text, bool responseFile) {
             quote = c;
             any = true;
         } else if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            if (syntax && !*syntax && c == '\n') *syntax = c;
             if (any) words.push_back(std::move(cur));
             cur.clear();
             any = false;
         } else {
+            if (syntax && !*syntax && std::string_view("|&;<>()").contains(c)) *syntax = c;
             cur.push_back(c);
             any = true;
         }
     }
+    if (syntax && !*syntax) *syntax = quote;
     if (any) words.push_back(std::move(cur));
     return words;
 }
@@ -306,6 +315,16 @@ std::vector<std::string> split(std::string_view text, bool responseFile) {
 }  // namespace
 
 std::vector<std::string> shell_words(std::string_view text) { return split(text, false); }
+std::expected<std::vector<std::string>, std::string> direct_words(std::string_view command) {
+    char syntax = 0;
+    auto words = split(command, false, &syntax);
+    if (!syntax) return words;
+    const auto what = syntax == '\'' || syntax == '"' ? std::format("a {} left open", syntax)
+                    : syntax == '\n' ? std::string("more than one line")
+                    : std::format("the operator `{}`", syntax);
+    return std::unexpected(std::format(
+        "the command cannot be started without a shell: it holds {}.\n  command: {}", what, command));
+}
 std::string response_file_body(std::span<const std::string> args, bool gnuQuoting) {
     std::string body;
     for (auto const& a : args) {

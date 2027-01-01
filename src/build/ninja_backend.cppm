@@ -23,6 +23,7 @@ import mcpp.toolchain.detect;
 import mcpp.build.refusal;
 import mcpp.toolchain.model;
 import mcpplibs.os.platform;
+import mcpp.toolchain.platform;
 import mcpp.build.record;     // what a build ran, edge by edge (design 2026-11-20 §5.6)
 import mcpplibs.os.fs;          // the usage file's spelling for the executor
 import mcpp.ui;
@@ -410,6 +411,8 @@ import mcpp.build.command_line;
 import mcpp.run;
 import mcpp.build.action_progress;
 import mcpp.libs.contents;
+import mcpp.libs.copy;
+import mcpp.pack.distribution;   // the launcher a starter beside an image is
 import mcpp.build.schedule.detach_codegen;
 
 namespace mcpp::build {
@@ -419,6 +422,32 @@ std::filesystem::path mcpp_exe_path() {
 }
 
 namespace {
+
+// The starter of a program's image (`BuildPlan::startersBeside`): the image's name without its suffix, beside it.
+std::optional<std::filesystem::path> starter_of(const BuildPlan& plan, const LinkUnit& lu) {
+    if (!plan.startersBeside || lu.kind != LinkUnit::Binary || !lu.output.has_extension()) return std::nullopt;
+    return lu.output.parent_path() / lu.output.stem();
+}
+
+// What it holds: the launcher of a package (`mcpp.pack.distribution`) over the platform's runner, the image beside it.
+std::string starter_text(const BuildPlan& plan, const LinkUnit& lu) {
+    auto const& runner = plan.platform.fields.runner;
+    mcpp::pack::distribution::Launch launch;
+    launch.name   = lu.output.stem().string();
+    launch.runner = runner.cmd;
+    launch.argv0  = runner.argv0;
+    const auto target = mcpp::toolchain::triple::parse(plan.toolchain.targetTriple);
+    launch.entry[target ? target->arch : std::string(mcpp::toolchain::triple::host_triple().arch)] =
+        lu.output.filename().string();
+    launch.beside = true;
+    return mcpp::pack::distribution::posix_launcher(launch);
+}
+
+// Whether this machine starts the graph's commands with no shell between (SPEC-013 §4.3): the rules then use the
+// forms that need none, which are the ones Windows takes.
+bool no_shell() {
+    return mcpplibs::os::host() == mcpplibs::os::platform::windows || mcpp::run::starts_without_a_shell();
+}
 
 // The engine a step of `plan`'s graph starts: the build directory's link
 // (mcpp.build.graph_engine), which is a program in both of mcpp's forms; this
@@ -1683,7 +1712,10 @@ std::string graph_link_library_advice(std::string_view output,
         if (!listed.empty()) listed += ", ";
         listed += "-l" + n;
     }
-    const bool allMusl = std::ranges::all_of(names, musl_answers);
+    const auto answeredByMusl = mcpp::toolchain::target::c_library_link_names("musl");
+    const bool allMusl = std::ranges::all_of(names, [&](const std::string& n) {
+        return std::ranges::contains(answeredByMusl, std::string_view(n));
+    });
     const bool muslOrUnknown = cAbiName.empty() || cAbiName == "musl";
 
     std::string out = std::format(
@@ -2233,7 +2265,9 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // `env` prefix. macOS keeps no such path at all
     // (`runtime_library_path_key`), Windows keeps its PATH.
     const std::string toolEnv = [&]() -> std::string {
-        if ((mcpplibs::os::host() != mcpplibs::os::platform::linux) || plan.toolchain.compilerRuntimeDirs.empty()) return {};
+        if (!mcpp::toolchain::platform::starts_programs_of(mcpplibs::os::platform::linux)
+            || plan.toolchain.compilerRuntimeDirs.empty())
+            return {};
         if (auto facts = mcpp::runtime::elf::inspect_elf_runtime(flags.cxxBinary);
             facts && facts->searchPathTag != mcpp::runtime::elf::SearchPathTag::None)
             return {};
@@ -2520,12 +2554,12 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                                            : std::format("$mmd -MF $out.d{} ", traits.moduleFileDepsFlag))
                    : std::string{};
     const std::string mmd_filter =
-        (needsGnuModuleFilter && (mcpplibs::os::host() != mcpplibs::os::platform::windows))
+        (needsGnuModuleFilter && !no_shell())
         ? " && awk 'NR==1{print;next} /^[^ ]/{exit} {print}' "
           "\"$out.d.raw\" > \"$out.d\" && rm -f \"$out.d.raw\""
         : "";
     const std::string win_depfile_filter =
-        (needsGnuModuleFilter && (mcpplibs::os::host() == mcpplibs::os::platform::windows))
+        (needsGnuModuleFilter && no_shell())
         ? "$mcpp depfile-filter --raw $out.d.raw --out $out.d -- "
         : "";
     // The GNU driver writes the Make rule `$out.d`; the executor gives
@@ -2628,7 +2662,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         return cu.fillsCache ? traits.headerTextFlag : std::string_view();
     };
     append("rule cxx_module\n");
-    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
+    if (no_shell()) {
         const std::string payload = " $local_includes";
         append(std::format("  command = {}{}$cxx{} $cxxflags $unit_cxxflags"
                            " $module_output $module_lang {}{}\n",
@@ -2722,7 +2756,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         // ninja's `restat` compares the output's MTIME, and a compiler that
         // rewrites an equivalent BMI still moves it. What ends the rebuild
         // here is putting the old file back.
-        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
+        if (no_shell()) {
             const std::string payload = " $local_includes";
             append(std::format(
                 "  command = {}{}$cxx{} $cxxflags $unit_cxxflags{} $header_text{} {}$in {}$out\n",
@@ -2746,7 +2780,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         // write one file. Identical to cxx_object except for the language flag
         // that tells the driver this source is a module interface.
         append("rule cxx_module_object\n");
-        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
+        if (no_shell()) {
             const std::string payload = " $local_includes";
             append(std::format("  command = {}{}$cxx{} $cxxflags $unit_cxxflags{} {}{}\n",
                                win_depfile_filter, objectPrefix, rsp_ref(payload), module_src_flags,
@@ -2764,7 +2798,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     }
 
     append("rule cxx_object\n");
-    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
+    if (no_shell()) {
         const std::string payload = " $local_includes";
         append(std::format("  command = {}{}$cxx{} $cxxflags $unit_cxxflags {}{}\n",
                            win_depfile_filter, objectPrefix, rsp_ref(payload), mmd_flag,
@@ -2937,7 +2971,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // expands the words.
     const std::string expandWord = flags.archiverTakesResponseFiles ? std::string{} : std::string(" --expand");
     auto publish_link = [&](std::string cmd, bool archive) {
-        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
+        if (no_shell()) {
             if (archive)
                 return textWord.empty() && expandWord.empty()
                     ? cmd : "$mcpp link-output --output $out" + textWord + expandWord + " -- " + cmd;
@@ -3165,7 +3199,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     }
 
     append("rule runtime_alias\n");
-    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
+    if (no_shell()) {
         // PE has no soname symlink, so the alias is a copy — and a copy of a
         // just-rebuilt DLL is exactly the hazard #311 is about (a program still
         // running from a previous `mcpp run` holds the old one). Route it
@@ -3177,7 +3211,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         append("  command = mkdir -p $$(dirname $out) && rm -f $out && ln -s $$(basename $in) $out\n");
     }
     append("  description = ALIAS $out\n");
-    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
+    if (no_shell()) {
         append("  restat = 1\n");
     }
     append("\n");
@@ -4054,6 +4088,8 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // Each link unit's explicit inputs as its edge spells them, by its
     // build-dir-relative output: the object lists of design 2026-11-19 §8.2.
     std::map<std::string, std::vector<std::filesystem::path>> linkInsByOutput;
+    // The starters beside the images (`starter_of`), which the graph builds by default.
+    std::vector<std::filesystem::path> starters;
     // Link units
     for (auto& lu : plan.linkUnits) {
         attribute(lu.package);
@@ -4481,6 +4517,16 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                 escape_ninja_path(alias),
                 escape_ninja_path(lu.output)));
         }
+
+        // The starter beside the image: written with the graph, placed by it, a product of its own.
+        if (auto starter = starter_of(plan, lu)) {
+            const auto source = std::filesystem::path("starters") / *starter;
+            write_file(plan.outputDir / source, starter_text(plan, lu));
+            (void)mcpp::libs::copy::mark_executable(plan.outputDir / source);
+            append(std::format("build {} : stage_file {} | {}\n", escape_ninja_path(*starter),
+                               escape_ninja_path(source), escape_ninja_path(lu.output)));
+            starters.push_back(*starter);
+        }
     }
     append("\n");
 
@@ -4799,6 +4845,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         for (auto const& d : placedFiles) {
             defaults += " " + escape_ninja_path(d.dest);
         }
+        for (auto const& starter : starters) defaults += " " + escape_ninja_path(starter);
         defaults += actionDefaults;
         append("default" + defaults + "\n");
     }
@@ -5162,7 +5209,7 @@ std::optional<std::string> check_inline_command_lengths(const std::string& manif
         if (auto lit = literalCommand.find(rule); lit != literalCommand.end())
             measured = lit->second;
         auto over = mcpp::build::cmdlimits::check_inline(
-            measured, (mcpplibs::os::host() == mcpplibs::os::platform::windows), /*needsShell=*/(mcpplibs::os::host() != mcpplibs::os::platform::windows));
+            measured, (mcpplibs::os::host() == mcpplibs::os::platform::windows), /*needsShell=*/!no_shell());
         if (!over) continue;
 
         // The edge is named by its FIRST output and the count of the rest:

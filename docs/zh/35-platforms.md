@@ -33,12 +33,12 @@ mcpp run --target x86_64-openkal
 
 ```
     Resolved llvm@23.1.3 → x86_64-openkal → …/xim-x-llvm/23.1.3/bin/clang++
-             the platform's (openkal-platform 0.34.8), replacing your gcc@16.1.0 — override with `[target.x86_64-openkal] toolchain`
+             the platform's (openkal-platform 0.34.10), replacing your gcc@16.1.0 — override with `[target.x86_64-openkal] toolchain`
       Target x86_64-openkal → x86_64-unknown-none-elf
              compiler-runtime  compiler-rt    (libokrt-dev@1.0.1, platform)
              c-abi             musl           (libokrt-dev@1.0.1, platform)
              c++-abi           libc++         (libokrt-dev@1.0.1, platform)
-    Platform openkal-platform 0.34.8 (built-in)
+    Platform openkal-platform 0.34.10 (built-in)
              tools             okld, okprof, okrun (openkal-tools@0.10.2, platform)
              runner            okrun (platform)
              runner debuggee   okrun --debugger {} (platform)
@@ -88,7 +88,7 @@ runner = ["my-okrun", "{}"]
 | 编译标志、`link.flags` | 追加在平台的之后;约定不能删除 |
 | `link.inputs`、`link.seal` | 整体替换 |
 | `layers`、`tools` | 按键替换;`<layer> = false` 不提供该层 |
-| `runner`、`runners` 的每个名字 | `cmd`、`requires` 与 `enabled` 一起替换,`cmd` 被替换的 runner 未写出时为启用;`host`、`hosts`、`exclusive`、`longlived` 未写出时保留;`config.toml` 或工程中不含 `cmd` 的表只改它写出的键(2026.11.16.1) |
+| `runner`、`runners` 的每个名字 | `cmd`、`requires`、`test_env`、`not_run_exit` 与 `enabled` 一起替换,`cmd` 被替换的 runner 未写出时为启用;`host`、`hosts`、`exclusive`、`longlived` 未写出时保留;`config.toml` 或工程中不含 `cmd` 的表只改它写出的键(2026.11.16.1) |
 | 其余字段 | 替换 |
 
 同样的表也可以写在 `~/.mcpp/config.toml` 中,对一台机器生效。图中已有包提供的层交给该包,报告为 `graph`。
@@ -128,6 +128,40 @@ platform = "openkal-platform@0.24.0"
 此后每个构建程序都编译为本机架构的 ok 映像,在 Linux、macOS 与 Windows 上使用同一个工具链,经平台的运行器
 运行。平台自己的工具仍以原生方式构建。`--host-platform` 与 `MCPP_HOST_PLATFORM` 对一次运行选择它,
 `~/.mcpp/config.toml` 中的 `[host]` 对一台机器选择它。
+
+构建程序的依赖也可以有自己的构建程序。平台以 `sysroot` 陈述其 C 库与 C++ 运行时的预制形式时,它们在每一层都同样
+是映像:在构建程序的图中平台只是它的数据(它的 `plugin` 不在那里运行),C 库与运行时取预制形式。没有预制形式的平台,
+嵌套的程序按本机约定构建。因此用作宿主图的平台应当在清单中陈述构建它的映像所需的全部,封装步骤包括在内。
+
+**在自己启动映像的系统上**(2027.1.2.1+)——此时 mcpp 是系统启动的映像,不经装载器——本机是
+`<arch>-openkal`:缺省工具链是 ok 映像平台的工具链,平台的工具取发布的成品而不构建(工具在源码旁写明它的成品,
+`okld = { name = "openkal-tools", version = "0.10.8", published = "xim:okld@0.10.9" }`;这样的系统按取得
+`[xlings]` 载荷的方式取得它,其他机器构建源码、不读这个键),本机架构的映像直接启动,
+不经平台的运行器。mcpp 为构建写出的命令按引号规则分成单词,不经 shell 启动;含 shell 运算符的命令按失败报告并指出
+该命令。工程的钩子与环境脚本仍由 shell 解释。这样的系统尚未发布。
+
+## 目标跟随环境
+
+环境声明取包的平台顺序：工程的 `xlings.toml`、`XLINGS_HOME` 中 `XLINGS_ACTIVE_SUBOS` 所指的环境，或 Luban 系统
+（xpkg 4.10）：
+
+```toml
+[subos]
+platforms = ["openkal", "host"]
+```
+
+openkal 排在首位时，未陈述目标的构建以 `<arch>-openkal` 为目标（2027.1.2.1+），`Target` 行说明来源
+（`the environment's order: openkal, linux`）。`--target`、`[build] target`、配置的缺省目标，以及决定目标的工具链
+（自带目标的，或像 GCC 那样不能构建 ok 映像的）仍按它们所指的目标构建。宿主工具与构建程序按宿主构建。
+
+### 映像旁的启动器
+
+构建目标为 `<arch>-openkal` 且环境把 openkal 排在首位时，产物目录中每个程序的映像（`hello.oke`）旁有一个以程序名
+命名的启动器（`hello`）：即 `mcpp pack` 写出的 POSIX 启动器，经 `PATH` 上找到的平台运行器启动映像，不含本次构建的
+任何路径（2027.1.2.1+）。产物仍是映像。启动器列入产物记录，`mcpp clean` 删除它，构建不再生成它时它被
+移除；`mcpp run` 与 `mcpp test` 不使用它。自行启动映像的宿主不写启动器，Windows 上也不写：不生成 `.cmd`
+（SPEC-014 §4.2），而 Windows 启动器是需要另行构建的程序，那里由 `mcpp run` 启动映像。运行器以路径陈述时不写
+启动器，构建会说明。
 
 ## 宿主上的安排
 
@@ -285,12 +319,25 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
 ```
 
 - **程序写名字,不写位置。** `inputs` 与 `seal` 中的 `okld` 依次在图为本机构建的程序、声明的载荷、`PATH` 中查找。
+- **工具链的程序以角色指名。** 封装步骤中的 `{tool:<role>}` 是目标工具链的程序:`cc`、`cxx`、`ld`、`ar`、`rc`、
+  `as`、`mt`(`mcpp::tool()` 的角色)、`ranlib`、`nm`、`objcopy`、`strip`,或 LLVM 工具链的二进制工具
+  `llvm-<工具>`,例如 `["{tool:llvm-objcopy}", "--strip-debug", "{}"]`。不是角色的名字被拒绝;工具链没有该程序时,
+  构建在链接之前被拒绝。
 - **`{}` 是产物。** 封装步骤中的 `{needed}` 展开为产物所需的共享映像;它前面的 `--with` 在每个映像前重复。
 - **封装步骤失败时不发布。** 上一次成功构建发布的产物保留原位。
 - **直接链接接受依赖的陈述**（2026.12.26.1+）。`driver = "lld"` 时，依赖的 `[build] ldflags`（`-Wl,` 写作它携带的
-  词）、`link_library_dirs` 与 `libraries` 进入 `ld.lld` 的命令行。不写运行时搜索路径。`libraries` 中构建的各
-  目录都没有的名称指系统的库，这样链接的产物没有系统库。C 库自己回应的名称（`m`、`pthread` 等）直接略去；其余的不写入，
-  并给出提示（`build/library-not-at-hand`）。
+  词）、`link_library_dirs` 与 `libraries` 进入 `ld.lld` 的命令行。不写运行时搜索路径。
+- **按名陈述的库要有来源**（2027.1.2.1+）。这样链接的产物没有系统库。依赖图的 C 库包含的名称（musl 的
+  `m`、`pthread`、`dl`、`rt` 等，以及 C 库的包以 `[c-abi-link]` 陈述的名称）已被回应，链接命令行不写任何词。其余名称应是
+  构建持有的某个目录中的文件、本次构建的动作产生的文件，或依赖图中某个包的库目标。否则构建在链接之前被拒绝
+  （`library-not-at-hand`），并指名陈述它的包：依赖提供它的包，或只在有它的系统上陈述它
+  （`[target.'cfg(not(os = "openkal"))'.build]`）。
+- **`ldflags` 中编译器驱动的词**（2027.1.2.1+）。`ld.lld` 由平台直接调用，因此 `-Wl,` 展开，`-pthread` 写作
+  `-lpthread`（按 C 库包含的名称回应），`-rdynamic` 写作 `--export-dynamic`。只指挥驱动或其编译器的词（`-fuse-ld=`、
+  `-flto*`、`-fPIC`、`-fno-*`、`-fstack-*`、`-fvisibility*`、`-march=`、`-std=`、`-stdlib=`、警告等）不写入链接。要求
+  一个库、一个运行时或一种需要驱动才能给出的链接形式的词（`-fopenmp`、`-fsanitize*`、`-fprofile*`、`-static-libgcc`、
+  `-rtlib=`、`-m32`、`--target=` 等）使构建在链接之前被拒绝（`driver-word-in-link`），并指名陈述它的包。`-Wl,` 与
+  `-Xlinker` 携带的词是链接器的词（SPEC-013 §9.2）。
 - **依赖包携带的映像**（2026.12.26.1+）。依赖的链接陈述所指名、后缀为 `shared` 的共享映像属于 `{needed}`；
   `driver = "lld"` 时它同时放置在程序旁。
 - **`-fvisibility=hidden` 下的导出**（2026.12.26.1+）。ELF 共享库的导出表由其包的目标文件生成：库以缺省可见性标注的
@@ -307,6 +354,9 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   `mcpp::seal`、`mcpp::run_host`);其他指令被拒绝,平台提供的包格式除外(`pack-format` 与 `artifact`
   action,例如由暂存树生成 `okb`)。板级支持包的构建程序在构建阶段陈述同样的字段
   ([34](34-authoring-a-bsp.md))。
+- **只有打包需要的程序加以声明。** `plugin_phases = ["pack"]` 使平台的构建程序只在 `mcpp pack` 的准备中运行,其他构建
+  既不编译也不运行它;`"build"` 是其余的每一次准备,不写该键时每次构建都运行。声明该键的平台同时声明
+  `[package] mcpp`:不认识该键的 mcpp 每次构建都运行它。
 - **载体的入口读取它携带的内容。** mcpp 把携带的字节放在 `mcpp_carried_begin` 与 `mcpp_carried_end` 之间
   (入口的名字在 `mcpp_carried_name`):程序为 self-contained 树的运行器时不携带任何内容,运行其第一个参数所指的映像;
   或映像本身;或映像引用其他映像时的单文件所携带的全部映像的一个 stored zip(`PK\x03\x04`,每个映像对齐到

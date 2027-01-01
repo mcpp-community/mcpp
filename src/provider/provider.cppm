@@ -313,6 +313,11 @@ public:
     // The store of mcpp's own home, and a package found in it.
     virtual std::filesystem::path home_store() const = 0;
     virtual std::filesystem::path in_home_store(std::string_view name, std::string_view requiredRel) const = 0;
+    // THE RELEASE OF A PACKAGE OF SOURCES (SPEC-013 §4.3). mcpp reads an index entry by the table of the machine's system,
+    // and the release it asks for is that table's. This is `version` as the provider writes it in a request and names the
+    // directory of the payload; it differs where the machine's own platform is another one: a system that starts images
+    // itself is openkal's, and an entry of sources lists the systems it is built on.
+    virtual std::string source_release(std::string_view version) const = 0;
     // The store under a provider's data root (a project's).
     virtual std::filesystem::path store_in(const std::filesystem::path& dataRoot) const = 0;
     // A directory of `store` that holds the package under an older naming
@@ -433,6 +438,13 @@ struct StoreCollection {
     std::uintmax_t       bytes = 0;
 };
 
+// A package the provider's scope has opted into: where its payload is, and the words that start each program it
+// registered there -- the program's path, or for an image its runner's words and the image.
+struct InstalledPackage {
+    std::filesystem::path dir;
+    std::map<std::string, std::vector<std::string>> start;
+};
+
 class Provider {
 public:
     virtual ~Provider() = default;
@@ -455,6 +467,8 @@ public:
     // installed; one entry per request, in order (empty: the provider cannot
     // say -- a provider before the handshake).
     virtual std::vector<PayloadStatus> status(std::span<const PackageRef> refs) const = 0;
+    // The packages of the scope, with what starts their programs; none where the provider cannot say.
+    virtual std::vector<InstalledPackage> installed() const = 0;
 
     // ── the environment it keeps ──
     virtual std::filesystem::path sysroot() const = 0;     // headers and libraries a build targets
@@ -477,6 +491,9 @@ public:
     virtual int install_with_progress(std::string_view target, const BootstrapProgressCallback& cb,
                                       bool quiet = false) const = 0;
     virtual int install_direct(std::string_view target, bool quiet = false) const = 0;
+    // The packages a first run sets a home up with (`ensure_runner`, `ensure_patchelf`, `ensure_ninja`), each
+    // `<index>:<name>@<version>`: a bundle carries them, since the home it is taken into asks no network for them.
+    virtual std::vector<std::string> home_tools() const = 0;
     // A BUNDLE (design 2026-11-21 §3.2): a directory holding the archives of
     // the packages' closures and a snapshot of each index that resolved them,
     // described by its `bundle.toml`, which other programs add tables to.

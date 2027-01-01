@@ -452,6 +452,91 @@ int main() {
         expect(fatal(e2e::contains(s::text(r), std::format("[target.{}] runner = true", host)))) << "H: the refusal does not name the spelling: " << s::text(r);
     };
 
+    "1238 a runner states what a test's run sets for it"_test[s::unix_shell] = [] {
+        // SPEC-013 §10: `test_env` is set by `mcpp test` for the runner and not by `mcpp run`; a variable the
+        // environment has keeps its value. The runner writes down what it was given.
+        auto p = s::project::scaffold("app");
+        for (const auto& t : s::glob(p.at("tests"), "*.cpp")) fs::remove(t);
+        p.write("src/main.cpp", "int main() { return 0; }\n");
+        p.write("tests/one.cpp", "int main() { return 0; }\n");
+        const auto seen = s::case_dir() / "seen";
+        const auto runner = (s::case_dir() / "runner.sh").string();
+        s::write_executable(runner, std::format("#!/bin/sh\necho \"[$TOY_SAYS]\" > '{}'\nexec \"$@\"\n", seen.string()));
+        const auto base = p.read("mcpp.toml");
+        const auto state = [&](std::string_view value) {
+            p.write("mcpp.toml", base + std::format("\n[target.'cfg(unix)']\nrunner = {{ cmd = [\"{}\"], test_env = {} }}\n", runner, value));
+        };
+        const auto said = [&] { return s::read_file(seen); };
+        state("{ TOY_SAYS = \"waits\" }");
+        auto r = p.mcpp({"test"});
+        expect(fatal(e2e::succeeded(r))) << "test: " << s::text(r);
+        expect(eq(said(), "[waits]\n")) << s::text(r);
+        r = p.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << "run: " << s::text(r);
+        expect(eq(said(), "[]\n")) << s::text(r);
+        r = p.mcpp({"test"}, s::options{.env = {{"TOY_SAYS", "mine"}}});
+        expect(fatal(e2e::succeeded(r))) << "test with the variable set: " << s::text(r);
+        expect(eq(said(), "[mine]\n")) << s::text(r);
+        state("[\"TOY_SAYS\"]");
+        r = p.mcpp({"test"});
+        expect(r.status != 0 && e2e::contains(s::text(r), "test_env must be a table of variables")) << s::text(r);
+    };
+
+    "1240 a runner that found nothing to run on leaves the tests not run"_test[s::unix_shell] = [] {
+        // SPEC-013 §10 `not_run_exit`, mcpp#1190. The runner stands for one that reaches a board: without the file that
+        // is the board it says so and ends with 77, and otherwise it starts the program. A nothing ran: each test is not
+        // run, the reason is the runner's, its words are shown once, and the command ends with 2; `mcpp run` hands the
+        // status on. B the board is there: the tests pass, and one that fails is a failure and not a board's absence.
+        // C without the key the status is a failure, as any other. D a value that is no status is refused. E a build
+        // program states it.
+        auto p = s::project::scaffold("app");
+        for (const auto& t : s::glob(p.at("tests"), "*.cpp")) fs::remove(t);
+        p.write("src/main.cpp", "int main() { return 0; }\n");
+        p.write("tests/one.cpp", "int main() { return 0; }\n");
+        p.write("tests/two.cpp", "int main() { return 0; }\n");
+        const auto board = s::case_dir() / "board";
+        const auto runner = (s::case_dir() / "reach.sh").string();
+        s::write_executable(runner, std::format("#!/bin/sh\nif [ ! -e '{}' ]; then echo looking; echo 'no board on port 3'; exit 77; fi\nexec \"$@\"\n", board.string()));
+        const auto base = p.read("mcpp.toml");
+        const auto state = [&](std::string_view key) {
+            p.write("mcpp.toml", base + std::format("\n[target.'cfg(unix)']\nrunner = {{ cmd = [\"{}\"]{} }}\n", runner, key));
+        };
+        const auto said = [](const e2e::outcome& r, std::string_view what) {
+            const auto text = s::text(r);
+            return std::ranges::distance(text | std::views::split(what)) - 1;
+        };
+        // A
+        state(", not_run_exit = 77");
+        auto r = p.mcpp({"test"});
+        expect(fatal(r.started && r.status == 2)) << "A: " << r.status << ": " << s::text(r);
+        expect(e2e::contains(s::text(r), "0 passed; 0 failed; 2 not run (reach.sh, exit 77: no board on port 3)")) << "A: " << s::text(r);
+        expect(eq(said(r, "looking\n"), 1)) << "A: the runner's words: " << s::text(r);
+        expect(s::lacks(s::text(r), "FAIL")) << "A: " << s::text(r);
+        r = p.mcpp({"run"});
+        expect(fatal(r.started && r.status == 77)) << "A: run: " << r.status << ": " << s::text(r);
+        // B
+        std::ofstream(board) << "";
+        r = p.mcpp({"test"});
+        expect(fatal(e2e::succeeded(r))) << "B: " << s::text(r);
+        p.write("tests/two.cpp", "int main() { return 3; }\n");
+        r = p.mcpp({"test"});
+        expect(fatal(r.started && r.status == 1 && e2e::contains(s::text(r), "1 passed; 1 failed"))) << "B: " << r.status << ": " << s::text(r);
+        // C
+        fs::remove(board);
+        state("");
+        r = p.mcpp({"test"});
+        expect(fatal(r.started && r.status == 1 && e2e::contains(s::text(r), "0 passed; 2 failed"))) << "C: " << r.status << ": " << s::text(r);
+        // D
+        state(", not_run_exit = 0");
+        r = p.mcpp({"test"});
+        expect(r.status != 0 && e2e::contains(s::text(r), "not_run_exit must be a status from 1 to 255")) << "D: " << s::text(r);
+        // E
+        p.write("mcpp.toml", base);
+        p.write("build.mcpp", std::format("import mcpp;\nint main() {{\n    mcpp::runner_spec run;\n    run.not_run_exit = 77;\n    run.arg(\"{}\");\n    run.submit();\n}}\n", runner));
+        r = p.mcpp({"test"});
+        expect(fatal(r.started && r.status == 2 && e2e::contains(s::text(r), "2 not run (reach.sh, exit 77"))) << "E: " << r.status << ": " << s::text(r);
+    };
+
     "1093 a build program states a runner as its table"_test[s::unix_shell] = [] {
         // R2: a dependency's `mcpp::runner_spec` states the default runner with `requires` and
         // `enabled = false`, and a named long-lived one. The run is refused naming the package,

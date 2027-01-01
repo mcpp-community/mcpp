@@ -550,6 +550,7 @@ struct runner_spec {
     bool        longlived = false;    // no natural end; `mcpp test` does not use it
     bool        exclusive = false;    // runs do not overlap
     bool        enabled   = true;     // false: used once a project or this machine enables it
+    int         not_run_exit = 0;     // the status by which it says that it ran nothing; 0: it has none
     runner_spec& arg(const char* token)   { put(cmd_, token); return *this; }
     runner_spec& hosts(const char* pair)  { put(hosts_, pair); return *this; }   // `<os>-<arch>`
     // `requires` is a C++ keyword: the nearest spelling of the table's key.
@@ -559,6 +560,7 @@ struct runner_spec {
         std::printf(",\"host\":");                    json_detail::esc(host);
         std::printf(",\"longlived\":%s,\"exclusive\":%s,\"enabled\":%s",
                     longlived ? "true" : "false", exclusive ? "true" : "false", enabled ? "true" : "false");
+        if (not_run_exit) std::printf(",\"not_run_exit\":%d", not_run_exit);
         if (overflow_) std::printf(",\"overflow\":true");
         std::printf(",\"cmd\":[%s]", cmd_.c_str());
         std::printf(",\"hosts\":[%s]", hosts_.c_str());
@@ -1206,6 +1208,78 @@ inline const char* dep_bin(const char* pkg, const char* tool) {
     if (!*path) std::printf("mcpp:undeclared-tool=%s\t%s\n", pkg, tool);
     return path;
 }
+
+// ── The words that start a program (protocol 25, design 2027-01-01 §7.6) ────
+//
+// A program is not always one file this machine starts: an image of the form a
+// build program has is started by the runner that starts the build program. The
+// engine states those words; of a program the machine starts itself, the words
+// are its path. A command is an argument list, never a line for a shell.
+struct command_words {
+    char text[8192] = "";       // the words, each ended by a NUL
+    int  offset[32] = {};
+    int  count = 0;
+    int  size() const { return count; }
+    bool empty() const { return count == 0; }
+    const char* operator[](int i) const { return text + offset[i]; }
+    struct iterator {
+        const command_words* words;
+        int i;
+        const char* operator*() const { return (*words)[i]; }
+        iterator& operator++() { ++i; return *this; }
+        bool operator!=(const iterator& o) const { return i != o.i; }
+    };
+    iterator begin() const { return {this, 0}; }
+    iterator end() const { return {this, count}; }
+};
+// The words of `lines`, one a line, as a command; `asked` is the call that wants them.
+inline command_words command_of_lines_(const char* lines, const char* asked) {
+    command_words out;
+    unsigned long used = 0;
+    for (const char* from = lines; *from;) {
+        unsigned long length = 0;
+        while (from[length] && from[length] != '\n') ++length;
+        if (out.count == 32 || used + length + 1 > sizeof out.text) {
+            std::printf("build.mcpp: %s: the words are longer than a command_words holds\n", asked);
+            std::exit(2);
+        }
+        out.offset[out.count++] = static_cast<int>(used);
+        std::memcpy(out.text + used, from, length);
+        used += length;
+        out.text[used++] = 0;
+        from += length + (from[length] ? 1 : 0);
+    }
+    return out;
+}
+// The words that start a dependency's host tool, the one `dep_bin` answers with
+// the path of; none where that answers "".
+inline command_words tool_command(const char* pkg, const char* tool) {
+    const char* path = dep_bin(pkg, tool);
+    if (!*path) return {};
+    ContractQuestion_ q;
+    contract_names_(q, "MCPP_DEP_", pkg, tool, "_BIN_", "", "MCPP_DEP_AMBIGUOUS_");
+    std::snprintf(q.question, sizeof q.question, "tool_command(\"%s\", \"%s\")", pkg, tool);
+    char var[sizeof q.var + 16];
+    std::snprintf(var, sizeof var, "MCPP_CMD_OF_%s", q.var);
+    const char* stated = value_of(var);
+    return command_of_lines_(stated && *stated ? stated : path, q.question);
+}
+// The words that start `program` of a package declared in `[xlings.dependencies]`, as xlings starts it: its
+// path, or for an image its runner's words and the image. None where the package registered no such program,
+// and none for a payload that is overridden or not installed.
+inline command_words xpkg_command(const char* ns, const char* name, const char* program) {
+    ContractQuestion_ q;
+    contract_names_(q, "MCPP_XPKG_", ns, name, "_", "_CMD_", "MCPP_XPKG_AMBIGUOUS_");
+    unsigned long end = 0;
+    while (q.var[end]) ++end;
+    put_env_name_(q.var, end, sizeof q.var, program);
+    if (ns && *ns)
+        std::snprintf(q.question, sizeof q.question, "xpkg_command(\"%s\", \"%s\", \"%s\")", ns, name, program);
+    else
+        std::snprintf(q.question, sizeof q.question, "xpkg_command(\"%s\", \"%s\")", name, program);
+    return command_of_lines_(contract_answer_(q.question, q.var, q.ambiguous), q.question);
+}
+inline command_words xpkg_command(const char* name, const char* program) { return xpkg_command("", name, program); }
 
 // ── The objects of a link unit (protocol 20, design 2026-11-19 §8.2) ────────
 //

@@ -13,6 +13,7 @@ using words = std::vector<std::string>;
 using mcpp::build::command_line::response_file_words;
 using mcpp::build::command_line::windows_response_file_words;
 using mcpp::build::command_line::shell_words;
+using mcpp::build::command_line::direct_words;
 
 UTest a_shell_reads_quotes_and_backslashes{"CommandWords/AShellReadsQuotesAndBackslashes", [] {
     expect(eq(shell_words("  -o 'a b'  \"c d\" e\\ f "), (words{"-o", "a b", "c d", "e f"})));
@@ -22,6 +23,18 @@ UTest a_shell_reads_quotes_and_backslashes{"CommandWords/AShellReadsQuotesAndBac
     expect(eq(shell_words("a\\\nb"), (words{"ab"})));
     expect(eq(shell_words("''"), (words{""})));
     expect(eq(shell_words(" \t\n"), (words{})));
+}};
+
+// A COMMAND STARTED WITHOUT A SHELL (SPEC-013 §4.3): the same words, nothing expanded, and no operator.
+UTest without_a_shell_words_are_literal_and_an_operator_is_refused{"CommandWords/WithoutAShellWordsAreLiteralAndAnOperatorIsRefused", [] {
+    auto w = direct_words("cc '-DA=b c' \"-I/x y\" e\\ f $HOME *.o '|' \">\" \\; a\\\nb");
+    if (auto&& failed = expect(fatal(bool(w))); !failed) failed << w.error();
+    expect(eq(*w, (words{"cc", "-DA=b c", "-I/x y", "e f", "$HOME", "*.o", "|", ">", ";", "ab"})));
+    for (std::string_view command : { "a | b", "a && b", "a; b", "a > f", "a < f", "a 2>&1", "(a)", "a\nb", "a 'b" }) {
+        auto refused = direct_words(command);
+        expect(!refused) << command;
+        if (!refused) expect(refused.error().contains(command)) << "the refusal names the command: " << refused.error();
+    }
 }};
 
 UTest a_response_file_takes_the_character_after_every_backslash{"CommandWords/AResponseFileTakesTheCharacterAfterEveryBackslash", [] {

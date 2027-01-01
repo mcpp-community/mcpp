@@ -141,9 +141,12 @@ std::expected<std::string, StdModError> run_capture_command(
     // name a known cause from the diagnostics (precompile_failure_note) never saw them, on any path that precompiles
     // the std module (a build program's as the project's). The standard error of a precompile
     // that succeeds is shown as before.
-    const auto sh = mcpp::run::shell(cmd);
-    auto r = mcpp::run::execute(sh.argv, {.env = env, .streams = mcpp::run::Streams::output_error_kept,
-                                          .one_string = sh.one_string, .text = text});
+    const auto sh = mcpp::run::composed(cmd);
+    if (!sh.refused.empty()) return std::unexpected(StdModError{sh.refused});
+    // Without a shell no command carries `2>&1`: the two streams are read as one there.
+    const auto streams = mcpp::run::starts_without_a_shell() ? mcpp::run::Streams::merged
+                                                             : mcpp::run::Streams::output_error_kept;
+    auto r = mcpp::run::execute(sh.argv, {.env = env, .streams = streams, .one_string = sh.one_string, .text = text});
     if (r.exit_code == 0 && !r.error_output.empty()) mcpp::ui::block(r.error_output);
     if (r.exit_code != 0 && r.output.empty()) r.output = std::move(r.error_output);
     else if (r.exit_code != 0 && !r.error_output.empty()) r.output += "\n" + r.error_output;

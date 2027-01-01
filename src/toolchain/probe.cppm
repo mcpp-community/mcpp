@@ -146,6 +146,7 @@ import mcpp.toolchain.triple;
 import mcpp.provider;
 import mcpp.provider.select;
 import mcpplibs.os.platform;
+import mcpp.toolchain.platform;
 import mcpp.toolchain.apple_sdk;
 import mcpp.invocation;
 import mcpp.effects;
@@ -721,7 +722,7 @@ discover_link_runtime_dirs(const std::filesystem::path& compilerBin,
 }
 
 mcpp::run::Env compiler_env(const Toolchain& tc) {
-    if (mcpplibs::os::host() != mcpplibs::os::platform::linux) return {};
+    if (!mcpp::toolchain::platform::starts_programs_of(mcpplibs::os::platform::linux)) return {};
     if (tc.compilerRuntimeDirs.empty()) return {};
     std::string joined;
     for (auto const& d : tc.compilerRuntimeDirs) {

@@ -76,6 +76,10 @@ struct PackageRef {
     // `tools.<name> = { program = "<program>" }`: a program found in a
     // declared payload or on PATH, not built.
     std::string               program;
+    // `tools.<name> = { ..., published = "xim:<name>@<version>" }`: the finished
+    // program as an ecosystem payload, taken where the host starts images
+    // itself and builds none (SPEC-013 §4.3). Read for `tools` alone.
+    std::string               published;
     // `layers.<layer> = false`: the platform provides no package for the layer.
     bool                      off = false;
     // `layers.<layer> = "xim:<name>@<version>"`: an ecosystem payload, a
@@ -150,6 +154,17 @@ struct Runner {
     // `requires` is.
     std::string              package;
     std::vector<std::string> floor;
+    // WHAT `mcpp test` SETS FOR THIS RUNNER, and `mcpp run` does not: the words
+    // by which the runner's program says more of a program under test (why one
+    // that was asked to end has not). A variable the invocation has keeps its
+    // value. Part of the command, as `requires` is.
+    std::map<std::string, std::string> testEnv;
+    // `not_run_exit = 77`: THE STATUS BY WHICH THE RUNNER SAYS THAT IT RAN
+    // NOTHING -- no board is connected, its port belongs to another program. Any
+    // other status but 0 is the artifact's failure. `mcpp test` counts such a
+    // test as not run; `mcpp run` hands the status on. 0: the runner has none.
+    // Part of the command, as `requires` is.
+    int                      notRunExit = 0;
     // WHETHER THE RUNNER IS USED (R1, design 2026-11-15 §5.1). A runner whose
     // first use fetches a whole machine image or an emulator, or leaves state
     // outside the build tree and the package store, is stated `enabled = false`
@@ -367,6 +382,9 @@ struct Statement {
     // 2026-10-29 §5.1); unset: the rows' own.
     Words                         descriptorKeys;
     Text                          plugin;
+    // `plugin_phases = ["pack"]`: the preparations the program runs in
+    // (`kPluginPhases`); unset: every one.
+    Words                         pluginPhases;
     // `interface = ["<program>", "{request}"]`: what makes the interface by which
     // a program of a system uses a library of the platform's targets (SPEC-014 §6.1).
     Words                         interfaceProgram;
@@ -437,11 +455,40 @@ constexpr bool is_layer(std::string_view k) {
     return false;
 }
 
+// The phases `plugin_phases` names: `pack` is a preparation of `mcpp pack`,
+// `build` every other one.
+inline constexpr std::string_view kPluginPhases[] = { "build", "pack" };
+
+// A PROGRAM OF THE TOOLCHAIN IN A SEAL STEP (SPEC-013 §9.3): `{tool:<role>}`.
+// The roles are those `mcpp::tool()` answers and the binary utilities
+// `[toolchain] tools` names; `llvm-<utility>` is that utility of an LLVM
+// toolchain, and of no other.
+inline constexpr std::string_view kSealToolRoles[] = {
+    "cc", "cxx", "ld", "ar", "rc", "as", "mt", "ranlib", "nm", "objcopy", "strip",
+    "llvm-ar", "llvm-ranlib", "llvm-nm", "llvm-objcopy", "llvm-strip",
+};
+
+// The first `{tool:<name>}` of `word` at or after `from`: where it begins, how
+// long it is, and the name. An unclosed one has no name.
+struct ToolWord {
+    std::size_t      at = 0;
+    std::size_t      size = 0;
+    std::string_view name;
+};
+inline std::optional<ToolWord> find_tool_word(std::string_view word, std::size_t from = 0) {
+    constexpr std::string_view kOpen = "{tool:";
+    const auto at = word.find(kOpen, from);
+    if (at == std::string_view::npos) return std::nullopt;
+    const auto close = word.find('}', at + kOpen.size());
+    if (close == std::string_view::npos) return ToolWord{ at, word.size() - at, {} };
+    return ToolWord{ at, close + 1 - at, word.substr(at + kOpen.size(), close - at - kOpen.size()) };
+}
+
 // The keys a `[platform]` section may carry, and those of its sub-tables. One
 // list per table, read by the parser's unknown-key sweep and by the tests.
 inline constexpr std::string_view kPlatformKeys[] = {
-    "targets", "toolchain", "sysroot", "runner", "runners", "carrier", "plugin", "interface",
-    "universal", "descriptor_keys", "layers", "tools", "build", "link", "versions", "hosted",
+    "targets", "toolchain", "sysroot", "runner", "runners", "carrier", "plugin", "plugin_phases",
+    "interface", "universal", "descriptor_keys", "layers", "tools", "build", "link", "versions", "hosted",
     "define", "provider", "system", "payload", "priority",
 };
 inline constexpr std::string_view kDefineKeys[] = {

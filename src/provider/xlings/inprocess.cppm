@@ -24,6 +24,19 @@ std::expected<void, std::string> create(const std::filesystem::path& home, std::
 // Opens the registry at `home` for this process (one per process: another is refused).
 std::expected<void, std::string> open(const std::filesystem::path& home);
 
+// THE ORDER OF PLATFORMS THE PERSON'S ENVIRONMENT TAKES PACKAGES FROM (design 2027-01-01 §4, §6.1), as libxlings
+// reads it: from the declarations of `project`, of the environment `XLINGS_ACTIVE_SUBOS` names in the home
+// `XLINGS_HOME` (else `~/.xlings` of the person), and of the system. No home is opened. Empty: none states one.
+std::vector<std::string> environment_platforms(const std::filesystem::path& project);
+
+// Whether the version directory `version` of the store entry `entry` (`<ns>-x-<name>`) holds this machine's own
+// release and not one of another platform (`<version>+<platform>`), as libxlings reads the path.
+bool own_release(std::string_view entry, std::string_view version);
+
+// A version as the provider writes a release of `platform`: alone where that is the machine's own platform, else with the
+// platform after it. One word in a request and as the name of the payload's directory.
+std::string release_of(std::string_view version, std::string_view platform);
+
 // Whether the path holds a home the library opens.
 bool holds_home(const std::filesystem::path& home);
 
@@ -59,6 +72,7 @@ std::string mirror(const std::filesystem::path& home);
 
 module :private;
 
+import mcpp.invocation;
 import nlohmann.json;
 import libxlings;
 
@@ -228,6 +242,9 @@ const std::map<std::string, Operation, std::less<>>& operations_() {
         {"payload_status", [](const libxlings::Scope& s, const json& a, Bridge& b) {
              return b.finish(libxlings::resolve::payloads(s, refs_(a), b.call()));
          }},
+        {"list_packages", [](const libxlings::Scope& s, const json& a, Bridge& b) {
+             return b.finish(libxlings::installed::list(s, a.value("filter", std::string{}), b.call()));
+         }},
         {"update_packages", [](const libxlings::Scope& s, const json&, Bridge& b) {
              return refreshed_(b, libxlings::index::sync(s, b.call()));
          }},
@@ -319,6 +336,28 @@ CallResult files_for_(const Location& at, const libxlings::Scope& s, const json&
 }
 
 }  // namespace
+
+std::vector<std::string> environment_platforms(const std::filesystem::path& project) {
+    const auto stated = [](std::string_view name) { return mcpp::invocation::get(std::string(name)).value_or(""); };
+    std::filesystem::path home = stated("XLINGS_HOME");
+    if (home.empty()) {
+        auto user = stated("USERPROFILE");                 // set where the person's home is not `HOME`
+        if (user.empty()) user = stated("HOME");
+        if (!user.empty()) home = std::filesystem::path(user) / ".xlings";
+    }
+    return libxlings::environment::declared_platforms(
+        {.home = home, .active = stated("XLINGS_ACTIVE_SUBOS"), .project = project});
+}
+
+bool own_release(std::string_view entry, std::string_view version) {
+    const auto ref = libxlings::layout::payload_of(std::format("xpkgs/{}/{}", entry, version));
+    return !ref || ref->platform.empty();
+}
+
+std::string release_of(std::string_view version, std::string_view platform) {
+    return libxlings::layout::payload_dir({}, {.name = "package", .version = std::string(version),
+                                               .platform = std::string(platform)}).filename().string();
+}
 
 bool holds_home(const std::filesystem::path& home) {
     std::error_code ec;

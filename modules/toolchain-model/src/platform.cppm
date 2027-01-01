@@ -29,6 +29,7 @@
 export module mcpp.toolchain.platform;
 
 import std;
+import mcpplibs.os.env;
 import mcpplibs.os.platform;
 
 export namespace mcpp::toolchain::platform {
@@ -43,7 +44,19 @@ export namespace mcpp::toolchain::platform {
 // is the build's in both: an image runs on a machine of its own architecture.
 constexpr std::string_view name() { return mcpplibs::os::name(mcpplibs::os::host()); }
 inline constexpr std::string_view host_arch = mcpplibs::os::name(mcpplibs::os::ARCH);
+// Whether this mcpp is an ok image (openkal SPEC clause 12) rather than a program of one system.
+inline constexpr bool kOkImage = mcpplibs::os::is_openkal;
 constexpr bool host_is(mcpplibs::os::platform p) { return mcpplibs::os::host() == p; }
+// Whether the system started this mcpp itself, and mcpp is an image: no loader says that it runs upon another system.
+// Such a system starts images and no program of another (SPEC-013 §4.3).
+inline bool starts_images_alone() {
+    if constexpr (kOkImage) return !mcpplibs::os::env::loader().has_value();
+    else return false;
+}
+// WHOSE PROGRAMS THIS MACHINE STARTS. `host_is` answers the conventions of paths and names, which a system that starts
+// images alone shares with Linux. What is a fact of the programs -- their C library and its loader, an ELF file's search
+// path, the tools that rewrite one -- is asked here.
+inline bool starts_programs_of(mcpplibs::os::platform p) { return host_is(p) && !starts_images_alone(); }
 constexpr std::string_view xpkg_platform() {
     return host_is(mcpplibs::os::platform::windows) ? "windows"
          : host_is(mcpplibs::os::platform::macos)   ? "macosx" : "linux";
@@ -111,6 +124,11 @@ class HostPlatform : public PlatformKey {
 public:
     static HostPlatform current() {
         return HostPlatform({std::string(xpkg_platform())});
+    }
+    // The block of a PROGRAM this machine starts: a toolchain or another tool of an ecosystem index. It differs from
+    // `current()`, by which a package of sources is read, where the system starts images alone.
+    static HostPlatform programs() {
+        return starts_images_alone() ? HostPlatform({"openkal"}) : current();
     }
 
 private:

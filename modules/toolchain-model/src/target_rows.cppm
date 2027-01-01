@@ -66,6 +66,9 @@ bool executes(std::string_view host, std::string_view arch);
 // The execution table itself, for a launcher that carries it as data.
 std::span<const Executes> execution_relations();
 
+// The names a C library of `interfaceName` answers from itself (`[[c-library]]`).
+std::span<const std::string_view> c_library_link_names(std::string_view interfaceName);
+
 // Whether a defined row names this os, or this env under this os: the words the
 // parser accepts beyond its own.
 bool defines_os(std::string_view os);
@@ -190,6 +193,12 @@ const System* find_system(std::string_view name) {
 }
 
 std::span<const Executes> execution_relations() { return mcpp::toolchain::builtin::kExecutes; }
+
+std::span<const std::string_view> c_library_link_names(std::string_view interfaceName) {
+    for (auto const& c : mcpp::toolchain::builtin::kCLibraries)
+        if (c.interfaceName == interfaceName) return c.linkNames;
+    return {};
+}
 
 bool executes(std::string_view host, std::string_view arch) {
     if (const auto dash = host.rfind('-'); dash != std::string_view::npos && host.substr(dash + 1) == arch)

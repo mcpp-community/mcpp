@@ -323,6 +323,9 @@ constexpr std::size_t kMainConsumer = static_cast<std::size_t>(-1);
         // program's) is then resolved with it, in whichever order the two
         // arrive (mcpp#956).
         std::string                          groupConstraint;
+        // The package is named by its place alone (`platform = { path = "..." }`): no table holds a key for it, and
+        // its identity is the one its manifest declares.
+        bool                                 byPlace = false;
         // The request is of the target's reading of its consumer's table
         // alone: a `[target.<selector>.dependencies]` entry the row of this
         // machine does not match (SPEC-004 §4.8). Its edge does not make the
@@ -670,6 +673,12 @@ struct PrepareState {
         return out;
     }
     std::filesystem::path runtimeWorkspaceRoot;
+    // THE TARGET THE PERSON'S ENVIRONMENT MAKES THE DEFAULT (design 2027-01-01 §6.1), and the order of platforms it
+    // was read from; empty where the build states a target or a toolchain that decides one, or none is declared.
+    std::string environmentTarget;
+    std::string environmentOrder;
+    // The platform that order begins with, whatever the build states; empty for a host tool and where none is declared.
+    std::string environmentFirst;
     mcpp::provider::runtime::RuntimeSelection runtimeSelection;
     std::filesystem::path workRoot;
     // The project whose `.mcpp/` the custom indices are registered in and their
@@ -879,6 +888,9 @@ struct PrepareState {
     std::set<std::string> xlingsSkipped;
     // Package keys a build program asked for, installed on request.
     std::set<std::string> requestedPayloads;
+    // What the provider's scope has opted into, with what starts its programs (`mcpp::xpkg_command`): asked when
+    // a build program is first told of a declared payload, and again after one is installed on request.
+    std::optional<std::vector<mcpp::provider::InstalledPackage>> installedPackages;
     // A toolchain named by path, or stated by the build program (mcpp#755):
     // the description the resolver uses, and the decision it is reported as.
     std::optional<mcpp::manifest::LocalToolchain> localToolchain;
@@ -1654,6 +1666,11 @@ void fill_target_build_env(mcpp::build::BuildProgramEnv& e,
 // where the target side is.
 void apply_graph_cxx_abi(mcpp::build::BuildProgramEnv& e,
                          const std::vector<mcpp::modgraph::PackageRoot>& packages);
+// The program `{tool:<role>}` names in a seal step (SPEC-013 §9.3): the
+// target's toolchain's, the one `mcpp::tool()` answers for the role; empty
+// where that toolchain has none.
+std::filesystem::path seal_tool(const mcpp::manifest::Manifest& m,
+                                const mcpp::toolchain::Toolchain& tc, std::string_view role);
 std::string min_platform_version(const mcpp::manifest::Manifest& m,
                                  const mcpp::toolchain::triple::Triple& t,
                                  const std::filesystem::path& compilerPath);
@@ -1763,6 +1780,8 @@ payloads_to_provision(PrepareState& state,
 std::optional<std::string> dependency_override_refusal(const PrepareState& state);
 // `MCPP_XPKG_<NS>_<NAME>_{DIR,SOURCE,PROGRAM}` for what `owner` and the host
 // modules compiled into consumer `consumer`'s program declared.
+// The packages the provider's scope has opted into, asked once a preparation and again after an install on request.
+std::span<const mcpp::provider::InstalledPackage> registered_packages(PrepareState& state);
 void fill_xpkg_env(PrepareState& state, mcpp::build::BuildProgramEnv& e,
                    const mcpp::manifest::Manifest& owner, std::size_t consumer);
 // After a run of `who`'s build program into `m`: when it asked for payloads,
@@ -2003,6 +2022,9 @@ std::expected<std::vector<std::string>, std::string> declared_modules_for(
 // graph_provisioning.cpp: the closures a build program's environment is filled
 // by, and the root package.
 std::expected<void, std::string> step4b_define_provisioning_closures(PrepareState& state);
+std::optional<std::string> step4b_group_version(const PrepareState& state, const WorkItem& item,
+                                                const std::string& name,
+                                                const mcpp::manifest::DependencySpec& spec);
 std::expected<void, std::string> step4b_pin_to_platform_group(PrepareState& state, WorkItem& item,
                                                               const std::string& name,
                                                               mcpp::manifest::DependencySpec& spec);
@@ -2010,13 +2032,26 @@ void step4b_read_platform_group(PrepareState& state, const std::string& resolved
 std::expected<void, std::string> step4b_platform_within_engine(PrepareState& state);
 void step4b_platform_member_edges(PrepareState& state);
 void step5_platform_toolchain(PrepareState& state);
+// The package at `root` is the platform's program (SPEC-013 §12), and whether
+// this preparation is of a phase the platform states it runs in (§12.1).
+bool is_platform_plugin(const PrepareState& state, const std::filesystem::path& root);
+bool platform_plugin_runs(const PrepareState& state);
 void step13_platform_statement(PrepareState& state);
+// A library a link without a system's libraries names must have a source, or
+// the build is refused before it links (SPEC-013 §9.2, link_names.cpp).
+std::expected<void, std::string>
+check_named_libraries(PrepareState& state, BuildContext& ctx, bool linksSomething);
+// Whether the programs of `plan` get a starter beside their image (SPEC-013 §4.3).
+bool starts_through_starters(const PrepareState& state, const BuildPlan& plan);
 // The platform's statement and the compile words it states for a unit of C++,
 // as they stand now (the std module's are asked for before step 13).
 mcpp::manifest::platform::Statement platform_statement(const PrepareState& state,
                                                        std::vector<std::string>* conflicts = nullptr);
 std::vector<std::string> platform_unit_cxxflags(const PrepareState& state);
 std::expected<void, std::string> step13_finish_platform(PrepareState& state, BuildContext& ctx);
+// The published programs of the platform's tools on a host that starts images itself, as (address, who states it)
+// claims of the graph's tool payloads (SPEC-013 §4.3); empty on every other host.
+std::vector<std::pair<std::string, std::string>> published_tool_claims(const PrepareState& state);
 // The run-time a package of the graph supplies built, and the form of it each
 // role of this plan takes (runtime_form.cpp, SPEC-002 §2.5).
 std::expected<void, std::string> step13_built_runtime(PrepareState& state, BuildContext& ctx);

@@ -409,6 +409,7 @@ reason define-unknown
 reason define-value
 reason dependency-key-identity
 reason device-source-unconsumed
+reason driver-word-in-link
 reason emit-inside-a-package
 reason environment-declaration
 reason exclusive-capability
@@ -425,6 +426,7 @@ reason interface-not-provided
 reason layer-cycle
 reason layer-ordering
 reason layer-requirement
+reason library-not-at-hand
 reason lld-required-absent
 reason local-toolchain
 reason lock-unavailable
@@ -473,6 +475,7 @@ reason vcs-unavailable
 reason version-floor-unmet
 notice build-program/includes-header
 notice build-program/reads-outside
+notice build-program/system-macro
 notice build/msvc-nostdlib
 notice bundle-lacks-target
 notice host-input

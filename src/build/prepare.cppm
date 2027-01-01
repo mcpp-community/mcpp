@@ -1117,6 +1117,9 @@ export struct BuildOverrides {
     bool describes()  const { return intent == PrepareIntent::Describe; }
     bool configures() const { return intent == PrepareIntent::Configure || intent == PrepareIntent::RunBuilt; }
     bool compiles()   const { return intent != PrepareIntent::RunBuilt; }
+    // `mcpp fetch --to`: the machine a bundle is for has an empty tool store and builds each tool, so the graph of a
+    // tool this machine's store holds is resolved too, and what it takes is recorded (effects::packages_used).
+    bool        for_bundle = false;
     // #355 tool provisioning re-enters prepare_build for the tool package. A
     // tool package's own build.mcpp may legitimately want another tool (gRPC's
     // wants protoc), so the depth cannot be 1 — but an unbounded chain is a
@@ -1358,6 +1361,13 @@ export struct BuildOverrides {
     // host graph's platform, given to the build programs' sub-build (SPEC-013
     // §6). Read as the flag tier; empty on every other prepare.
     std::string              platform_choice;
+    // THE GRAPH OF A BUILD PROGRAM BUILDS ITS OWN PROGRAMS UNDER THE SAME
+    // HOST PLATFORM (SPEC-013 §4.2, B1), where that platform states its C
+    // library and C++ run-time in a prebuilt form. From sources, every level
+    // would need the programs of the level above it. A tool on a system that
+    // starts images itself is built so too (§4.3). Stated by the caller of
+    // the sub-build and recorded in the graph's marker.
+    bool                     programs_under_platform = false;
 };
 
 // ── git dependency helpers ──────────────────────────────────────────────────

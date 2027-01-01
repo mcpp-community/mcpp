@@ -152,6 +152,13 @@ struct Offer {
     std::span<const std::string_view> hosts;
 };
 
+// THE NAMES A C LIBRARY ANSWERS FROM ITSELF (SPEC-013 §9.2), by its interface
+// (`musl`): a link statement of one needs no library of its own.
+struct CLibrary {
+    std::string_view interfaceName;
+    std::span<const std::string_view> linkNames;
+};
+
 // A DEFAULT (design 2026-11-21, offline and toolchain defaults §3.7): what a
 // build that states nothing takes on a host -- the first run's toolchain, or a
 // bootstrap tool. `of` names it (`toolchain`, `ninja`, `patchelf`), `use` is

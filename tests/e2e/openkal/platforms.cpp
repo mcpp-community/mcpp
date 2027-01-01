@@ -2,9 +2,10 @@
 // the default platform release, a target a platform defines, the platform skeleton, and a row a
 // platform defines taking nothing of the payload's host (formerly tests/e2e/952, 1020, 1021,
 // 1025, 1040, 1049, 1057), a bare-metal row a platform defines compiled for its clang triple
-// (1157), the package index naming a row's platform (1106), and a platform's
+// (1157), the package index naming a row's platform (1106), the starter beside an image (1235), and a platform's
 // plugin resolving apart from the project's build program and a series skipping a release the
-// build cannot use (972).
+// build cannot use (972), a seal step that takes a program of the toolchain by its role (1226)
+// and the phases a platform's program runs in (1227), a row with Linux's ABI whose programs run on another system (1237).
 import std;
 import mcpplibs.mtest;
 import mcpp.test.support;
@@ -319,7 +320,9 @@ int main() {
         // program's first (nothing is merged or replaced, and the lock has one version); C a
         // package only a build program uses is not bound; D the program asks twice, from two
         // of its libraries, and keeps the target's version (each request alone admits the
-        // index's newest, which a merge of the program's own ranges took).
+        // index's newest, which a merge of the program's own ranges took); E the build programs
+        // are built under the platform too (`[host]`), whose group then stands over the version
+        // the project's graph took for them: the two were refused as a package's own request.
         const auto tmp = s::case_dir();
         s::project(tmp / "plat", {{"mcpp.toml", "[package]\nname    = \"group-platform\"\nversion = \"0.1.0\"\n\n[platform]\ntargets = [\"x86_64-linux-gnu\", \"aarch64-linux-gnu\", \"aarch64-macos\", \"x86_64-macos\"]\n\n[platform.versions]\nfam = \"1.1.0\"\n"}});
         const auto library = [&](std::string_view name, std::string_view dependencies) {
@@ -347,8 +350,8 @@ int main() {
                                        {".mcpp/.xlings/data/xpkgs/acme.fam/1.2.0/src/fam.cppm", std::string(unit)},
                                        {"build.mcpp", "import std;\nimport mcpp;\nint main() { return 0; }\n"},
                                        {"src/main.cpp", "int main() { return 0; }\n"}});
-        const auto use = [&](std::string_view dependencies, std::string_view tools = "tool = { path = \"../tool\" }\n") {
-            proj.write("mcpp.toml", std::format("[package]\nname    = \"proj\"\nversion = \"0.1.0\"\n\n[indices]\nacme = {{ path = \"local-index\" }}\n\n[target.'cfg(any(linux, macos))']\nplatform = {{ path = \"../plat\" }}\n\n{}\n[build-dependencies]\n{}\n[targets.proj]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n", dependencies, tools));
+        const auto use = [&](std::string_view dependencies, std::string_view tools = "tool = { path = \"../tool\" }\n", std::string_view host = "") {
+            proj.write("mcpp.toml", std::format("[package]\nname    = \"proj\"\nversion = \"0.1.0\"\n\n{}[indices]\nacme = {{ path = \"local-index\" }}\n\n[target.'cfg(any(linux, macos))']\nplatform = {{ path = \"../plat\" }}\n\n{}\n[build-dependencies]\n{}\n[targets.proj]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n", host, dependencies, tools));
             fs::remove(proj.at("mcpp.lock"));
             return proj.mcpp({"build", "--configure-only"}, inherited);
         };
@@ -372,6 +375,10 @@ int main() {
         expect(fatal(e2e::succeeded(r))) << "D: " << s::text(r);
         expect(fatal(!e2e::contains(proj.read("mcpp.lock"), "version = \"1.2.0\""))) << "D: the program's second request moved it off the target's version: " << proj.read("mcpp.lock");
         expect(fatal(s::no_line(proj.read("mcpp.lock"), R"(fam\+b[0-9a-f]{12})"))) << "D: the lock records a second version for the program: " << proj.read("mcpp.lock");
+        // E: as C, with the build programs under the platform.
+        s::project(tmp / "under", {{"mcpp.toml", "[package]\nname    = \"under-platform\"\nversion = \"0.1.0\"\n\n[platform]\ntargets = [\"x86_64-linux-gnu\", \"aarch64-linux-gnu\", \"aarch64-macos\", \"x86_64-macos\"]\nrunner = [\"/usr/bin/env\", \"{}\"]\n\n[platform.versions]\nfam = \"1.1.0\"\n"}});
+        r = use("", "tool = { path = \"../tool\" }\n", "[host]\nplatform = { path = \"../under\" }\n\n");
+        expect(fatal(e2e::succeeded(r))) << "E: the group refused a version no package asked for: " << s::text(r);
     };
 
     "972 a project's program and its platform's plugin take two versions of one library"_test[s::unix_shell][s::gcc][s::fresh_sandbox] = [] {
@@ -629,6 +636,82 @@ int main() {
                      && e2e::contains(s::text(r), "v0.1.0: its version group names fam 1.1.0, and proj requests '=1.0.0'"))) << "C: the refusal does not name each release and its request: " << s::text(r);
     };
 
+    "1233 a driver's word in a direct link"_test[s::llvm][s::python3] = [] {
+        // SPEC-013 §9.2: a link ld.lld is started for reads no driver. A -pthread, -rdynamic and -Wl, of a
+        // dependency are written as the linker's words and the image links; B a word the linker has none for
+        // refuses the build before the link, naming the package.
+        auto app = s::project::scaffold("app");
+        const auto words = [&](std::string_view ldflags) {
+            app.write("pkg/mcpp.toml", std::format("[package]\nname = \"words\"\nversion = \"0.1.0\"\n"
+                                                   "[build]\nldflags = [{}]\n[targets.words]\nkind = \"lib\"\n", ldflags));
+        };
+        app.write("pkg/src/words.cppm", "export module words;\n");
+        words("\"-pthread\", \"-rdynamic\", \"-lm\", \"-Wl,--gc-sections\", \"-fuse-ld=lld\", \"-fPIC\", \"-fstack-protector-strong\"");
+        app.write("mcpp.toml", app.read("mcpp.toml") + "\n[dependencies]\nwords = { path = \"pkg\" }\n");
+        auto r = app.mcpp({"build", "--target", "x86_64-openkal"});
+        expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r);
+        words("\"-fopenmp\"");
+        r = app.mcpp({"build", "--target", "x86_64-openkal"});
+        expect(fatal(!e2e::succeeded(r))) << "B: a driver's word was not refused: " << s::text(r);
+        expect(e2e::contains(s::text(r), "`-fopenmp`, stated by words@0.1.0")) << "B: " << s::text(r);
+    };
+
+    "1234 the default target follows the environment"_test[s::elf][s::llvm][s::gcc] = [] {
+        // SPEC-013 §4.3: where the environment takes packages from openkal first, a build that states no target is for
+        // openkal. A a project's declaration makes it, and the report says why; B without the declaration the build
+        // is this machine's again, not the recorded one replayed; C so is one with --target or [build] target for this
+        // machine; D the declaration of the environment in XLINGS_HOME decides as the project's does; E a stated
+        // gcc, which builds no ok image, keeps this machine's target.
+        auto app = s::project::scaffold("app");
+        // The `Target` line says what the build is for; another line may name the configuration before it.
+        const auto is_for = [](const e2e::outcome& r, const std::string& triple) {
+            return s::has_line(s::text(r), "^ *Target +" + triple + "( |;|$)");
+        };
+        const auto manifest = app.read("mcpp.toml");
+        const fs::path home = s::case_dir() / "xlings-home";
+        fs::create_directories(home);
+        const s::options here{.env = {{"XLINGS_HOME", home.string()}, {"XLINGS_ACTIVE_SUBOS", std::nullopt}}};
+        const std::string order = "[subos]\nplatforms = [\"openkal\", \"host\"]\n";
+        const std::string why = "the environment's order: openkal";
+        app.write("xlings.toml", order);
+        auto r = app.mcpp({"build"}, here);
+        expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r);
+        std::smatch m;
+        const auto said = s::text(r);
+        expect(fatal(std::regex_search(said, m, std::regex(R"((x86_64|aarch64)-openkal)")))) << "A: " << said;
+        const std::string arch = m[1].str(), native = arch + "-linux-gnu";
+        expect(e2e::contains(said, why + ", linux")) << "A: the report does not say why: " << said;
+
+        app.remove("xlings.toml");
+        r = app.mcpp({"build"}, here);
+        expect(fatal(e2e::succeeded(r))) << "B: " << s::text(r);
+        expect(is_for(r, native)) << "B: " << s::text(r);
+
+        app.write("xlings.toml", order);
+        r = app.mcpp({"build"}, here);
+        expect(is_for(r, arch + "-openkal")) << "B: the declaration came back: " << s::text(r);
+        r = app.mcpp({"build", "--target", native}, here);
+        expect(fatal(e2e::succeeded(r))) << "C: " << s::text(r);
+        expect(is_for(r, native)) << "C: --target did not decide: " << s::text(r);
+        app.write("mcpp.toml", manifest + "\n[build]\ntarget = \"" + native + "\"\n");
+        r = app.mcpp({"build"}, here);
+        expect(fatal(e2e::succeeded(r))) << "C: " << s::text(r);
+        expect(is_for(r, native)) << "C: the manifest did not decide: " << s::text(r);
+        app.write("mcpp.toml", manifest);
+
+        app.remove("xlings.toml");
+        fs::create_directories(home / "subos" / "current");
+        s::write_executable(home / "subos" / "current" / "xlings.toml", "[subos]\nplatforms = [\"openkal\"]\n");
+        r = app.mcpp({"build"}, here);
+        expect(fatal(e2e::succeeded(r))) << "D: " << s::text(r);
+        expect(e2e::contains(s::text(r), why) && is_for(r, arch + "-openkal")) << "D: " << s::text(r);
+
+        app.write("mcpp.toml", manifest + std::format("\n[toolchain]\ndefault = \"gcc@{}\"\n", s::gcc_version()));
+        r = app.mcpp({"build"}, here);
+        expect(fatal(e2e::succeeded(r))) << "E: " << s::text(r);
+        expect(is_for(r, native)) << "E: a stated gcc did not keep this machine's target: " << s::text(r);
+    };
+
     "1025 the default platform is one release"_test[s::llvm][s::python3] = [] {
         // A a project stating no platform builds x86_64-openkal over the engine's pin of
         // openkal-platform and locks it; B a lock recording another release does not decide,
@@ -790,6 +873,63 @@ cflags = ["-DTOY_SYSTEM=1"]
         app.write("mcpp.toml", replaced(app.read("mcpp.toml"), "[target.x86_64-toyos]\nplatform = { path = \"../toy\" }\n", ""));
         r = app.mcpp({"build", "--target", "x86_64-toyos"});
         expect(fatal(e2e::contains(s::text(r), "unknown target 'x86_64-toyos'"))) << "without the platform the request was not an unknown target: " << s::text(r);
+    };
+
+    "1237 a linux abi row of another system is built over a base without a loader"_test[s::elf][s::llvm] = [] {
+        // SPEC-016 §6: a row with Linux's ABI whose programs run on another system (`execution`) is not started by
+        // this machine's loader, whatever its processor: its base need not carry one. And a platform named by its
+        // place alone is no dependency key: its namespace is the one its manifest states, and no spelling is asked for.
+        const auto t = s::case_dir();
+        s::project toy(t / "toy", {{"mcpp.toml", std::format(R"([package]
+namespace = "toys"
+name      = "toy-platform"
+version   = "0.1.0"
+
+[platform]
+toolchain = "llvm@{}"
+
+[[platform.define]]
+triple        = "{}-linux-toyc"
+clang-triple  = "{}-unknown-linux-gnu"
+object-format = "elf"
+family        = "unix"
+execution     = "toyos"
+
+[[platform.provider]]
+serves  = ["{}-linux-toyc"]
+sysroot = {{ path = "base", provides = ["mcpp:c-abi=musl"] }}
+hosted  = true
+
+[platform.link]
+driver = "compiler"
+
+[platform.layers]
+"compiler-runtime" = false
+"c++-abi" = false
+)", s::llvm_version(), host_arch, host_arch, host_arch)},
+                                   {"base/usr/include/toy.h", "#define TOY_BASE 1\n"},
+                                   {"base/usr/lib/crt1.o", ""}, {"base/usr/lib/crti.o", ""}, {"base/usr/lib/crtn.o", ""}});
+        const auto row = std::format("{}-linux-toyc", host_arch);
+        s::project app(t / "app", {{"mcpp.toml", std::format(R"([package]
+name    = "toyapp"
+version = "0.1.0"
+
+[build]
+sources = ["src/*.c"]
+ldflags = ["-nostdlib", "-shared"]
+
+[targets.toyapp]
+kind = "bin"
+main = "src/main.c"
+
+[target.{}]
+platform = {{ path = "../toy" }}
+)", row)},
+                                   {"src/main.c", "#include <toy.h>\nint start(void) { return TOY_BASE; }\n"}});
+        const auto r = app.mcpp({"build", "--target", row});
+        expect(fatal(e2e::succeeded(r))) << "a base without a loader was refused for a row of another system: " << s::text(r);
+        expect(e2e::contains(s::text(r), "the artifacts are for toyos, not this machine")) << "the build judged a foreign artifact by this machine: " << s::text(r);
+        expect(!e2e::contains(s::text(r), "deprecated")) << "a platform named by its place is reported as a dependency key: " << s::text(r);
     };
 
     "1225 the words of a defined row reach every unit and the key of a cached package"_test[s::elf][s::llvm] = [] {
@@ -1159,6 +1299,317 @@ main = "src/main.c"
         expect(fatal(failed(r))) << "C: a package directive in a platform phase was taken\n" << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "build.mcpp stated `mcpp:cfg=` in its platform phase"))) << "C: " << s::text(r);
     };
+
+    "1226 a platform's seal takes the toolchain's program by its role"_test[s::elf][s::llvm][s::gcc] = [] {
+        // SPEC-013 §9.3 v1.24, design 2027-01-01 §7.4 and V6. A platform whose data states `{tool:llvm-objcopy}` and
+        // one whose program states the same step by the path it computes build the same bytes; B a name that is no
+        // role is refused naming the roles; C a program of the LLVM family under a GCC toolchain is refused naming
+        // it, before anything is linked.
+        const auto t = s::case_dir();
+        const auto triple = std::format("{}-linux-gnu", host_arch);
+        const auto platform = [&](std::string_view dir, std::string_view rest) {
+            s::project(t / dir, {{"mcpp.toml", std::format("[package]\nname = \"sealed-platform\"\nversion = \"0.1.0\"\n\n"
+                                                            "[platform]\ntargets = [\"{}\"]\n{}", triple, rest)}});
+        };
+        const auto app = [&](std::string_view dir) {
+            return s::project(t / "app", {{"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n"
+                                                                    "[target.{}]\nplatform = {{ path = \"../{}\" }}\n", triple, dir)},
+                                          {"src/main.cpp", "int main() { return 0; }\n"}});
+        };
+        const auto llvm = std::format("toolchain = \"llvm@{}\"\n", s::llvm_version());
+        const auto built = [&](std::string_view dir) {
+            const auto r = app(dir).mcpp({"build", "--release"});
+            expect(fatal(e2e::succeeded(r))) << "A: " << dir << ": " << s::text(r);
+            const auto programs = s::glob(t / "app" / "target", "*/release/bin/app");
+            expect(fatal(!programs.empty())) << "A: no program: " << s::text(r);
+            return s::read_file(programs.front());
+        };
+
+        // A
+        platform("data", llvm + "\n[platform.link]\nseal = [[\"{tool:llvm-objcopy}\", \"--add-section=.mcppseal=/dev/null\", \"{}\"]]\n");
+        platform("program", llvm + "plugin = \"build.mcpp\"\n");
+        s::project(t / "program", {{"build.mcpp", R"(#include <string>
+import mcpp;
+int main() {
+    const std::string objcopy = std::string(mcpp::toolchain_dir()) + "/bin/llvm-objcopy";
+    for (const char* word : {objcopy.c_str(), "--add-section=.mcppseal=/dev/null", "{}"}) mcpp::seal(0, word);
+}
+)"}});
+        const auto from_data = built("data");
+        expect(fatal(e2e::contains(from_data, ".mcppseal"))) << "A: the step stated as data did not run";
+        const auto from_program = built("program");
+        expect(fatal(from_data == from_program))
+            << "A: the program sealed by data and the one sealed by the platform's program differ: " << from_data.size()
+            << " and " << from_program.size() << " bytes";
+
+        // B
+        platform("role", "\n[platform.link]\nseal = [[\"{tool:patchelf}\", \"{}\"]]\n");
+        auto r = app("role").mcpp({"build"});
+        expect(fatal(failed(r))) << "B: a name that is no role was taken\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "'{tool:patchelf}' names no tool of a toolchain; the roles of {tool:<role>} are cc, cxx,")))
+            << "B: " << s::text(r);
+
+        // C
+        platform("family", "\n[platform.link]\nseal = [[\"{tool:llvm-objcopy}\", \"{}\"]]\n");
+        r = app("family").mcpp({"build"});
+        expect(fatal(failed(r))) << "C: a program the toolchain does not have was not refused\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "seals with {tool:llvm-objcopy} (platform), and the toolchain")
+                     || e2e::contains(s::text(r), "has no such program")))
+            << "C: " << s::text(r);
+    };
+
+    "1227 a platform's program runs only in the phases the platform states"_test[s::elf][s::gcc] = [] {
+        // SPEC-013 §12.1 v1.24. A with `plugin_phases = ["pack"]` an ordinary build neither compiles nor runs the
+        // platform package's program, and `mcpp pack` runs it; B without the key it runs in every build; C a phase
+        // no preparation has is refused naming the phases, and the key without `plugin` is refused; D the tools the
+        // program asks for are built where it runs, and not by an ordinary build.
+        const auto t = s::case_dir();
+        const auto triple = std::format("{}-linux-gnu", host_arch);
+        const auto platform = [&](std::string_view rest) {
+            s::project(t / "plat", {{"mcpp.toml", std::format("[package]\nname = \"phases-platform\"\nversion = \"0.1.0\"\n\n"
+                                                              "[platform]\ntargets = [\"{}\"]\n{}", triple, rest)},
+                                    {"build.mcpp", "import mcpp;\nint main() { mcpp::cxxflag(\"-DFROM_PHASES=1\"); }\n"}});
+        };
+        s::project app(t / "app", {{"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n"
+                                                             "[target.{}]\nplatform = {{ path = \"../plat\" }}\n", triple)},
+                                   {"src/main.cpp", "int main() { return 0; }\n"}});
+        const auto ran = [](const e2e::outcome& r) {
+            return s::has_line(s::text(r), R"(build\.mcpp +([a-z]+\.)?phases-platform .*ran)");
+        };
+
+        // A
+        platform("plugin = \"build.mcpp\"\nplugin_phases = [\"pack\"]\n");
+        auto r = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "A: build: " << s::text(r);
+        expect(fatal(!ran(r))) << "A: an ordinary build ran the platform's program: " << s::text(r);
+        for (auto const& record : s::glob(app.at("target"), ".build-mcpp/host/*/programs.json"))
+            expect(fatal(!e2e::contains(s::read_file(record), "phases-platform"))) << "A: the program was compiled: " << s::read_file(record);
+        r = app.mcpp({"pack"});
+        expect(fatal(e2e::succeeded(r))) << "A: pack: " << s::text(r);
+        expect(fatal(ran(r))) << "A: mcpp pack did not run the platform's program: " << s::text(r);
+
+        // B
+        platform("plugin = \"build.mcpp\"\n");
+        app.remove("target");
+        r = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r) && ran(r))) << "B: without the key the program runs in every build: " << s::text(r);
+
+        // C
+        platform("plugin = \"build.mcpp\"\nplugin_phases = [\"install\"]\n");
+        r = app.mcpp({"build"});
+        expect(fatal(failed(r))) << "C: an unknown phase was taken\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "'install' is not a phase of a platform's program; the phases are build, pack")))
+            << "C: " << s::text(r);
+        platform("plugin_phases = [\"pack\"]\n");
+        r = app.mcpp({"build"});
+        expect(fatal(failed(r))) << "C: the key without `plugin` was taken\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "states no `plugin`"))) << "C: " << s::text(r);
+
+        // D
+        s::project(t / "tool", {{"mcpp.toml", "[package]\nname = \"phasetool\"\nversion = \"0.1.0\"\n"
+                                              "[targets.phasetool]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+                                // The store of built tools is keyed by content: this case's own is in it once.
+                                {"src/main.cpp", std::format("// {}\nint main() {{ return 0; }}\n", t.filename().string())}});
+        const auto built = [](const e2e::outcome& r) { return e2e::contains(s::text(r), "host tool phasetool:phasetool"); };
+        platform("plugin = \"build.mcpp\"\nplugin_phases = [\"pack\"]\n\n"
+                 "[build-dependencies]\nphasetool = { path = \"../tool\", tools = [\"phasetool\"] }\n");
+        r = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "D: build: " << s::text(r);
+        expect(fatal(!built(r))) << "D: an ordinary build built a tool of a program it does not run: " << s::text(r);
+        r = app.mcpp({"pack"});
+        expect(fatal(e2e::succeeded(r) && built(r))) << "D: mcpp pack did not build the program's tool: " << s::text(r);
+    };
+
+    "1231 a tool's published program is not taken on a host that builds its tools"_test[s::elf][s::gcc] = [] {
+        // SPEC-013 §4.3 v1.24. `published` names the finished program of a tool for a host that starts images itself;
+        // no such host is here, so A the tool is built from its package, from the platform's statement and from the
+        // project's, and the published payload, which no index has, is never asked for; B the key outside `tools` and
+        // C a value that is no payload are refused.
+        const auto t = s::case_dir();
+        const auto triple = std::format("{}-linux-gnu", host_arch);
+        const std::string published = "published = \"xim:published-probe-of-no-index@0.0.1\"";
+        s::project(t / "tool", {{"mcpp.toml", "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n\n"
+                                              "[targets.probe]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+                                {"src/main.cpp", "int main(int argc, char**) { return argc == 2 ? 0 : 1; }\n"}});
+        const auto platform = [&](std::string_view rest) {
+            s::project(t / "plat", {{"mcpp.toml", std::format("[package]\nname = \"published-platform\"\nversion = \"0.1.0\"\n\n"
+                                                              "[platform]\ntargets = [\"{}\"]\n{}", triple, rest)}});
+        };
+        const auto app = [&](std::string_view rest) {
+            return s::project(t / "app", {{"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n"
+                                                                    "[target.{}]\nplatform = {{ path = \"../plat\" }}\n{}", triple, rest)},
+                                          {"src/main.cpp", "int main() { return 0; }\n"}});
+        };
+        const auto seal = std::string("[platform.link]\nseal = [[\"probe\", \"{}\"]]\n");
+
+        // A
+        platform(std::format("[platform.tools]\nprobe = {{ path = \"../tool\", {} }}\n", published) + seal);
+        auto r = app("").mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "A: the platform's tool: " << s::text(r);
+        expect(fatal(s::lacks(s::text(r), "published-probe-of-no-index"))) << "A: the published payload was asked for: " << s::text(r);
+        platform(seal);
+        app("").remove("target");
+        r = app(std::format("\n[target.{}.tools]\nprobe = {{ path = \"../tool\", {} }}\n", triple, published)).mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "A: the project's tool: " << s::text(r);
+        expect(fatal(s::lacks(s::text(r), "published-probe-of-no-index"))) << "A: " << s::text(r);
+
+        // B
+        platform(std::format("[platform.layers]\nc-abi = {{ path = \"../tool\", {} }}\n", published));
+        r = app("").mcpp({"build"});
+        expect(fatal(failed(r))) << "B: `published` was taken in layers\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "is accepted in `tools` only"))) << "B: " << s::text(r);
+
+        // C
+        platform("[platform.tools]\nprobe = { path = \"../tool\", published = \"probe\" }\n");
+        r = app("").mcpp({"build"});
+        expect(fatal(failed(r))) << "C: a value that is no payload was taken\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "must be an ecosystem payload"))) << "C: " << s::text(r);
+    };
+    "1235 a starter beside the image starts it where the environment takes openkal first"_test[s::elf][s::llvm] = [] {
+        // SPEC-013 §4.3: where the environment's order begins with openkal and the host does not start images itself,
+        // each program's image has the POSIX launcher of `mcpp pack` beside it. A the starter is a product, may be
+        // executed, holds no path of the project and starts the image by `okrun` on PATH, also through a link; B a
+        // build that states the image's target has it too; C without the declaration none is made, and the one
+        // placed before goes; D a runner stated as a path gets none, and the build says so.
+        auto app = s::project::scaffold("app");
+        const fs::path home = s::case_dir() / "xlings-home", bin = s::case_dir() / "path";
+        fs::create_directories(home);
+        fs::create_directories(bin);
+        const s::options here{.env = {{"XLINGS_HOME", home.string()}, {"XLINGS_ACTIVE_SUBOS", std::nullopt}}};
+        const std::string order = "[subos]\nplatforms = [\"openkal\", \"host\"]\n";
+        const std::string arch{host_arch}, target = arch + "-openkal";
+        app.write("xlings.toml", order);
+        // A
+        auto r = app.mcpp({"build"}, here);
+        expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r);
+        const auto placed = s::glob(app.at("target"), target + "/*/bin/app");
+        expect(fatal(placed.size() == 1)) << "A: no starter beside the image: " << s::text(r);
+        const auto starter = placed.front();
+        const auto image = starter.parent_path() / "app.oke";
+        expect(fatal(fs::is_regular_file(image))) << "A: no image: " << s::text(r);
+        expect(fatal((fs::status(starter).permissions() & fs::perms::owner_exec) != fs::perms::none)) << "A: not executable";
+        const auto words = s::read_file(starter);
+        expect(words.starts_with("#!/bin/sh\n")) << "A: " << words;
+        expect(s::lacks(words, app.dir().string())) << "A: a path of the project: " << words;
+        expect(s::lacks(words, ".build")) << "A: a path of the build: " << words;
+        const auto records = s::glob(app.at("target"), ".build/*/products.json");
+        expect(fatal(!records.empty())) << "A: no record of products";
+        // The record names what a product directory holds: `dirs.bin.made`.
+        expect(std::ranges::any_of(records, [](const fs::path& f) {
+            const auto made = s::json(s::read_file(f))["dirs"]["bin"]["made"];
+            return std::ranges::find(made, "app") != made.end();
+        })) << "A: the starter is no product";
+        s::write_executable(bin / "okrun", "#!/bin/sh\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\n");
+        const auto link = s::case_dir() / "linked";
+        fs::create_symlink(starter, link);
+        auto ran = s::run(link, {"x y"}, s::case_dir(), {{"PATH", bin.string() + ":" + s::env("PATH").value_or("/usr/bin:/bin")}});
+        expect(fatal(e2e::succeeded(ran))) << "A: the starter: " << s::text(ran);
+        expect(e2e::contains(ran.out, "[--argv0=" + link.string() + "][" + fs::canonical(image).string() + "][x y]"))
+            << "A: " << ran.out;
+        // B
+        r = app.mcpp({"build", "--target", target}, here);
+        expect(fatal(e2e::succeeded(r))) << "B: " << s::text(r);
+        expect(fs::is_regular_file(starter)) << "B: the stated target has no starter: " << s::text(r);
+        // C
+        app.remove("xlings.toml");
+        r = app.mcpp({"build", "--target", target}, here);
+        expect(fatal(e2e::succeeded(r))) << "C: " << s::text(r);
+        expect(fs::is_regular_file(image)) << "C: no image: " << s::text(r);
+        expect(!fs::exists(starter)) << "C: a starter without the declaration: " << s::text(r);
+        // D
+        app.write("xlings.toml", order);
+        std::string upper = arch;
+        for (auto& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        auto stated = here;
+        stated.env.emplace_back("MCPP_TARGET_" + upper + "_OPENKAL_RUNNER", "/usr/bin/env {}");
+        e2e::expect_diagnostic("no starter is written beside the images");
+        r = app.mcpp({"build"}, stated);
+        expect(fatal(e2e::succeeded(r))) << "D: " << s::text(r);
+        expect(!fs::exists(starter)) << "D: a starter holds a path: " << s::text(r);
+        expect(e2e::contains(s::text(r), "the runner is stated as a path (/usr/bin/env)")) << "D: " << s::text(r);
+    };
+
+    "1236 a package of openkal alone is found by a build program, which starts its image"_test[s::elf][s::llvm] = [] {
+        // xpkg §4.10: a release of a recipe whose only table is `xpm.openkal` is placed in `<version>+openkal`. A a
+        // project on this machine declares that package alone in `[xlings.dependencies]`; its build program is told
+        // that directory and the words that start the package's program, the runner's and the image, and starts it
+        // with them (protocol 25, SPEC-007 R6.9).
+        const auto tmp = s::case_dir();
+        const std::string target = std::string(host_arch) + "-openkal";
+        s::project image(tmp / "okonly", {{"mcpp.toml", "[package]\nname    = \"okonly\"\nversion = \"0.1.0\"\n"},
+                                          {"src/main.cpp", "#include <cstdio>\nint main() { std::puts(\"okonly ran\"); }\n"}});
+        auto r = image.mcpp({"build", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << "the image: " << s::text(r);
+        const auto built = s::glob(image.at("target"), target + "/*/bin/okonly.oke");
+        expect(fatal(built.size() == 1)) << "the image: " << s::text(r);
+
+        s::project app(tmp / "app", {
+            {"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n"
+                          "[xlings.dependencies]\n\"xim:okonly\" = \"1.0.0\"\n"},
+            {"src/main.cpp", "int main() { return 0; }\n"},
+            {"build.mcpp", R"(import std;
+import mcpp;
+int main() {
+    const std::string report = std::string(mcpp::manifest_dir()) + "/report.txt";
+    std::string start;
+    {
+        std::ofstream out(report);
+        out << "dir " << mcpp::xpkg_dir("okonly") << "\n";
+        for (const char* word : mcpp::xpkg_command("okonly", "okonly")) {
+            out << "word " << word << "\n";
+            start += "'" + std::string(word) + "' ";
+        }
+        out << "none " << mcpp::xpkg_command("xim", "okonly", "absent").size() << "\n";
+    }
+    if (start.empty()) return 1;
+    return std::system((start + ">> '" + report + "' 2>&1").c_str()) == 0 ? 0 : 1;
+}
+)"}});
+        // An install hook sees the project's directory and the home, and nothing else of this case (xlings 2027.1):
+        // what the recipe copies lies in the project.
+        std::filesystem::copy_file(built.front(), app.at("okonly.oke"));
+        s::add_to_index(s::case_home(s::home::inherited), "okonly", std::format(R"(package = {{
+    spec = "2",
+    name = "okonly",
+    description = "a program published for openkal alone",
+    licenses = {{"MIT"}},
+    type = "package",
+    archs = {{"x86_64", "aarch64"}},
+    programs = {{"okonly"}},
+    xvm_enable = true,
+    xpm = {{ openkal = {{ ["1.0.0"] = {{}} }} }},
+}}
+
+import("xim.libxpkg.pkginfo")
+import("xim.libxpkg.xvm")
+
+function install()
+    os.mkdir(path.join(pkginfo.install_dir(), "bin"))
+    os.cp("{}", path.join(pkginfo.install_dir(), "bin", "okonly.oke"))
+    return os.isfile(path.join(pkginfo.install_dir(), "bin", "okonly.oke"))
+end
+
+function config()
+    xvm.add("okonly", {{ file = "bin/okonly.oke", format = "ok" }})
+    return true
+end
+
+function uninstall()
+    xvm.remove("okonly")
+    return true
+end
+)", app.at("okonly.oke").generic_string()));
+        const s::options here{.where = s::home::inherited};
+        r = app.mcpp({"build"}, here);
+        expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r) << (app.exists("report.txt") ? app.read("report.txt") : "");
+        const auto report = app.read("report.txt");
+        expect(e2e::contains(report, "xim-x-okonly/1.0.0+openkal\n")) << "A: the directory: " << report;
+        expect(e2e::contains(report, "okrun\nword ")) << "A: the runner's word: " << report;
+        expect(e2e::contains(report, "1.0.0+openkal/bin/okonly.oke\n")) << "A: the words: " << report;
+        expect(e2e::contains(report, "none 0\n")) << "A: a program the package has not: " << report;
+        expect(e2e::contains(report, "okonly ran")) << "A: the image: " << report;
+    };
+
 }};
 
 }  // namespace

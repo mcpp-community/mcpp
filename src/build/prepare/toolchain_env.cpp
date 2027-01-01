@@ -459,6 +459,22 @@ build_information(const mcpp::manifest::Manifest& m, const mcpp::toolchain::Tool
 
 } // namespace
 
+std::filesystem::path seal_tool(const mcpp::manifest::Manifest& m,
+                                const mcpp::toolchain::Toolchain& tc, std::string_view role) {
+    if (role.starts_with("llvm-")) {
+        if (tc.compiler != mcpp::toolchain::CompilerId::Clang) return {};
+        role.remove_prefix(std::string_view("llvm-").size());
+    }
+    if (role == "ar") return mcpp::toolchain::archive_tool(tc);
+    if (role == "ranlib" || role == "nm" || role == "objcopy" || role == "strip")
+        return mcpp::toolchain::binutils_tool(tc, role);
+    std::string key = "MCPP_TOOL_";
+    for (const char c : role) key += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    const auto info = build_information(m, tc);
+    const auto it = info.find(key);
+    return it == info.end() ? std::filesystem::path{} : std::filesystem::path(it->second);
+}
+
 void apply_graph_cxx_abi(mcpp::build::BuildProgramEnv& e,
                          const std::vector<mcpp::modgraph::PackageRoot>& packages) {
     namespace tsd = mcpp::targetside;

@@ -712,6 +712,17 @@ tcsetattr = { form = "accepted-no-effect", note = "the fields openkal does not n
 某一项时，mcpp 把这份清单读回来，于是 `undefined reference to 'fork'` 会带着
 那句说明它是缺陷还是这个程序所构建环境之限制的话一起到达。
 
+**C 库包含的名称（`[c-abi-link]`，2027.1.2.1+）。** 平台以 `ld.lld` 直接链接时产物没有系统库，
+按名陈述的库或由 C 库回应，或由依赖图供给，否则被拒绝（见[平台](35-platforms.md)）。C 库包含哪些名称是数据：引擎的表给出
+musl 的（`c`、`m`、`rt`、`pthread`、`crypt`、`util`、`xnet`、`resolv`、`dl`），供给 C 库的包可以补充自己的：
+
+```toml
+[c-abi-link]
+names = ["m", "pthread"]
+```
+
+只有 `provides` 中列出 `mcpp:c-abi=<名>` 的包可以写这张表；它是顶层表，理由见下。
+
 **早于这些键的引擎，以及两张表都写成顶层表的理由。** 旧 mcpp 忽略它不认识的
 **顶层表**，而拒绝它认识的表里的**未知成员**——后者正是让拼错的 `presents`
 不会静默关掉一条声明的机制。因此这两张新表都写成顶层表；对

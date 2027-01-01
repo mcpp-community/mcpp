@@ -28,6 +28,8 @@ host-aware:
 - Other Linux architectures use `gcc@16.2.0-musl`, a self-contained static
   toolchain.
 - macOS uses `llvm@23.1.3`.
+- A system that starts images itself (2027.1.2.1+; mcpp is then
+  an image the system started) uses `llvm@23.1.3` for `<arch>-openkal`.
 - Windows with a usable MSVC installation uses `llvm@23.1.3` for the MSVC ABI.
   Without usable MSVC, it uses `gcc@16.2.0` with target
   `x86_64-windows-gnu` (MinGW-w64, static by default), says which half of the

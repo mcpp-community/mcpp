@@ -491,7 +491,8 @@ resolve_runtime_binding(
     out.providerId = "xlings";
     out.platform = std::string(mcpp::toolchain::platform::name());
     out.arch = std::string(mcpp::toolchain::platform::host_arch);
-    out.runtimeId = info.runtime;
+    // An environment states the C library of its Linux programs; a system that starts images alone has none to bind.
+    if (!mcpp::toolchain::platform::starts_images_alone()) out.runtimeId = info.runtime;
     out.provenance = selection.mode
         == mcpp::provider::runtime::RuntimeSelection::Mode::McppDefault ? "mcpp_default"
         : selection.mode == mcpp::provider::runtime::RuntimeSelection::Mode::ProjectFile ? "project_file"
@@ -499,7 +500,7 @@ resolve_runtime_binding(
 
     // libc/ELF are Linux concepts.  macOS and Windows still carry the same
     // provider/environment contract without inventing a glibc field.
-    if (mcpplibs::os::host() == mcpplibs::os::platform::linux) {
+    if (mcpp::toolchain::platform::starts_programs_of(mcpplibs::os::platform::linux)) {
         out.libc = info.runtime;
         if (!info.hostGlibc.empty()) out.hostLibc = info.hostGlibc;
 

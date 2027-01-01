@@ -109,6 +109,10 @@ mcpp::manifest::platform::Statement view_of(const mcpp::manifest::platform::Stat
 // The program `interface` names is no tool of the statement, unless the link, the seal
 // or a runner names it as well.
 void drop_interface_program(mcpp::manifest::platform::Statement& statement);
+// How the program of a `[platform.tools]` entry is had on a host (SPEC-013 §4.3): found by its name, built from its
+// package, or taken from its published payload, which a host that starts images itself does and builds none.
+enum class ToolRoute { found, built, published, absent };
+ToolRoute tool_route(const mcpp::manifest::platform::PackageRef& ref, const mcpp::toolchain::triple::Triple& host);
 // The `[[platform.provider]]` of a platform that serves `identity`; null when none.
 const mcpp::manifest::platform::ProviderSpec* provider_of(const mcpp::manifest::platform::Statement& platform,
                                                           std::string_view identity);
@@ -347,8 +351,8 @@ std::expected<Selection, std::string> select_host(std::string_view flagOrEnv, bo
     return none;
 }
 
-// ONE RUNNER OVER ANOTHER (SPEC-013 §10; R1, R2): `cmd`, `requires` and
-// `enabled` are one statement, replaced together; `host`, `hosts`,
+// ONE RUNNER OVER ANOTHER (SPEC-013 §10; R1, R2): `cmd`, `requires`, `test_env`,
+// `not_run_exit` and `enabled` are one statement, replaced together; `host`, `hosts`,
 // `exclusive`, `longlived` and `built-as` each stand until a nearer statement
 // writes them. A table without `cmd` adjusts the runner below it.
 void merge_runner(mp::Runner& b, const mp::Runner& o) {
@@ -358,6 +362,8 @@ void merge_runner(mp::Runner& b, const mp::Runner& o) {
         b.argv0 = o.argv0;
         b.package = o.package;
         b.floor = o.floor;
+        b.testEnv = o.testEnv;
+        b.notRunExit = o.notRunExit;
         b.origin = o.origin;
         b.set = true;
         b.enabled = o.enabledSet ? o.enabled : true;
@@ -366,6 +372,8 @@ void merge_runner(mp::Runner& b, const mp::Runner& o) {
         b.enabled = o.enabled;
         b.enabledSet = true;
     }
+    if (!o.set && !o.testEnv.empty()) b.testEnv = o.testEnv;
+    if (!o.set && o.notRunExit != 0) b.notRunExit = o.notRunExit;
     if (!o.builtAs.empty()) b.builtAs = o.builtAs;
     if (!o.host.empty()) b.host = o.host;
     if (o.exclusiveSet) {
@@ -397,6 +405,7 @@ void merge(mp::Statement& b, const mp::Statement& o) {
     if (!o.carriers.empty()) b.carriers = o.carriers;
     words(b.descriptorKeys, o.descriptorKeys);
     text(b.plugin, o.plugin);
+    words(b.pluginPhases, o.pluginPhases);
     words(b.interfaceProgram, o.interfaceProgram);
     if (o.universal.set) b.universal = o.universal;
     for (auto const& [k, v] : o.layers) b.layers[k] = v;
@@ -511,6 +520,12 @@ void select_tools(mp::Statement& s, const mp::Statement& p, const mp::ProviderSp
         if (!named.contains(n)) s.tools.erase(n);
 }
 } // namespace
+
+ToolRoute tool_route(const mp::PackageRef& ref, const mcpp::toolchain::triple::Triple& host) {
+    if (!ref.program.empty()) return ToolRoute::found;
+    if (!mcpp::toolchain::triple::starts_images_itself(host)) return ToolRoute::built;
+    return ref.published.empty() ? ToolRoute::absent : ToolRoute::published;
+}
 
 void drop_interface_program(mp::Statement& s) {
     if (!s.interfaceProgram.set) return;
@@ -673,10 +688,10 @@ RunnerReach runner_reach(const mp::Runner& runner, std::string_view targetArch,
     // (WOW64), and a platform whose runner is stated for `linux-i686` and not
     // `windows-i686` has no program to start here: the artifact is built, not
     // run, as before the execution table.
-    const auto pair = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(), targetArch);
+    const auto pair = mcpp::toolchain::target::host_pair(mcpp::toolchain::triple::host_triple().os, targetArch);
     const bool stated = !runner.hostsSet || runner.hosts.empty() || std::ranges::contains(runner.hosts, pair);
     if (stated && mcpp::toolchain::target::executes(
-            mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(), hostArch), targetArch))
+            mcpp::toolchain::target::host_pair(mcpp::toolchain::triple::host_triple().os, hostArch), targetArch))
         return RunnerReach::TargetArchitecture;
     return executionHostNamed ? RunnerReach::TargetArchitecture : RunnerReach::Refused;
 }

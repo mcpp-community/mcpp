@@ -88,17 +88,7 @@ void put(const fs::path& file, std::string_view text) {
 
 // The package `name` 1.0.0, whose file is `archive`, in the provider's own index of the case's home.
 void add_to_index(const Fixture& f, std::string_view name, const fs::path& archive) {
-    const auto index = f.home / "registry/data/xim-pkgindex";
-    const auto letter = std::string(name.substr(0, 1));
-    // Each directory on the way to the new file is one of the case's, its other entries links to the machine's.
-    for (const auto& at : {index / "pkgs", index / "pkgs" / letter}) {
-        const auto machine = fs::canonical(at);
-        fs::remove(at);
-        fs::create_directories(at);
-        for (const auto& e : fs::directory_iterator(machine)) fs::create_symlink(e.path(), at / e.path().filename());
-    }
-    fs::remove(index / ".xlings-index-cache.json");   // what was read of the index without it
-    put(index / "pkgs" / letter / std::format("{}.lua", name), std::format(R"(package = {{
+    s::add_to_index(f.home, name, std::format(R"(package = {{
     spec = "1",
     name = "{0}",
     description = "a library package of the case",

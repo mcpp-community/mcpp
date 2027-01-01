@@ -5,10 +5,13 @@ import mcpplibs.os.process;
 import mcpp.freestanding.target;
 import mcpp.freestanding.linkline;
 import mcpp.freestanding.runner;
+import mcpp.toolchain.platform;
 import mcpp.toolchain.triple;
 import mcpp.toolchain.target_rows;
 import mcpp.toolchain.target_schema;
+import mcpp.provider.select;
 import mcpp.provider.xlings;
+import mcpp.provider.xlings.inprocess;
 import mcpp.build.build_program;
 
 using namespace mcpplibs::mtest;
@@ -240,6 +243,46 @@ UTest a_pinned_ref_resolves_to_that_version_or_to_nothing{"XpkgPayload/APinnedRe
     expect(!(xp::xpkg_payload_at(base, xp::parse_xpkg_ref("xim:demo@9.9.9"))
                      .has_value()));
 
+    std::filesystem::remove_all(base);
+}};
+
+UTest a_release_of_another_platform_says_it_after_the_version{"XpkgPayload/AReleaseOfAnotherPlatformSaysItAfterTheVersion", [] {
+    // SPEC-013 §4.3: a package of sources is asked for by the table mcpp reads, which is this machine's own where its
+    // system starts programs; of another platform the same word names the request and the payload's directory.
+    namespace platform = mcpp::toolchain::platform;
+    const std::string own(platform::xpkg_platform());
+    expect(eq(mcpp::provider::layout().source_release("1.2.3"), std::string("1.2.3")));
+    expect(eq(mcpp::provider::xlings::inprocess::release_of("1.2.3", own), std::string("1.2.3")));
+    expect(eq(mcpp::provider::xlings::inprocess::release_of("1.2.3", "openkal"), std::string("1.2.3+openkal")));
+}};
+
+// ONE VERSION IN TWO RELEASES (xlings 2027.1). The grammar reads `1.0.0` and another platform's `1.0.0+openkal` as one
+// version, so the order of the directory chose between them; the machine's own release is taken.
+UTest the_machines_own_release_is_taken_before_anothers{"XpkgPayload/TheMachinesOwnReleaseIsTakenBeforeAnothers", [] {
+    namespace xp = mcpp::provider::xlings::paths;
+    using Versions = std::vector<std::string>;
+    const auto pick = [](const Versions& installed, std::string_view request) {
+        return xp::pick_release("xim-x-demo", installed, request).value_or("");
+    };
+    const Versions ownFirst{"1.0.0", "1.0.0+openkal"}, ownLast{"1.0.0+openkal", "1.0.0"};
+    for (std::string_view request : {"1.0.0", "1.0", "", ">=1.0"}) {
+        expect(eq(pick(ownFirst, request), std::string("1.0.0"))) << request;
+        expect(eq(pick(ownLast, request), std::string("1.0.0"))) << request;
+    }
+    // Asked for by name, or the only one there: another platform's.
+    expect(eq(pick(ownFirst, "1.0.0+openkal"), std::string("1.0.0+openkal")));
+    expect(eq(pick(Versions{"1.0.0+openkal"}, "1.0.0"), std::string("1.0.0+openkal")));
+    // A `+` suffix that is no platform is the version's own (a JDK's `25.0.4+7`).
+    expect(eq(pick(Versions{"25.0.3+openkal", "25.0.4+7"}, "25"), std::string("25.0.4+7")));
+
+    auto base = std::filesystem::temp_directory_path()
+              / std::format("mcpp-xpkg-test-releases-{}", mcpplibs::os::process::self()->id);
+    std::filesystem::remove_all(base);
+    for (auto v : { "1.0.0+openkal", "1.0.0" })
+        std::filesystem::create_directories(base / "xim-x-demo" / v);
+    auto found = xp::xpkg_payload_at(base, xp::parse_xpkg_ref("xim:demo@1.0"));
+    expect(fatal(found.has_value()));
+    expect(eq(found->filename(), "1.0.0"));
     std::filesystem::remove_all(base);
 }};
 

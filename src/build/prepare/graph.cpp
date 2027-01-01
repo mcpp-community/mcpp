@@ -326,6 +326,7 @@ std::expected<void, std::string> validateForwards(
 // (D14): recorded once per consumer and key, and judged after the walk.
 static void note_key_adoption(PrepareState& state, const WorkItem& item, const ResolvedKey& written,
                               const ResolvedKey& declared) {
+    if (item.byPlace) return;   // nobody wrote a key
     const auto consumer = packageIndexForConsumer(item.consumerDepIndex);
     for (auto const& a : state.keyAdoptions)
         if (a.consumerPackage == consumer && a.key == item.name) return;
@@ -512,8 +513,13 @@ step4b_resolve_identity(PrepareState& state, WorklistItemCtx& ctx) {
 
         // THE BUILD PROGRAMS' GRAPH TAKES EACH PACKAGE AT THE VERSION THE BUILD
         // THAT ASKED RESOLVED (mcpp#797): one package, one version, across the
-        // two graphs, as the lock records it.
-        if (!state.overrides.resolution_pins.empty() && !spec.isPath() && !spec.isGit()) {
+        // two graphs, as the lock records it. Where this graph's own platform
+        // names a version in its group, that one is taken: the group does not
+        // bind a build program's request in the build that asked, which then
+        // holds the newest the index has, and the group refused it here as if
+        // a package had asked for it (openkal 0.27.10 beside a group of 0.27.9).
+        if (!state.overrides.resolution_pins.empty() && !spec.isPath() && !spec.isGit()
+            && !step4b_group_version(state, item, name, spec)) {
             const auto shortName = spec.shortName.empty() ? name : spec.shortName;
             const auto k = spec.namespace_.empty() ? shortName : spec.namespace_ + "." + shortName;
             if (auto pin = state.overrides.resolution_pins.find(k);

@@ -515,6 +515,7 @@ int cmd_pack_list_formats(const mcpplibs::cmdline::ParsedArgs& parsed) {
     if (auto o = parsed.option("target"); o && !o->get().values.empty())
         ov.target_triple = o->get().values.back();
     ov.intent = mcpp::build::PrepareIntent::Describe;
+    ov.distributes = true;   // the pack's preparation: a platform's program that runs for a pack runs here
     ov.work_dir = mcpp::bmi_cache::plan_work_dir(
         mcpp::bmi_cache::PlanArea::PackFormats,
         mcpp::toolchain::hash_string(root->lexically_normal().generic_string()), *root);

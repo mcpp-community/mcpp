@@ -131,6 +131,15 @@ namespace paths {
     std::optional<std::filesystem::path>
     xpkg_payload(const Env& env, const XpkgRef& ref);
 
+    // Which of the version directories `installed` of the store entry `entry` a request takes: the one it names,
+    // else among the machine's own releases, else among all. The grammar reads `1.0.0` and another platform's
+    // `1.0.0+openkal` as one version, which left the choice to the order of the directory.
+    std::optional<std::string>
+    pick_release(std::string_view entry, const std::vector<std::string>& installed, std::string_view request);
+
+    // `version` as the release of the table mcpp reads an entry of sources by (Layout::source_release).
+    std::string source_release(std::string_view version);
+
     // The grammar half of that resolution against an explicit xpkgs base,
     // without the record. Exists so the rule is testable without a home.
     std::optional<std::filesystem::path>
@@ -505,6 +514,7 @@ int install_direct(const Env& env, std::string_view target, bool quiet = false);
 // <dir> <refs>` (xlings 2026.11.21.1), their lines shown as install_direct's.
 int download_to(const Env& env, std::span<const std::string> refs, const std::filesystem::path& dir);
 int install_from(const Env& env, const std::filesystem::path& dir, std::span<const std::string> refs);
+std::vector<std::string> home_tools();
 // `xlings self clean [--dry-run]` in the home: the store's collection, which
 // keeps what the home's environments, their dependency closure and the owners'
 // roots reference (xlings' store-roots specification).

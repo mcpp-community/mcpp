@@ -1638,14 +1638,9 @@ std::expected<GlobalConfig, ConfigError> load_or_init(
                 mcpp::effects::offline_remedy()));
         }
     }
-    {
-    if (mcpplibs::os::host() == mcpplibs::os::platform::linux) {
-            // patchelf is ELF-only; macOS uses Mach-O and Windows uses PE.
-            if (bootstrapAllowed)
-                ensure_sandbox_patchelf(cfg, quiet, onBootstrapProgress);
-    }
-        if (bootstrapAllowed)
-            ensure_sandbox_ninja(cfg, quiet, onBootstrapProgress);
+    if (bootstrapAllowed) {
+        ensure_sandbox_patchelf(cfg, quiet, onBootstrapProgress);
+        ensure_sandbox_ninja(cfg, quiet, onBootstrapProgress);
     }
 
     // 8. Bootstrap check is NOT done here — it's deferred to commands that

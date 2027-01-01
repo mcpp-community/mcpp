@@ -163,6 +163,7 @@ int main() {
 | `mcpp::rerun_if_changed(p)` / `mcpp::rerun_if_env_changed(v)` | 对应的 `rerun-*` 指令 |
 | `mcpp::rerun_if_changed_glob(pat)` *(2026.8.6.2+)* | `mcpp:rerun-if-changed-glob=` —— 匹配 `pat` 的文件**集合**发生变化时重跑（见下） |
 | `mcpp::dep_bin(pkg, tool)` *(2026.8.5.1+)* | 读 `MCPP_DEP_<PKG>_BIN_<TOOL>` —— 依赖构建出的 **host 工具**的绝对路径（见下） |
+| `mcpp::tool_command(pkg, tool)` *(协议 25)* | 启动该工具的若干个词：它的路径，或运行器的词与它的路径；见[以映像运行的构建程序](#以映像运行的构建程序2027121) |
 | `mcpp::link_flag(s)` *(2026.9.6.5+)* | `mcpp:link-flag=` |
 | `mcpp::windows_subsystem(target, value)` / `mcpp::windows_entry(target, value)` *(2026.9.12.2+)* | `mcpp:windows-subsystem=` / `mcpp:windows-entry=` |
 | `mcpp::deploy(from, to)` *(2026.9.12.3+,protocol 11)* | `mcpp:deploy=<from>\t<to>` —— 见下 |
@@ -179,6 +180,7 @@ int main() {
 | `mcpp::cps_package` *(协议 22)* | `mcpp:cps-package=` —— 以 CPS 描述声明的、由其他构建系统安装的包，以 `include-dir`、`cflag`、`cxxflag`、`link-flag`、`runtime-search-dir`、`rerun-if-changed` 应用，其模块以 `prebuilt-interface`、`source`、`source-cxxflag` 应用；见下 |
 | `mcpp::place_products(dir)` *(协议 23)* | `mcpp:place-products=` —— 工程中的又一个目录，每次构建成功后把本包的产物放到那里；见下 |
 | `mcpp::xpkg_dir(ns, name)` / `mcpp::xpkg_dir(name)` *(2026.8.19+)* | `[xlings.workspace]` 里声明的包的载荷目录 —— 本 manifest 声明的，或编进本构建程序的某个依赖声明的（2026.9.6.6+）；没声明或没安装时返回 `""`（见下） |
+| `mcpp::xpkg_command(name, program)` / `mcpp::xpkg_command(ns, name, program)` *(协议 25)* | 启动 `[xlings.dependencies]` 所声明的包的一个程序的若干个词，即 xlings 启动它的方式：它的路径，映像则为运行器的词与映像；包没有登记该程序、载荷被覆盖或尚未安装时为空 |
 | `mcpp::xpkg_source(ns, name)` / `mcpp::xpkg_program(ns, name)` *(协议 15)* | 该载荷从哪里来 —— `payload`、`override`、`pending` 或 `""` —— 以及一条覆盖点名的程序 |
 | `mcpp::xpkg_request(ns, name)` / `mcpp::xpkg_pending()` *(协议 15)* | 一个声明了 `provision = "on-request"` 的载荷的目录；尚未安装时请求它，此时 `xpkg_pending()` 为真，程序应当返回（见下） |
 | `mcpp::phase()` *(协议 15)* | 根程序陈述构建工具链时为 `"toolchain"`，平台的 `plugin` 运行时为 `"platform"`（协议 17），其余为 `"build"` |
@@ -296,6 +298,7 @@ web.submit();
 |---|---|
 | `cmd` | `.arg(tok)`，与 `action.arg()` 相同 |
 | `longlived`、`exclusive`、`enabled` | 同名字段（`enabled` 缺省为 `true`） |
+| `not_run_exit` | 同名字段；`0` 为不陈述（2027.1.2.1+） |
 | `host` | 同名字段（`"same-arch"`、`"any"`） |
 | `hosts` | `.hosts(pair)`，每次一个 `<os>-<arch>` |
 | `requires` | `.require(pkg)`：`requires` 是 C++ 关键字 |
@@ -465,6 +468,7 @@ store 内部结构 —— 与 `dep_dir` 存在的理由相同。
 **答案是 xlings 装下的那个载荷**(2026.9.27.1+)。xlings 报告每条地址解析到的载荷，
 `xpkg_dir` 先读这份记录。没有记录时，按 xlings 的版本文法在已安装的版本目录中选择：一至两段
 的裸版本是前缀范围，三段及以上须按书写部分逐段相等，因此 `libglvnd@1.7` 回答 `1.7.0.1`。
+同一版本既有本机的发行又有另一平台的发行（`1.0.0` 与 `1.0.0+openkal`）时取本机的发行。
 此前 `1.7` 按 Cargo 文法读取，看不到四段的目录，对磁盘上的载荷回答 `""`。一个声明过、安装
 之后又被删除的载荷会被重新安装，离线时被拒绝，而不是回答 `""`（SPEC-001 §10.1）。
 
@@ -1304,6 +1308,36 @@ mcpp 会把它自己构建时用的**同一份** std 模块暂存过来，缓存
 凡是 mcpp 能用来构建宿主程序的工具链，都能构建 `build.mcpp`，原生 MSVC 也不例外
 ——模块处理读的是主构建同一批表，所以 `cl.exe` 的 `.ifc` + `/reference` 不需要
 单独支持。
+
+## 以映像运行的构建程序（2027.1.2.1+）
+
+在程序是映像的宿主平台下（`--host-platform openkal-platform`，见[平台](35-platforms.md)），构建程序是由平台运行器
+启动的映像。它在同一台机器上运行，但不是该机器系统的程序。下面四条规则让构建程序在两种形式下都正确，本机程序同样
+适用。
+
+1. **本机是什么，问 `mcpp::host()`。** `__linux__`、`_WIN32`、`__APPLE__` 说明程序以什么形式编译。以映像运行的程序在
+   自己的源文件中按这些宏分支时，mcpp 给出警告（`build-program/system-macro`）。
+2. **一个程序是若干个词。** `mcpp::tool_command(pkg, tool)` 答复启动依赖工具的词；`dep_bin` 答复它的路径，机器可以直接
+   启动的程序用路径即可。
+
+   ```cpp
+   import mcpp;
+   int main() {
+       mcpp::action a;
+       a.id   = "protoc:foo";
+       a.role = mcpp::roles::source;
+       a.cwd(".");
+       for (const char* word : mcpp::tool_command("protobuf", "protoc")) a.arg(word);
+       a.arg("--cpp_out=gen").arg("proto/foo.proto").input("proto/foo.proto")
+        .output("gen/proto/foo.pb.cc").submit();
+   }
+   ```
+
+   对 `[xlings.dependencies]` 声明的包的程序，`mcpp::xpkg_command(name, program)` 作同样的答复：映像的运行器随包
+   带来，工程只声明该包，只为 openkal 发布的包也是如此。
+
+3. **工具与库以载荷或依赖声明**，不以 `dlopen` 或某个系统的固定路径取得。
+4. **命令是 argv。** 需要 shell 的步骤把 shell 声明为工具。
 
 ## 环境契约（mcpp 0.0.95+）
 

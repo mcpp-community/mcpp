@@ -1002,11 +1002,13 @@ struct NamedRunner {
     bool                     longLived = false;
     // The rest of the runner's table (`mcpp::runner_spec`, protocol 19; R2):
     // the packages it is installed from, where it exists, how it reaches the
-    // artifact, whether runs overlap and whether it is enabled.
+    // artifact, whether runs overlap, whether it is enabled, and the status by
+    // which it says that it ran nothing.
     std::vector<std::string> requires_, hosts;
     std::string              host;
     bool                     exclusive = false;
     bool                     enabled   = true;
+    int                      notRunExit = 0;
 };
 
 // THE C STANDARD OF A PACKAGE THAT DECLARES NONE (#695).
@@ -2794,6 +2796,9 @@ struct Manifest {
     // manifest carrying a value here is one this engine has already confirmed
     // the right to state it.
     std::optional<mcpp::targetside::CAbiDecl>       cAbiDecl;
+    // [c-abi-link] names — the names this C library answers from itself
+    // (SPEC-013 §9.2): a link statement of one needs no library of its own.
+    std::vector<std::string>                        cAbiLinkNames;
     // [kernel-abi] — the interfaces a package PROVIDES or REQUIRES, named in
     // the vocabulary of the specification that owns the layer and never in
     // this engine's (design 2026-09-20 §5.5). Both lists are opaque strings

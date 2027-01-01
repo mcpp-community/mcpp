@@ -119,6 +119,13 @@ bool contains(std::span<const std::string_view> keys, std::string_view k) {
     return std::ranges::find(keys, k) != keys.end();
 }
 
+// The first `{tool:<name>}` of `word` whose name is no role, as it is written.
+std::optional<std::string> unknown_tool_role(std::string_view word) {
+    for (auto t = find_tool_word(word); t; t = find_tool_word(word, t->at + t->size))
+        if (!contains(kSealToolRoles, t->name)) return std::string(word.substr(t->at, t->size));
+    return std::nullopt;
+}
+
 void split_name(PackageRef& r) {
     if (r.name.empty()) return;
     const auto dot = r.name.find('.');
@@ -253,11 +260,21 @@ Reader::ref(const toml::Value& v, std::string_view where, bool allowOff, bool al
                 return std::unexpected(std::format("{} must be true or false", key));
             r.spec.defaultFeatures = val.as_bool();
             r.spec.defaultFeaturesDeclared = true;
+        } else if (k == "published") {
+            if (!allowProgram)
+                return std::unexpected(std::format(
+                    "{}: `published` names the finished program of a tool and is accepted in `tools` only", key));
+            auto s = str(); if (!s) return std::unexpected(s.error());
+            auto parsed = parse_ref_text(*s);
+            if (!parsed || parsed->payload.empty())
+                return std::unexpected(std::format(
+                    "{} must be an ecosystem payload, \"xim:<name>@<version>\", not '{}'", key, *s));
+            r.published = parsed->payload;
         } else {
             warn(std::format(
                 "{}: '{}' is not a key of a package reference (ignored); the keys are name, version, "
                 "path, git, rev, tag, branch, features, default-features{}",
-                where, k, allowProgram ? ", or program alone" : ""));
+                where, k, allowProgram ? ", published, or program alone" : ""));
         }
     }
     const int sources = int(!r.spec.version.empty()) + int(!r.spec.path.empty())
@@ -359,6 +376,19 @@ std::expected<Runner, std::string> Reader::runner(const toml::Value& v, std::str
                         "{} must be a command of [platform.tools] with the artifact as `{{}}`, for example "
                         "[\"okld\", \"inspect\", \"{{}}\"]", key));
                 r.floor = std::move(*w);
+            } else if (k == "test_env") {
+                if (!val.is_table())
+                    return std::unexpected(std::format("{} must be a table of variables, for example {{ NAME = \"1\" }}", key));
+                for (auto const& [name, value] : val.as_table()) {
+                    if (name.empty() || name.contains('=') || !value.is_string())
+                        return std::unexpected(std::format("{}.{} must be a string, the variable's value", key, name));
+                    r.testEnv[name] = value.as_string();
+                }
+            } else if (k == "not_run_exit") {
+                if (!val.is_int() || val.as_int() < 1 || val.as_int() > 255)
+                    return std::unexpected(std::format(
+                        "{} must be a status from 1 to 255, by which the runner says that it ran nothing", key));
+                r.notRunExit = static_cast<int>(val.as_int());
             } else if (k == "built-as") {
                 if (!val.is_table())
                     return std::unexpected(std::format(
@@ -374,7 +404,7 @@ std::expected<Runner, std::string> Reader::runner(const toml::Value& v, std::str
             } else {
                 warn(std::format(
                     "{}: '{}' is not a key of a runner (ignored); the keys are cmd, host, hosts, "
-                    "exclusive, requires, argv0, package, floor, enabled, longlived, built-as", where, k));
+                    "exclusive, requires, argv0, package, floor, test_env, not_run_exit, enabled, longlived, built-as", where, k));
             }
         }
     } else {
@@ -534,6 +564,11 @@ Reader::link(const toml::Table& t, std::string_view where, Link& out) const {
                     "{} must be an array of commands, each an array of strings", key));
                 if (s->empty())
                     return std::unexpected(std::format("{} has an empty command", key));
+                for (auto const& word : *s)
+                    if (auto bad = unknown_tool_role(word))
+                        return std::unexpected(std::format(
+                            "{}: '{}' names no tool of a toolchain; the roles of {{tool:<role>}} are {}",
+                            key, *bad, list_of(kSealToolRoles)));
                 out.seal.push_back(std::move(*s));
             }
             out.sealOrigin = at(v, key);
@@ -949,6 +984,16 @@ std::expected<Statement, std::string> Reader::statement(const toml::Table& t) co
                 return std::unexpected(std::format(
                     "{} must be \"build.mcpp\": the platform's program is its package's build program", key));
             s.plugin = Text{ absolute(v.as_string()).generic_string(), at(v, key), true };
+        } else if (k == "plugin_phases") {
+            auto w = strings(v, key);
+            if (!w) return std::unexpected(w.error());
+            if (w->empty()) return std::unexpected(std::format("{} names no phase", key));
+            for (auto const& phase : *w)
+                if (!contains(kPluginPhases, phase))
+                    return std::unexpected(std::format(
+                        "{}: '{}' is not a phase of a platform's program; the phases are {}",
+                        key, phase, list_of(kPluginPhases)));
+            s.pluginPhases = Words{ std::move(*w), at(v, key), true };
         } else if (k == "interface") {
             auto w = strings(v, key);
             if (!w) return std::unexpected(w.error());
@@ -1089,6 +1134,10 @@ std::expected<Statement, std::string> Reader::statement(const toml::Table& t) co
                              k, list_of(kPlatformKeys)));
         }
     }
+    if (s.pluginPhases.set && !s.plugin.set)
+        return std::unexpected(
+            "[platform].plugin_phases names when the platform's program runs, and [platform] "
+            "states no `plugin`");
     return s;
 }
 

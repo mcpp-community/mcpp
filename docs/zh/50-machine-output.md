@@ -599,7 +599,7 @@ mcpp toolchain list --format json
 的形状是 `{target, note, toolchain, pin, status, default}`，`status` 取
 `installed` / `available` / `via dependency graph` / `planned` 之一。
 目标行另有 `platform`（2026.10.27.1+）：目标表为该目标选择的平台包
-（`mcpplibs.openkal-platform@0.34.8`），或 `null`。
+（`mcpplibs.openkal-platform@0.34.10`），或 `null`。
 
 **`toolchain` 与 `pin` 不是把同一个字段写了两遍。** `toolchain` 表示这一行
 关联到什么 —— 已装的行是装好的载荷，词表行是它自己的约定。`pin` 只承载目标
@@ -725,6 +725,8 @@ replaced}` —— `origin` 与构建的状态行使用的是同一句话
 | `platform-tool-absent` | 平台的链接或封装要运行的程序（ok 映像的 `okld`）既不由图构建，也不在本机 *(2026.10.27.1+；2026.10.26.2 中为 `image-tool-absent`)* |
 | `platform-version-group` | 平台版本组中的一个包以另一个版本出现在图中 *(2026.10.27.1+)*,或平台系列中没有版本容许本次构建的请求 *(2026.11.19.1+)* |
 | `platform-phase-directive` | 平台插件陈述了其阶段不接受的指令 *(2026.10.27.1+)* |
+| `library-not-at-hand` | 平台以 `ld.lld` 直接链接时，按名陈述的库没有来源 *(2027.1.2.1+)* |
+| `driver-word-in-link` | 链接陈述含要求编译器驱动给出一个库、一个运行时或一种链接形式的词，而平台直接调用 `ld.lld` *(2027.1.2.1+)* |
 | `lock-wait-exceeded` | 另一次运行持有锁超过等待上限（`--lock-wait`、`MCPP_LOCK_WAIT`、`[build] lock_wait`）；消息写出持有者 *(2026.12.4.1+)* |
 | `lock-unavailable` | 系统无法为 mcpp 需要的文件加锁：权限、只读或不支持锁的文件系统、描述符耗尽；等待不会结束 *(2026.12.4.1+)* |
 | `vcs-unavailable` | `mcpp new` 被要求建立仓库而 git 无法运行 *(2026.12.4.1+)* |

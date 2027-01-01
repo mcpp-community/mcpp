@@ -182,6 +182,7 @@ int main() {
 | `mcpp::rerun_if_changed(p)` / `mcpp::rerun_if_env_changed(v)` | the matching `rerun-*` directives |
 | `mcpp::rerun_if_changed_glob(pat)` *(2026.8.6.2+)* | `mcpp:rerun-if-changed-glob=` — re-run when the **set** of files matching `pat` changes (see below) |
 | `mcpp::dep_bin(pkg, tool)` *(2026.8.5.1+)* | reads `MCPP_DEP_<PKG>_BIN_<TOOL>` — the absolute path of a **host tool** built by a dependency (see below) |
+| `mcpp::tool_command(pkg, tool)` *(protocol 25)* | the words that start that tool: its path, or the runner's words and its path; see [A build program that runs as an image](#a-build-program-that-runs-as-an-image-2027121) |
 | `mcpp::link_flag(s)` *(2026.9.6.5+)* | `mcpp:link-flag=` |
 | `mcpp::windows_subsystem(target, value)` / `mcpp::windows_entry(target, value)` *(2026.9.12.2+)* | `mcpp:windows-subsystem=` / `mcpp:windows-entry=` |
 | `mcpp::deploy(from, to)` *(2026.9.12.3+, protocol 11)* | `mcpp:deploy=<from>\t<to>` — see below |
@@ -198,6 +199,7 @@ int main() {
 | `mcpp::cps_package` *(protocol 22)* | `mcpp:cps-package=` — a package another build system installed, by its CPS description, applied as `include-dir`, `cflag`, `cxxflag`, `link-flag`, `runtime-search-dir`, `rerun-if-changed` and, for its modules, `prebuilt-interface`, `source` and `source-cxxflag`; see below |
 | `mcpp::place_products(dir)` *(protocol 23)* | `mcpp:place-products=` — one more directory of the project where this package's products are placed after each build that succeeded; see below |
 | `mcpp::xpkg_dir(ns, name)` / `mcpp::xpkg_dir(name)` *(2026.8.19+)* | the payload directory of a package declared in `[xlings.workspace]` — by this manifest, or by a dependency compiled into this build program *(2026.9.6.6+)*; `""` when it was not declared or is not installed (see below) |
+| `mcpp::xpkg_command(name, program)` / `mcpp::xpkg_command(ns, name, program)` *(protocol 25)* | the words that start a program of a package declared in `[xlings.dependencies]`, as xlings starts it: its path, or for an image the runner's words and the image; none where the package registered no such program, or its payload is overridden or not installed |
 | `mcpp::xpkg_source(ns, name)` / `mcpp::xpkg_program(ns, name)` *(protocol 15)* | where that payload comes from — `payload`, `override`, `pending`, or `""` — and the program an override named |
 | `mcpp::xpkg_request(ns, name)` / `mcpp::xpkg_pending()` *(protocol 15)* | the directory of a payload declared `provision = "on-request"`, asking for it when it is not installed yet; `xpkg_pending()` is then true and the program should return (see below) |
 | `mcpp::phase()` *(protocol 15)* | `"toolchain"` while a root program states the build toolchain, `"platform"` while a platform's `plugin` runs (protocol 17), `"build"` otherwise |
@@ -340,6 +342,7 @@ web.submit();
 |---|---|
 | `cmd` | `.arg(tok)`, as `action.arg()` |
 | `longlived`, `exclusive`, `enabled` | fields of the same name (`enabled` defaults to `true`) |
+| `not_run_exit` | the field of the same name; `0` leaves it unstated (2027.1.2.1+) |
 | `host` | the field of the same name (`"same-arch"`, `"any"`) |
 | `hosts` | `.hosts(pair)`, one `<os>-<arch>` per call |
 | `requires` | `.require(pkg)`: `requires` is a C++ keyword |
@@ -555,6 +558,8 @@ what each address resolved to, and `xpkg_dir` answers from that record first.
 Without one, it selects among the installed version directories by the xlings
 version grammar: a bare version of one or two segments is a prefix range, three
 or more segments must match as written, so `libglvnd@1.7` answers `1.7.0.1`.
+Where a version has both the machine's own release and another platform's
+(`1.0.0` and `1.0.0+openkal`), the machine's own is taken.
 Before this release the Cargo reading of `1.7` could not see a four-segment
 directory, and the answer was `""` for a payload on disk. A declared payload
 that was removed after it was installed is installed again, or refused
@@ -1573,6 +1578,45 @@ its `[build-dependencies]` and the store.
 Every toolchain mcpp can build a host program with can build a `build.mcpp`,
 including native MSVC — the module handling reads the same tables the main
 build does, so `cl.exe`'s `.ifc` + `/reference` needs no separate support.
+
+## A build program that runs as an image (2027.1.2.1+)
+
+Under a host platform whose programs are images (`--host-platform openkal-platform`,
+[35](35-platforms.md)), a build program is an image that the
+platform's runner starts. It runs on the same machine, but it is not a program of
+that machine's system. Four rules keep a build program right in both forms; they
+hold for a native program too.
+
+1. **Ask `mcpp::host()` what the machine is.** `__linux__`, `_WIN32` and
+   `__APPLE__` say what form the program was compiled in. mcpp warns
+   (`build-program/system-macro`) when a program that runs as an image branches
+   on one of them in its own source.
+2. **A program is a list of words.** `mcpp::tool_command(pkg, tool)` answers the
+   words that start a dependency's tool; `dep_bin` answers its path, which is
+   enough for a program the machine starts itself.
+
+   ```cpp
+   import mcpp;
+   int main() {
+       mcpp::action a;
+       a.id   = "protoc:foo";
+       a.role = mcpp::roles::source;
+       a.cwd(".");
+       for (const char* word : mcpp::tool_command("protobuf", "protoc")) a.arg(word);
+       a.arg("--cpp_out=gen").arg("proto/foo.proto").input("proto/foo.proto")
+        .output("gen/proto/foo.pb.cc").submit();
+   }
+   ```
+
+   `mcpp::xpkg_command(name, program)` does the same for a program of a package
+   declared in `[xlings.dependencies]`: the runner of an image comes with the
+   package, so the project declares the package alone, also where it is
+   published for openkal only.
+
+3. **Declare tools and libraries** as payloads or dependencies; do not load them
+   with `dlopen` or from a fixed path of a system.
+4. **A command is an argument list.** A step that needs a shell declares the
+   shell as a tool.
 
 ## Environment contract (mcpp 0.0.95+)
 

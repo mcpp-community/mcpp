@@ -395,8 +395,9 @@ target_legs(const mcpplibs::cmdline::ParsedArgs& parsed, const mcpp::build::Buil
 
 // What the body does with each configuration it plans: builds it, writes its
 // compile database (`--configure-only`), or stops once it is planned and
-// everything it needs is in the home (`mcpp fetch`).
-enum class BodyMode { Build, Configure, Fetch };
+// everything it needs is in the home (`mcpp fetch`): as `mcpp build` plans it,
+// or with the tests and the dev-dependencies as `mcpp test` does.
+enum class BodyMode { Build, Configure, Fetch, FetchTests };
 
 int cmd_build_body(const mcpplibs::cmdline::ParsedArgs& parsed, BodyMode mode = BodyMode::Build);
 
@@ -455,7 +456,11 @@ int cmd_fetch(const mcpplibs::cmdline::ParsedArgs& parsed) {
             bundle->dir.string()));
     }
 
-    if (int rc = cmd_build_body(parsed, BodyMode::Fetch); rc != 0) return rc;
+    // WHAT A BUILD RESOLVES AND WHAT A TEST RESOLVES ARE TWO GRAPHS. A dev-dependency constrains what the two share:
+    // with mcpplibs.mtest an openkal project took openkal 0.27.9, and its build 0.27.10, which a bundle of the test's
+    // graph lacked. The build's is planned last, so mcpp.lock is the one `mcpp build` writes.
+    for (const auto mode : {BodyMode::FetchTests, BodyMode::Fetch})
+        if (int rc = cmd_build_body(parsed, mode); rc != 0) return rc;
 
     std::string which;
     for (auto const& t : targets) which += (which.empty() ? "" : ", ") + t;
@@ -603,6 +608,7 @@ int build_several_legs(const mcpplibs::cmdline::ParsedArgs& parsed,
                     spec.includeDevDeps = !tests->targets.empty();
                     mo.member_targets = std::move(tests->targets);
                 }
+                if (fetch_only && configure_only && !spec.includeDevDeps) continue;
                 specs.push_back(std::move(spec));
             }
             continue;
@@ -618,8 +624,10 @@ int build_several_legs(const mcpplibs::cmdline::ParsedArgs& parsed,
             spec.includeDevDeps = !discovered->targets.empty();
             spec.extraTargets = std::move(discovered->targets);
         }
+        if (fetch_only && configure_only && !spec.includeDevDeps) continue;
         specs.push_back(std::move(spec));
     }
+    if (specs.empty()) return 0;
     auto planned = L::plan(std::move(specs), print_fp);
     if (!planned) { mcpp::ui::error(planned.error()); return 2; }
     std::vector<mcpp::build::BuildContext*> contexts;
@@ -660,15 +668,18 @@ int cmd_build_body(const mcpplibs::cmdline::ParsedArgs& parsed, BodyMode mode) {
     bool verbose  = parsed.is_flag_set("verbose") || mcpp::log::is_verbose();
     bool print_fp = parsed.is_flag_set("print-fingerprint");
     bool no_cache = parsed.is_flag_set("no-cache");
-    // A fetch plans as a configuration does -- with the tests and the
-    // dev-dependencies, the inputs of every command -- and stops there.
-    const bool fetch_only = mode == BodyMode::Fetch;
-    bool configure_only = mode != BodyMode::Build || parsed.is_flag_set("configure-only");
+    // A fetch plans and stops there: the graph of `mcpp build`, or with the
+    // tests and the dev-dependencies, as a configuration is planned. A
+    // configuration without tests has one graph, which the former is.
+    const bool fetch_only = mode == BodyMode::Fetch || mode == BodyMode::FetchTests;
+    bool configure_only = mode == BodyMode::Configure || mode == BodyMode::FetchTests
+        || parsed.is_flag_set("configure-only");
     // The build's report: its steps, its status line, `Finished` (build
     // progress design 2026-09-29).
     mcpp::build::progress::open(verbose);
 
     mcpp::build::BuildOverrides ov = overrides_from_selectors(parsed);
+    ov.for_bundle = fetch_only && parsed.value("to").has_value();
     // --cache global|local|off. --no-cache is the deprecated alias for off; the
     // old flag only ever cleared target/, which says nothing about a cache, so
     // it is expressed in terms of the new one rather than kept as a second axis.
@@ -716,6 +727,7 @@ int cmd_build_body(const mcpplibs::cmdline::ParsedArgs& parsed, BodyMode mode) {
         // though Ninja is run in dry-run mode and compiles no object.
         // 必须在移动 targets 前读取状态；函数实参的求值顺序未指定。
         const bool includeDevDeps = !discovered->targets.empty();
+        if (fetch_only && !includeDevDeps) return 0;
         auto ctx = mcpp::build::prepare_build(
             print_fp, includeDevDeps,
             std::move(discovered->targets), std::move(memberOv));
@@ -778,6 +790,7 @@ int cmd_build_body(const mcpplibs::cmdline::ParsedArgs& parsed, BodyMode mode) {
                 mo.workspace_members = g;
                 mo.workspace_request = request;
                 const bool includeDevDeps = !tests->targets.empty();
+                if (fetch_only && !includeDevDeps) continue;
                 mo.member_targets = std::move(tests->targets);
                 auto ctx = mcpp::build::prepare_build(print_fp, includeDevDeps,
                                                       /*extraTargets=*/{}, mo);
@@ -794,7 +807,7 @@ int cmd_build_body(const mcpplibs::cmdline::ParsedArgs& parsed, BodyMode mode) {
                                                                 rootCompileDb);
             return rc;
         }
-        const bool plain = !print_fp && ov.target_triple.empty() && !ov.force_static
+        const bool plain = !fetch_only && !print_fp && ov.target_triple.empty() && !ov.force_static
             && ov.features.empty() && !ov.strict
             && ov.capabilities.empty() && ov.cache_mode.empty() && ov.accel.empty();
         if (plain) {
@@ -820,6 +833,7 @@ int cmd_build_body(const mcpplibs::cmdline::ParsedArgs& parsed, BodyMode mode) {
             if (!ctx) { mcpp::ui::error(std::format("{}", ctx.error())); rc = 2; continue; }
             contexts.push_back(std::move(*ctx));
         }
+        if (fetch_only) return rc;
         if (contexts.size() == 1) {
             const int r = run_build_with_hooks(contexts.front(), verbose, no_cache,
                                                ov.target_triple);
@@ -877,7 +891,7 @@ int cmd_build_body(const mcpplibs::cmdline::ParsedArgs& parsed, BodyMode mode) {
     // "Finished in 0.00s" and handed back the device build -- the axis that
     // decides which sources compile and which cfg sections apply, ignored
     // because the flag arrived after a build that did not carry it.
-    if (!print_fp && ov.target_triple.empty() && !ov.force_static
+    if (!fetch_only && !print_fp && ov.target_triple.empty() && !ov.force_static
         && ov.features.empty() && !ov.strict
         && ov.capabilities.empty() && ov.package_filter.empty()
         && ov.cache_mode.empty() && ov.accel.empty()) {
@@ -895,6 +909,7 @@ int cmd_build_body(const mcpplibs::cmdline::ParsedArgs& parsed, BodyMode mode) {
     auto ctx = mcpp::build::prepare_build(print_fp, /*includeDevDeps=*/false,
                                           /*extraTargets=*/{}, ov);
     if (!ctx) { mcpp::ui::error(std::format("{}", ctx.error())); return 2; }
+    if (fetch_only) return 0;
 
     return run_build_with_hooks(*ctx, verbose, no_cache, ov.target_triple);
 }

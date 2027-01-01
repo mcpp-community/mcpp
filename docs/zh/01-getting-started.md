@@ -48,6 +48,7 @@ mcpp 首次运行时会把一条默认工具链装进 `~/.mcpp/`，按宿主选�
 | 没有 MSVC 的 Windows | 面向 `x86_64-windows-gnu` 的 `gcc@16.2.0` |
 | 有可用 MSVC 的 ARM64 Windows | `msvc@system` |
 | 没有 MSVC 的 ARM64 Windows | 面向 `aarch64-windows-gnu` 的 `llvm@23.1.3` |
+| 自己启动映像的系统（2027.1.2.1+） | 面向 `<arch>-openkal` 的 `llvm@23.1.3` |
 
 Linux aarch64 默认值适用于 2026.10.8.1 起的版本，gcc 16.2.0 适用于 2026.11.21.1 起的版本。
 已配置的工具链与目标保持有效；以先前的默认值构建过的工程会被提示一次（20 —— 工具链，「解析与锁」）。

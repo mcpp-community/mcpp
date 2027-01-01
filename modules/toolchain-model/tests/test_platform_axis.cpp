@@ -2,6 +2,7 @@
 import std;
 import mcpplibs.mtest;
 import mcpp.toolchain.platform;
+import mcpplibs.os.platform;
 
 using namespace mcpplibs::mtest;
 
@@ -26,6 +27,17 @@ UTest two_keys_compare_by_value{"PlatformAxis/TwoKeysCompareByValue", [] {
     auto a = mcpp::toolchain::platform::HostPlatform::current();
     auto b = mcpp::toolchain::platform::HostPlatform::current();
     expect(a == b);
+}};
+
+UTest a_machine_that_starts_programs_reads_them_by_its_own_block{"PlatformAxis/AMachineThatStartsProgramsReadsThemByItsOwnBlock", [] {
+    // `programs()` differs from `current()` on a system that starts images alone, which no machine of the tests is: an
+    // image under a loader, and a program of a system, start the programs of that system.
+    namespace platform = mcpp::toolchain::platform;
+    expect(!platform::starts_images_alone());
+    expect(platform::HostPlatform::programs() == platform::HostPlatform::current());
+    using system = mcpplibs::os::platform;
+    for (auto of : {system::linux, system::macos, system::windows})
+        expect(eq(platform::starts_programs_of(of), platform::host_is(of)));
 }};
 
 UTest a_target_reads_its_rows_blocks_and_never_the_hosts{"PlatformAxis/ATargetReadsItsRowsBlocksAndNeverTheHosts", [] {

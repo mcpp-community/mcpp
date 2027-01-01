@@ -167,6 +167,19 @@ base_statement(PrepareState& state, const mcpp::toolchain::triple::Triple& t) {
         s->originKey  = std::move(originKey);
         return s;
     };
+    auto of_platform = [&]() -> std::expected<tb::Statement, std::string> {
+        auto const& o = state.platformData.sysroot.origin;
+        auto s = stamped(tb::parse_text(state.platformData.sysroot.value), "platform", o.file,
+                         o.line, "[platform].sysroot");
+        if (s) s->provides = state.platformData.sysrootProvides;
+        return settle(std::move(s));
+    };
+    // The graph of a build program, and of a tool on a system that starts
+    // images itself, reads one base, the prebuilt form its host platform
+    // states: its C library and C++ run-time (SPEC-013 §4.2, B3).
+    if ((state.overrides.build_program_graph || state.overrides.programs_under_platform)
+        && state.platformEarly && state.platformData.sysroot.set)
+        return of_platform();
     // The host graph never reads the target's base (§3.6).
     if (state.overrides.host_target || state.overrides.tool_depth > 0)
         return settle(tb::Statement{});
@@ -247,13 +260,7 @@ base_statement(PrepareState& state, const mcpp::toolchain::triple::Triple& t) {
             break;
         }
     }
-    if (state.platformEarly && state.platformData.sysroot.set) {
-        auto const& o = state.platformData.sysroot.origin;
-        auto s = stamped(tb::parse_text(state.platformData.sysroot.value), "platform", o.file,
-                         o.line, "[platform].sysroot");
-        if (s) s->provides = state.platformData.sysrootProvides;
-        return settle(std::move(s));
-    }
+    if (state.platformEarly && state.platformData.sysroot.set) return of_platform();
     return settle(tb::Statement{});
 }
 
@@ -375,7 +382,7 @@ std::expected<fs::path, std::string> package_root(const std::string& ref, bool i
 
 const mcpp::toolchain::target::Provider* chosen_provider(const PrepareState& state) {
     if (state.targetChoice.provider.empty()) return nullptr;
-    const auto host = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(),
+    const auto host = mcpp::toolchain::target::host_pair(mcpp::toolchain::triple::host_triple().os,
                                                          mcpp::toolchain::platform::host_arch);
     const mcpp::toolchain::target::Provider* named = nullptr;
     for (auto const* p : mcpp::toolchain::target::providers()) {
@@ -574,8 +581,9 @@ std::expected<void, std::string> step2_resolve_base(PrepareState& state) {
         return std::unexpected(std::format("[target.{}].sysroot = \"{}\": {}", tt->str(), stmt->text,
                                            basePackage.error()));
     }
-    const bool native = tt->os == "linux" && tt->arch == mcpp::toolchain::platform::host_arch
-                        && (mcpplibs::os::host() == mcpplibs::os::platform::linux);
+    // What this machine's own loader starts: a Linux ABI whose programs run on another system
+    // (`execution`, as Android's and OpenHarmony's do) is no such row, whatever the processor.
+    const bool native = tt->os == "linux" && tt->loads_on_host();
     const bool staticLink = state.m->buildConfig.linkage == "static";
     const auto probeDir = state.workRoot / "target" / ".mcpp-base";
 

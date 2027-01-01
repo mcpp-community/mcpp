@@ -25,6 +25,7 @@
 export module mcpp.toolchain.triple;
 
 import std;
+import mcpplibs.os.env;
 import mcpplibs.os.platform;
 import mcpp.toolchain.platform;
 import mcpp.toolchain.target_schema;
@@ -750,18 +751,41 @@ inline std::string effective_sysroot(const Triple& t,
 // is plausibly close.
 std::optional<std::string> did_you_mean(std::string_view input);
 
-// Host coordinates as a canonical Triple (linux hosts report env=gnu — the
-// user-facing host default, independent of how mcpp itself was linked).
-inline Triple host_triple() {
+// THE SYSTEM mcpp RUNS ON, FROM ITS INPUTS (SPEC-013 §4.3, design 2027-01-01
+// §6.1). An mcpp that is an image the system started has no loader, so the
+// system starts images itself and is openkal; an image a loader runs is upon
+// the loader's system, as a program built for a system is upon that system.
+inline Triple host_triple_of(std::string_view arch, std::string_view system, bool image, bool loaded) {
     Triple t;
-    t.arch = std::string(mcpp::toolchain::platform::host_arch);
-    t.os   = std::string(mcpp::toolchain::platform::name());
+    t.arch = std::string(arch);
+    if (image && !loaded) {
+        t.os = "openkal";
+        return t;
+    }
+    t.os = std::string(system);
     // Derived from the machine rather than written by anyone, so it states no
     // request: a host build must not be refused for "contradicting" a C library
     // its own triple never asked for.
     if (t.os == "linux")        t.env = "gnu";
     else if (t.os == "windows") t.env = "msvc";
     return t;
+}
+
+// Host coordinates as a canonical Triple (linux hosts report env=gnu — the
+// user-facing host default, independent of how mcpp itself was linked). The one
+// place that decides which system this is.
+inline Triple host_triple() {
+    return host_triple_of(mcpp::toolchain::platform::host_arch, mcpp::toolchain::platform::name(),
+                          mcpp::toolchain::platform::kOkImage, !mcpp::toolchain::platform::starts_images_alone());
+}
+
+// What a system that starts images itself changes (design 2027-01-01 §6.3,
+// §6.4), each a function of the host.
+inline bool starts_images_itself(const Triple& host) { return host.os == "openkal"; }
+// Whether a platform's runner starts the images of `target` on `host`: an image
+// of the machine's own architecture is started by the system itself.
+inline bool platform_runner_applies(const Triple& host, const Triple& target) {
+    return !(starts_images_itself(host) && target.os == "openkal" && target.arch == host.arch);
 }
 
 inline bool Triple::system_is_host() const { return execution_system() == host_triple().os; }
@@ -797,13 +821,25 @@ namespace pins {
     // (`linux-*`). Constant in a build for a system; an ok image answers when
     // it is loaded, from the system it runs on.
     inline const std::string_view kFirstRunMsvc =
-        first_run(mcpp::toolchain::platform::name(), mcpp::toolchain::platform::host_arch, "msvc");
+        first_run(host_triple().os, mcpp::toolchain::platform::host_arch, "msvc");
     inline const std::string_view kFirstRunNoMsvc =
-        first_run(mcpp::toolchain::platform::name(), mcpp::toolchain::platform::host_arch, "no-msvc");
+        first_run(host_triple().os, mcpp::toolchain::platform::host_arch, "no-msvc");
     // The target the first run without MSVC builds for, where its row states
     // one (the MinGW row: `x86_64-windows-gnu`); empty elsewhere.
     inline const std::string_view kFirstRunNoMsvcTarget =
-        first_run_target(mcpp::toolchain::platform::name(), mcpp::toolchain::platform::host_arch, "no-msvc");
+        first_run_target(host_triple().os, mcpp::toolchain::platform::host_arch, "no-msvc");
+
+    // THE DEFAULT TARGET THE ENVIRONMENT MAKES (`[[default]] of = "target"`, design 2027-01-01 §6.1): the row whose
+    // `when` is the first platform of the environment's order, `{arch}` this machine's; empty where none is.
+    inline std::string environment_target(std::string_view platform) {
+        auto const* d = mcpp::toolchain::target::default_of(mcpp::toolchain::builtin::kDefaults, "target",
+                                                            host_triple().os,
+                                                            mcpp::toolchain::platform::host_arch, platform);
+        if (!d) return {};
+        std::string out(d->use);
+        if (const auto at = out.find("{arch}"); at != std::string::npos) out.replace(at, 6, host_triple().arch);
+        return out;
+    }
 
     // `mcpp toolchain install`'s words for a default: `llvm@23.1.3` is
     // `llvm 23.1.3`.
@@ -814,17 +850,17 @@ namespace pins {
     }
 
     // A bootstrap tool's version on this machine.
-    constexpr std::string_view tool_version(std::string_view tool) {
+    inline std::string_view tool_version(std::string_view tool) {
         auto const* d = mcpp::toolchain::target::default_of(mcpp::toolchain::builtin::kDefaults, tool,
-                                                            mcpp::toolchain::platform::name(),
+                                                            host_triple().os,
                                                             mcpp::toolchain::platform::host_arch);
         return d ? mcpp::toolchain::target::version_of(d->use) : std::string_view{};
     }
 
     // The oldest release of it a registry that has one goes on with; the default's own where none is stated.
-    constexpr std::string_view tool_floor(std::string_view tool) {
+    inline std::string_view tool_floor(std::string_view tool) {
         auto const* d = mcpp::toolchain::target::default_of(mcpp::toolchain::builtin::kDefaults, tool,
-                                                            mcpp::toolchain::platform::name(),
+                                                            host_triple().os,
                                                             mcpp::toolchain::platform::host_arch);
         return d && !d->floor.empty() ? d->floor : tool_version(tool);
     }

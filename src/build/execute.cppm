@@ -382,6 +382,12 @@ constexpr std::string_view kBuildCacheFile = "target/.build_cache";
 // and a cross target.
 constexpr int kBuildCacheMaxEntries = 32;
 
+// The directory whose declaration of platforms a build of `root` reads: the workspace's, where it is a member.
+std::filesystem::path declaring_project(const std::filesystem::path& root) {
+    auto workspace = mcpp::project::find_workspace_root(std::filesystem::absolute(root));
+    return workspace.empty() ? root : workspace;
+}
+
 // P3: one entry per (target, fingerprint) pair.
 // THE INPUTS THAT CHOOSE A TOOLCHAIN AND ARE NOT IN THE MANIFEST.
 //
@@ -400,7 +406,7 @@ constexpr int kBuildCacheMaxEntries = 32;
 // global options change how a resolution is fetched (`--offline`), checked
 // (`--locked`) or executed (`--jobs`), not what it chooses, and are not
 // compared.
-std::string toolchain_request_identity() {
+std::string toolchain_request_identity(const std::filesystem::path& projectRoot) {
     std::string cli;
     if (auto e = mcpp::invocation::get("MCPP_TOOLCHAIN")) cli = *e;
     std::string machineDefault;
@@ -440,6 +446,9 @@ std::string toolchain_request_identity() {
     if (auto s = mcpp::invocation::get("MCPP_PLATFORM")) overrides += std::format("MCPP_PLATFORM={};", *s);
     if (auto s = mcpp::invocation::get("MCPP_HOST_PLATFORM"))
         overrides += std::format("MCPP_HOST_PLATFORM={};", *s);
+    // The order of platforms the environment declares, which chooses the default target (design 2027-01-01 §6.1).
+    for (auto const& s : mcpp::provider::environment_platforms(declaring_project(projectRoot)))
+        overrides += std::format("platform={};", s);
     // (The register's switches that shape the graph are not here: this record
     // is written by a build that succeeded, and a switch stated for a build
     // that failed left its graph under the record of the one before. The graph
@@ -1532,30 +1541,6 @@ run_contract_env(const mcpp::build::BuildContext& ctx, const std::filesystem::pa
     return env;
 }
 
-// THE HAND-OFF TO A RUNNER, of a test however it was built: the list of the
-// files the program carries (MCPP_RUNTIME_FILES) and the run contract
-// (MCPP_RUN_*, the closure written beside the list). Only a program run through
-// a runner or `run_under` is handed them; one run directly receives neither,
-// and passes neither on to the programs it runs. The test run of a build and
-// the run of an archive's tests both take it from here: two copies of it had
-// differed in which programs received the list (e2e 672, 2026-11-14).
-std::expected<std::vector<std::pair<std::string, std::string>>, std::string>
-runner_handoff_env(const mcpp::build::BuildContext& ctx, const std::filesystem::path& artifact,
-                   const std::vector<std::pair<std::string, std::filesystem::path>>& carried,
-                   std::string_view mode, std::string_view triple, const std::filesystem::path& tree = {},
-                   const std::vector<std::pair<std::string, std::filesystem::path>>& runFiles = {}) {
-    std::vector<std::pair<std::string, std::string>> env;
-    auto both = carried;
-    both.insert(both.end(), runFiles.begin(), runFiles.end());
-    auto listed = write_runtime_files_list(ctx, artifact, both, tree);
-    if (!listed) return std::unexpected(listed.error());
-    env.emplace_back(std::string(kRuntimeFilesEnv), listed->string());
-    auto closure = write_run_closure(ctx, artifact, carried, mode, triple, tree, runFiles);
-    if (!closure) return std::unexpected(closure.error());
-    for (auto& kv : run_contract_env(ctx, artifact, mode, triple, *closure)) env.push_back(std::move(kv));
-    return env;
-}
-
 // `run_under`, its program located as a runner's is (the payloads the project
 // declared, then PATH). An empty result with an empty error is "this
 // machine".
@@ -1604,7 +1589,7 @@ bool runner_exists_here(const mcpp::manifest::platform::Runner& r) {
     if (!r.hostsSet || r.origin.tier == T::Manifest || r.origin.tier == T::Config
         || r.origin.tier == T::Env)
         return true;
-    const auto here = std::format("{}-{}", mcpp::toolchain::platform::name(),
+    const auto here = std::format("{}-{}", mcpp::toolchain::triple::host_triple().os,
                                                          mcpp::toolchain::platform::host_arch);
     return std::ranges::contains(r.hosts, here) || std::ranges::contains(r.hosts, std::string("*"));
 }
@@ -1764,6 +1749,8 @@ struct RunnerChoice {
     // its first use would install.
     bool notEnabled = false;
     std::vector<std::string> requires_;
+    std::map<std::string, std::string> testEnv;   // what a test's run sets for it (`runner.test_env`)
+    int notRunExit = 0;                 // the status by which it says that it ran nothing (`runner.not_run_exit`)
     std::string name;                   // the named runner; empty: the default
     // The hosts the stated runner exists for, when this machine is not one
     // of them (`runner.hosts`): the runner is not taken, and a refusal for
@@ -1782,6 +1769,36 @@ struct RunnerChoice {
     // the selector that enables a runner for every row of the platform.
     std::string platform;
 };
+
+// THE HAND-OFF TO A RUNNER, of a test however it was built: the list of the
+// files the program carries (MCPP_RUNTIME_FILES) and the run contract
+// (MCPP_RUN_*, the closure written beside the list). Only a program run through
+// a runner or `run_under` is handed them; one run directly receives neither,
+// and passes neither on to the programs it runs. The test run of a build and
+// the run of an archive's tests both take it from here: two copies of it had
+// differed in which programs received the list (e2e 672, 2026-11-14). What the
+// runner's statement sets for a test (`test_env`) is part of it, where the
+// invocation does not have the variable itself.
+std::expected<std::vector<std::pair<std::string, std::string>>, std::string>
+runner_handoff_env(const mcpp::build::BuildContext& ctx, const std::filesystem::path& artifact,
+                   const std::vector<std::pair<std::string, std::filesystem::path>>& carried,
+                   const RunnerChoice& choice, const std::filesystem::path& tree = {},
+                   const std::vector<std::pair<std::string, std::filesystem::path>>& runFiles = {}) {
+    constexpr std::string_view mode = "test";
+    const std::string_view triple = choice.tripleKey;
+    std::vector<std::pair<std::string, std::string>> env;
+    for (auto const& [name, value] : choice.testEnv)
+        if (!mcpp::invocation::get(name)) env.emplace_back(name, value);
+    auto both = carried;
+    both.insert(both.end(), runFiles.begin(), runFiles.end());
+    auto listed = write_runtime_files_list(ctx, artifact, both, tree);
+    if (!listed) return std::unexpected(listed.error());
+    env.emplace_back(std::string(kRuntimeFilesEnv), listed->string());
+    auto closure = write_run_closure(ctx, artifact, carried, mode, triple, tree, runFiles);
+    if (!closure) return std::unexpected(closure.error());
+    for (auto& kv : run_contract_env(ctx, artifact, mode, triple, *closure)) env.push_back(std::move(kv));
+    return env;
+}
 
 // THE PLACES A RUNNER'S TEMPLATE NAMES (SPEC-016 §6). `{sysroot}` is the base
 // the artifact was linked against (a user-mode emulator's root); `{pkg:<name>}`
@@ -1952,6 +1969,8 @@ RunnerChoice choose_device_action(const BuildContext& ctx,
             c.tmpl = pf.runner.cmd;
             c.fromManifest = overrides_program(pf.runner.origin,
                                                !ctx.manifest.buildConfig.runner.empty());
+            c.testEnv = pf.runner.testEnv;
+            c.notRunExit = pf.runner.notRunExit;
             take(pf.runner);
         }
     } else if (auto it = pf.runners.find(std::string(which));
@@ -1963,6 +1982,8 @@ RunnerChoice choose_device_action(const BuildContext& ctx,
         c.fromManifest = overrides_program(it->second.origin,
                                            nr != ctx.manifest.buildConfig.namedRunners.end());
         c.longLived = it->second.longlived;
+        c.testEnv = it->second.testEnv;
+        c.notRunExit = it->second.notRunExit;
         take(it->second);
     }
     // AND THE TOOLCHAIN'S OWN ANSWER, WHEN NOTHING ABOVE GAVE ONE.
@@ -1985,7 +2006,7 @@ RunnerChoice choose_device_action(const BuildContext& ctx,
     // manifest cannot carry: the triple is native here. On a freestanding
     // target that leaves nothing to execute, and the caller's existing
     // no-runner error is the correct answer.
-    if (noRunner && !c.tmpl.empty()) { c.tmpl.clear(); c.ignored = true; c.notEnabled = false; }
+    if (noRunner && !c.tmpl.empty()) { c.tmpl.clear(); c.testEnv.clear(); c.ignored = true; c.notEnabled = false; }
     return c;
 }
 
@@ -2509,7 +2530,7 @@ export int run_build_plan(BuildContext& ctx, bool no_cache,
                           normalize_features(ctx.activeFeatureRequest),
                           // The toolchain request, so a later `--toolchain` or
                           // a changed machine default declines the fast path.
-                          toolchain_request_identity(),
+                          toolchain_request_identity(ctx.projectRoot),
                           // The xlings payloads it read, so a removed one
                           // declines the fast path (#716).
                           [&] {
@@ -3080,6 +3101,8 @@ struct FastPathIdentity {
     // `[build] target` — the project's DEFAULT cross target, and the reason
     // try_fast_run cannot assume the artifact runs here. See its use.
     std::string defaultTarget;
+    // The default target the environment makes where nothing states one, for the same reason.
+    std::string environmentTarget;
     // `[hooks]` with at least one command (#496). Third field down riding on
     // the same single manifest read, and the only one that can VETO the fast
     // path rather than describe it — see try_fast_build.
@@ -3121,6 +3144,11 @@ fast_path_identity(const std::filesystem::path& projectRoot,
     (void)mcpp::build::schedule::resolve_jobs(*m, unread, 1);
     (void)mcpp::build::schedule::resolve_memory_threshold(*m, "", unread);
     if (unreadable) return std::nullopt;
+    const auto order = mcpp::provider::environment_platforms(declaring_project(projectRoot));
+    const auto host = mcpp::toolchain::triple::host_triple();
+    const auto environmentTarget = mcpp::toolchain::triple::starts_images_itself(host) ? host.str()
+        : order.empty() ? std::string{}
+        : mcpp::toolchain::triple::pins::environment_target(order.front());
     return FastPathIdentity{
         mcpp::build::resolve_profile_name(*m, profileOverride),
         std::string(mcpp::build::cache_mode_name(
@@ -3130,9 +3158,10 @@ fast_path_identity(const std::filesystem::path& projectRoot,
         mcpp::extension_table_for(m->buildConfig.moduleExtensions,
                                   m->buildConfig.deviceExtensions),
         m->buildConfig.target,
+        environmentTarget,
         m->hooks.active(),
         normalize_features(featuresRequested),
-        toolchain_request_identity(),
+        toolchain_request_identity(projectRoot),
         normalize_features([&] {
             std::string joined;
             for (auto const& f : m->testFeatures) joined += (joined.empty() ? "" : ",") + f;
@@ -3954,6 +3983,7 @@ std::optional<int> try_fast_run(const std::filesystem::path& projectRoot, std::s
     // the fast path is off whenever a default target is declared, and the full
     // prepare — which is what resolves the runner — takes over.
     if (!want->defaultTarget.empty()) return fast_path_declined("run", "the manifest names a default target");
+    if (!want->environmentTarget.empty()) return fast_path_declined("run", "the environment names a default target");
 
     auto entries = read_build_cache(projectRoot);
     const BuildCacheEntry* match = nullptr;
@@ -5036,6 +5066,21 @@ struct TestResult {
     // mcpp test spec B5): what a launcher other than this command runs.
     std::optional<mcpp::build::result::Launch> launch;
 };
+
+// Whether `status` is the runner's word that it ran nothing (`runner.not_run_exit`): no board is connected, or its port
+// belongs to another program. A program that spoke the test protocol ran, whatever its status.
+static bool ran_nothing(const RunnerChoice& choice, bool underRunner, int status, int protocol) {
+    return underRunner && choice.notRunExit != 0 && status == choice.notRunExit && protocol == 0;
+}
+
+// Why, as the runner said it: the last line it wrote.
+static std::string ran_nothing_reason(const std::string& runner, int status, std::string_view said) {
+    const auto end = said.find_last_not_of(" \t\r\n");
+    said = end == std::string_view::npos ? std::string_view{} : said.substr(0, end + 1);
+    const auto line = said.substr(said.find_last_of('\n') + 1);
+    return std::format("{}, exit {}{}{}", std::filesystem::path(runner).filename().string(), status,
+                       line.empty() ? "" : ": ", line);
+}
 
 // THE MACHINE'S CLASS (SPEC-017 P12.4): its processor's model, else its
 // architecture and logical processors. A runner on a hosted pool lands on
@@ -6216,6 +6261,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
         auto tRunPhase = std::chrono::steady_clock::now();
         std::atomic<std::size_t> next{0};
         std::mutex reportMutex;
+        std::string ranNothingSaid;   // what the runner last said when it ran nothing
 
         // ONE BUDGET FOR THE MACHINE (SPEC-017 O11, design 2026-11-20 §5.5): a
         // directory of a slot file per job of the run; each worker holds one
@@ -6509,6 +6555,13 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                         "{} ... FAIL (timeout after {}s)", r.name, static_cast<long long>(limit_of(r))));
                     results.push_back({r.name, TestResult::St::RunFail, exitCode, {},
                                        runOutput, ms, true, {}, r.buildMs});
+                } else if (ran_nothing(runnerChoice, !runnerTmpl.empty(), exitCode, spoken)) {
+                    // The runner had nothing to run it on: the same words for every test it is asked to run, shown
+                    // under the first.
+                    if (!json) mcpp::ui::plain(std::format("{} ... not run", r.name));
+                    if (std::exchange(ranNothingSaid, runOutput) == runOutput) runOutput.clear();
+                    results.push_back({r.name, TestResult::St::NotRun, exitCode, {}, runOutput, ms, false,
+                                       ran_nothing_reason(r.argv.front(), exitCode, ranNothingSaid), r.buildMs});
                 } else if (exitCode == 0) {
                     if (!json) mcpp::ui::plain(std::format(
                         "{} ... ok ({:.2f}s{})", r.name, static_cast<double>(ms) / 1000.0, casesNote));
@@ -6776,7 +6829,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
             const std::string_view of = owner.empty() ? std::string_view(lu.memberOf) : owner;
             with_member(*ctx, of, [&] { carried = runtime_files_for(*ctx, exe, of); });
             const std::vector<std::pair<std::string, std::filesystem::path>> none;
-            if (auto handoff = runner_handoff_env(*ctx, exe, carried, "test", runnerChoice.tripleKey, {},
+            if (auto handoff = runner_handoff_env(*ctx, exe, carried, runnerChoice, {},
                                                   testDir ? testDir->files : none))
                 for (auto& kv : *handoff) childEnv.push_back(std::move(kv));
             else if (invocationNotRunReason.empty())
@@ -7618,8 +7671,7 @@ export int run_test_archive(std::span<const std::string> passthrough, BuildOverr
                     const auto source = (opened->root / f).lexically_normal();
                     carried.emplace_back(source.lexically_relative(r.program.parent_path()).generic_string(), source);
                 }
-                auto handoff = runner_handoff_env(*tb.ctx, r.program, carried, "test", tb.runnerChoice.tripleKey,
-                                                  opened->root);
+                auto handoff = runner_handoff_env(*tb.ctx, r.program, carried, tb.runnerChoice, opened->root);
                 if (!handoff) {
                     reasons.push_back(std::format("{}: {}", t.name, handoff.error()));
                     ++notRun;
@@ -7771,7 +7823,7 @@ void write_test_plan(const TestBuild& tb, std::string_view targetOverride) {
                       tb.ninjaEnvKey.empty() ? "-" : tb.ninjaEnvKey, tb.ninjaEnvValue,
                       {}, "", "", ctx.profile, std::string(cache_mode_name(ctx.cacheMode)),
                       ctx.plan.runtimeBinding, ctx.depSourceRoots, false, ctx.runTierPending,
-                      normalize_features(ctx.activeFeatureRequest), toolchain_request_identity(),
+                      normalize_features(ctx.activeFeatureRequest), toolchain_request_identity(ctx.projectRoot),
                       [&] {
                           std::vector<std::string> v;
                           for (auto const& p : ctx.xlingsPayloads) v.push_back(p.generic_string());
@@ -7802,6 +7854,7 @@ fast_test_plan(const std::filesystem::path& projectRoot, std::string_view profil
     if (want->hooksActive) return declined("the project declares [hooks]");
     if (want->testFiles) return declined("the tests have run files ([test] files)");
     if (!want->defaultTarget.empty()) return declined("the project names a default target");
+    if (!want->environmentTarget.empty()) return declined("the environment names a default target");
     // A test plan names the package's `[test] features` beside the request.
     const auto testRequest = normalize_features(want->features + "," + want->testFeatures);
     auto entries = read_build_cache(projectRoot);

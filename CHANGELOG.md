@@ -4,7 +4,97 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
-## [Unreleased]
+## [2027.1.2.1] - 2027-01-02
+
+### Added
+
+- A seal step of a platform may name a program of the toolchain by its role, `{tool:<role>}` (`{tool:llvm-objcopy}` for
+  the utility of an LLVM toolchain), so a platform states such a step as data. A name that is no role is refused, and a
+  toolchain without the program refuses the build before it links (SPEC-013 §9.3).
+- An mcpp that is an image the system started answers `<arch>-openkal` as its host: the default toolchain of
+  `openkal-*` hosts is data, a platform's tools are taken as published programs, and images of the machine's
+  architecture are started without the platform's runner. Build programs and the tools of dependencies are built as
+  images under the platform of that row, a package of sources is taken by the table mcpp reads, and no runner, C run-time
+  or ELF tool of another system is installed (SPEC-013 §4.1, §4.3). Checked in the system of a page (openkal-web), which
+  is not released yet.
+- Where the environment takes packages from openkal first (a project's `xlings.toml`, the environment in
+  `XLINGS_HOME`, or a Luban system), a build that states no target is for `<arch>-openkal`, and the `Target` line says
+  why. `--target`, `[build] target`, the configured default target and a stated toolchain that decides one keep the
+  target they name (SPEC-013 §4.3).
+- Where a build is for `<arch>-openkal`, the environment takes openkal first and the host does not start images itself,
+  each program's image has a starter beside it in the products' directory (`hello` beside `hello.oke`): the POSIX
+  launcher of `mcpp pack` over the platform's runner found on `PATH`, with no path of the build. Windows gets none, and
+  `mcpp run` starts the image there; a runner stated as a path gets none, and the build says so (SPEC-013 §4.3).
+- A tool of a platform states its finished program, `published = "xim:<name>@<version>"`, beside the package it is
+  built from. A host that starts images itself acquires that payload as it acquires one declared by `[xlings]` and
+  takes the program from it; every other host builds the tool and does not read the key (SPEC-013 §4.3).
+- On a host that starts images itself, the command lines mcpp composes for a build (the graph's rules, the std module,
+  the link probe) are split into words and started without a shell; a line that holds a shell operator fails naming it
+  (SPEC-013 §4.3).
+- Under a platform that links with `ld.lld`, `-pthread` in a package's `ldflags` asks for the C library's threads
+  (`-lpthread`) and `-rdynamic` is `--export-dynamic`; a word that only steers a driver or its compiler
+  (`-fuse-ld=`, `-fPIC`, `-march=`, `-std=`, warnings and the like) is left out of the link; one that asks for a
+  library, a run-time or a form of link (`-fopenmp`, `-fsanitize*`, `-static-libgcc`, `--target=`) refuses the build
+  before it links, naming the package (`driver-word-in-link`). Before, `ld.lld` reported an unknown argument and did
+  not say who stated it (SPEC-013 §9.2).
+- `mcpp::tool_command(pkg, tool)` in the build-program interface answers the words that start a dependency's tool
+  (protocol 25), and a build program that runs as an image and branches on a system macro in its own source is warned
+  (`build-program/system-macro`) (SPEC-007 R6.8 to R6.11).
+- `mcpp::xpkg_command(name, program)` answers the words that start a program of a package declared in
+  `[xlings.dependencies]`, as xlings starts it: its path, or for an image the runner's words and the image. A
+  package published for openkal alone is started with no runner declared by the project (protocol 25,
+  SPEC-007 R6.9).
+- A runner table states the variables `mcpp test` sets for its command, `test_env = { NAME = "1" }`; `mcpp run` does not
+  set them, and a variable the environment has keeps its value. The key belongs to the command: a statement that replaces
+  `cmd` replaces it too (SPEC-013 §10).
+- A runner table names the status by which the runner says that it ran nothing, `not_run_exit = 77`: no board is
+  connected, or its port is in use. `mcpp test` counts such a test as not run, with the runner's last line as the reason,
+  and exits 2; `mcpp run` returns the status. A build program states it in `mcpp::runner_spec` (SPEC-013 §10, #1190).
+- `[platform] plugin_phases` names the preparations the platform's program runs in, `build` or `pack`; with `["pack"]` an
+  ordinary build neither compiles nor runs it, nor builds the tools it asks for. Without the key it runs in every build,
+  as before (SPEC-013 §12.1).
+
+### Changed
+
+- Every level of a host graph under a platform uses that platform where it states its C library and C++ run-time in a
+  prebuilt form (`sysroot`): the build programs of a build program's dependencies are images too, the platform package's
+  program does not run in that graph, and neither the C library nor the run-time is built from sources (SPEC-013 §4.2).
+- Under a platform that links with `ld.lld`, a library stated by name has a source or the build is refused before the
+  link, naming the package that stated it (`library-not-at-hand`); the notice `build/library-not-at-hand` is removed.
+  The names the C library contains (`m`, `pthread`, `dl`, `rt`, ...) are answered, as data of the engine's C library
+  table and of the C library package's `[c-abi-link] names` (SPEC-013 §9.2, SPEC-002 §3.13).
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.10` by default (the openkal 0.27.10 family, libokrt
+  1.0.5, openkal-image 0.10.11). Its seal is data, so an ordinary build neither compiles nor runs the platform's program,
+  and its tools state their published images. An image's signal handlers run (`trap`, `alarm`, the end of a child,
+  Ctrl-C), a request to end reaches a copy of a program (`kill` of a background job in a shell), the file
+  mode mask starts as 022, and its `chmod` states whether a file is a program where it answered `ENOSYS`. The registry's
+  `okrun` is 0.10.12.
+- `mcpp emit xpkg --package` of a tree of images whose runner the machine provides writes one `xpm.openkal` table with
+  the runner as `deps.runner`; `linux`, `macosx` and `windows` inherit it and keep the dependency for hosts before
+  xlings 2027.1.2.1. A self-contained tree and every other package are described as before (SPEC-014 §8).
+
+### Fixed
+
+- A platform named by its place (`platform = { path = "..." }`, `{ git = ... }`) whose manifest states a namespace other
+  than `mcpplibs` was reported as a deprecated bare dependency key, which nobody had written.
+- A row a platform defines with an environment of its own (`x86_64-linux-ohos`) was taken for a row on glibc, and a base
+  package that states another C library (`provides = ["mcpp:c-abi=musl"]`) was refused. The environment names the C library
+  where it is none, `gnu` and its variants, or `musl`; for another word the base answers.
+- A row a platform defines with Linux's ABI for another system (`execution`), on a machine of the same architecture, was
+  refused where its base carries no dynamic loader, as if this machine's loader started its programs (SPEC-016 §6).
+- Where a store held a version's release for the machine and another platform's (`1.0.0` and
+  `1.0.0+openkal`) and mcpp had no record of what xlings resolved the request to, `mcpp::xpkg_dir` answered
+  whichever the directory listed first; it answers the machine's own.
+- Build programs built under a host platform (`[host] platform`) were refused once the index held a newer release of a
+  package the platform's version group names (`openkal is requested as '=0.27.10'`): the version the project's graph had
+  taken for them was read as a package's request. The group's version is taken (SPEC-013 §7.5).
+- `mcpp fetch` resolved a project as `mcpp test` does and not as `mcpp build` does. Where a dev-dependency constrains a
+  package both use, the build took another version than the one fetched, and was refused offline.
+- `mcpp fetch --to` left out what a host tool is built from when this home already held the tool, and the tools a home is
+  set up with (`okrun`, `patchelf`).
+- `mcpp fetch --from` of a bundle with two toolchains ended in an error on the run that installed them
+  (`ar is 2.47 in effect, not 23.1.3`): what a bundle holds is installed for use by its path, and no version of a
+  program is selected.
 
 ## [2026.12.31.2] - 2027-01-01
 

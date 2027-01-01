@@ -478,6 +478,20 @@ xpkg_payload(const Env& env, const XpkgRef& ref) {
     return std::nullopt;
 }
 
+std::string source_release(std::string_view version) {
+    return inprocess::release_of(version, mcpp::toolchain::platform::xpkg_platform());
+}
+
+std::optional<std::string>
+pick_release(std::string_view entry, const std::vector<std::string>& installed, std::string_view request) {
+    if (std::ranges::find(installed, request) != installed.end()) return std::string(request);
+    std::vector<std::string> own;
+    std::ranges::copy_if(installed, std::back_inserter(own),
+                         [&](const std::string& version) { return inprocess::own_release(entry, version); });
+    if (auto pick = mcpp::xpkg_version::select_installed(own, request)) return pick;
+    return mcpp::xpkg_version::select_installed(installed, request);
+}
+
 std::optional<std::filesystem::path>
 xpkg_payload_at(const std::filesystem::path& xpkgsBase, const XpkgRef& ref) {
     if (ref.name.empty()) return std::nullopt;
@@ -487,7 +501,7 @@ xpkg_payload_at(const std::filesystem::path& xpkgsBase, const XpkgRef& ref) {
     std::vector<std::string> installed;
     for (auto const& e : std::filesystem::directory_iterator(root, ec))
         if (e.is_directory(ec)) installed.push_back(e.path().filename().string());
-    auto pick = mcpp::xpkg_version::select_installed(installed, ref.version);
+    auto pick = pick_release(root.filename().string(), installed, ref.version);
     if (!pick) return std::nullopt;
     return root / *pick;
 }
@@ -775,7 +789,7 @@ declared_requirements(const std::filesystem::path& xpkgs, const std::filesystem:
     const auto dash = dirName.find("-x-");
     if (dash == std::string::npos) return out;
     const auto owner = dirName.substr(dash + 3);
-    const auto host = mcpp::toolchain::platform::HostPlatform::current();
+    const auto host = mcpp::toolchain::platform::HostPlatform::programs();
     // The requirement one descriptor states; nullopt when it states none.
     auto requirement = [&](const std::string& body) -> std::optional<std::string> {
         for (const auto& dep : mcpp::manifest::xpkg_runtime_deps(body, host)) {
@@ -1895,9 +1909,28 @@ int download_to(const Env& env, std::span<const std::string> refs, const std::fi
 int install_from(const Env& env, const std::filesystem::path& dir, std::span<const std::string> refs) {
     std::optional<mcpp::home::Turn> turn;
     if (!hold_state_turn(turn, env, std::format("installing from {}", dir.string()))) return 1;
+    // BY PATH, AS EVERY PAYLOAD IS USED: the packages of a bundle are of several toolchains, and two of them register one
+    // name (binutils' `ar` and llvm's). Asked for in one call, each with its programs in effect, the provider reported
+    // that `ar` is not llvm's, and the bundle was refused on a home it had just been installed into.
     return run_capability_shown(env, "install_packages",
                                 nlohmann::json{{"targets", std::vector<std::string>(refs.begin(), refs.end())},
-                                               {"yes", true}, {"bundle", dir.string()}});
+                                               {"yes", true}, {"bundle", dir.string()}, {"keepSelection", true}});
+}
+
+// THE PROGRAMS A HOME IS SET UP WITH ARE OF THE MACHINE'S SYSTEM. One that starts images itself needs no runner for them
+// and has no ELF program whose paths are rewritten, and no ninja is published as an image: nothing there is asked for. A
+// build program that drives another build system finds the ninja of its environment.
+static bool takes_programs_() { return !mcpp::toolchain::platform::starts_images_alone(); }
+
+// patchelf is of ELF alone; macOS uses Mach-O and Windows uses PE.
+static bool takes_patchelf_() { return mcpp::toolchain::platform::starts_programs_of(mcpplibs::os::platform::linux); }
+
+std::vector<std::string> home_tools() {
+    if (!takes_programs_()) return {};
+    std::vector<std::string> out{std::format("xim:ninja@{}", pinned::kNinjaVersion)};
+    if (!pinned::kOkrunVersion.empty()) out.push_back(std::format("xim:okrun@{}", pinned::kOkrunVersion));
+    if (takes_patchelf_()) out.push_back(std::format("xim:patchelf@{}", pinned::kPatchelfVersion));
+    return out;
 }
 
 std::expected<nlohmann::json, std::string>
@@ -2298,6 +2331,7 @@ void ensure_init(const Env& env, bool quiet) {
 void ensure_patchelf(const Env& env, bool quiet,
                      const BootstrapProgressCallback& cb)
 {
+    if (!takes_patchelf_()) return;
     auto toolDir = paths::xim_tool(env, "patchelf", pinned::kPatchelfVersion);
     auto binary  = toolDir / "bin" / "patchelf";
     if (std::filesystem::exists(binary)) return;
@@ -2335,7 +2369,7 @@ void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& 
     // THE BUILTIN REGISTRY'S ENTRY IS THE PINNED OKRUN (design 2026-12-18 D3): every name an
     // environment of the registry provides is a link to it with a launch record beside it, which
     // okrun reads when it is started under that name. A reused home's entry is its xlings'.
-    if (!env.binary.empty() || pinned::kOkrunVersion.empty()) return;
+    if (!env.binary.empty() || pinned::kOkrunVersion.empty() || !takes_programs_()) return;
     const auto dir = paths::xim_tool(env, "okrun", pinned::kOkrunVersion);
     // A POSIX payload holds the program in bin/, a Windows one at its root.
     const auto program = [&] {
@@ -2427,6 +2461,7 @@ void ensure_runner(const Env& env, bool quiet, const BootstrapProgressCallback& 
 void ensure_ninja(const Env& env, bool quiet,
                   const BootstrapProgressCallback& cb)
 {
+    if (!takes_programs_()) return;
     auto root = paths::xim_tool_root(env, "ninja");
     auto ninja_name = std::string("ninja") + std::string(mcpplibs::os::conventions().exe_suffix);
     // THE PINNED VERSION, NOT ANY VERSION (mcpp#945). A home that holds

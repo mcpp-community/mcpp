@@ -388,7 +388,9 @@ std::vector<std::string> std_module_build_commands(const Toolchain& tc,
         extraFlags.empty() ? codegenFlags : extraFlags + moduleWords;
     for (auto const& [file, _] : std_module_files(tc, cacheDir))
         precompileFlags += " -isystem " + mcpp::build::command_line::quote(file.parent_path().string());
-    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
+    const bool windows = mcpplibs::os::host() == mcpplibs::os::platform::windows;
+    if (windows || mcpp::run::starts_without_a_shell()) {
+        // No `cd` and no redirection, on Windows and where no shell reads the line.
         // Windows: use absolute paths, raw binary path as first token
         // (cmd.exe strips leading quotes), shq for args with spaces.
         // -x c++-module is needed for MSVC STL's .ixx files (Clang doesn't
@@ -434,7 +436,7 @@ std::vector<std::string> std_module_build_commands(const Toolchain& tc,
             std::format(
                 "{} {}{}{}{}{} "
                 "--precompile {} -o {}",
-                tc.binaryPath.string(),
+                windows ? tc.binaryPath.string() : mcpp::build::command_line::quote(tc.binaryPath.string()),
                 cppStandardFlag,
                 crtToken,
                 ixxFlags,
@@ -445,7 +447,7 @@ std::vector<std::string> std_module_build_commands(const Toolchain& tc,
             std::format(
                 "{} {}{}{}{} "
                 "{} -c -o {}",
-                tc.binaryPath.string(),
+                windows ? tc.binaryPath.string() : mcpp::build::command_line::quote(tc.binaryPath.string()),
                 cppStandardFlag,
                 crtToken,
                 sysrootFlag,
@@ -658,10 +660,11 @@ std::vector<std::string> std_compat_build_commands(const Toolchain& tc,
     auto absObj    = (cacheDir / "std.compat.o").string();
     // Applied when parsing the source, never when compiling the BMI.
     std::string ixxFlags = module_source_language_flags(tc.stdCompatSource);
+    const std::string_view merged = mcpp::run::starts_without_a_shell() ? "" : " 2>&1";
     return {
         std::format("{}{} {}{} -Wno-reserved-module-identifier{}{}{} "
                     "-fmodule-file=std={} "
-                    "--precompile {} -o {} 2>&1",
+                    "--precompile {} -o {}{}",
                     mcpp::toolchain::compiler_env_prefix(tc),
                     mcpp::build::command_line::quote(tc.binaryPath.string()),
                     cppStandardFlag,
@@ -671,10 +674,10 @@ std::vector<std::string> std_compat_build_commands(const Toolchain& tc,
                     ixxFlags,
                     absStdBmi,
                     mcpp::build::command_line::quote(tc.stdCompatSource.string()),
-                    mcpp::build::command_line::quote(absBmi)),
+                    mcpp::build::command_line::quote(absBmi), merged),
         std::format("{}{} {}{} -Wno-reserved-module-identifier{}{} "
                     "-fmodule-file=std={} "
-                    "{} -c -o {} 2>&1",
+                    "{} -c -o {}{}",
                     mcpp::toolchain::compiler_env_prefix(tc),
                     mcpp::build::command_line::quote(tc.binaryPath.string()),
                     cppStandardFlag,
@@ -683,7 +686,7 @@ std::vector<std::string> std_compat_build_commands(const Toolchain& tc,
                     codegenFlags,
                     absStdBmi,
                     mcpp::build::command_line::quote(absBmi),
-                    mcpp::build::command_line::quote(absObj))
+                    mcpp::build::command_line::quote(absObj), merged)
     };
 }
 

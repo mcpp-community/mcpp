@@ -264,6 +264,9 @@ struct HostToolchain {
     // Empty: the build programs are this machine's programs.
     std::string platform;
     std::string platformTarget;
+    // It states its C library and C++ run-time in a prebuilt form
+    // (`programs_under_platform`).
+    bool platformPrebuilt = false;
 };
 
 std::expected<HostToolchain, std::string> host_toolchain(PrepareState& state) {
@@ -277,6 +280,8 @@ std::expected<HostToolchain, std::string> host_toolchain(PrepareState& state) {
         t.platform = host_platform_choice(state);
         t.platformTarget = state.hostPlatformTarget;
         t.spec = state.hostPlatform.fields.toolchain.value;
+        t.platformPrebuilt =
+            mcpp::platform::provider_view(state.hostPlatform.fields, t.platformTarget).sysroot.set;
         t.identity = std::format("platform {}|{}|{}", state.hostPlatform.identity(),
                                  t.platformTarget, t.spec);
         return t;
@@ -811,8 +816,9 @@ void write_group(PrepareState& state, const fs::path& dir, const std::vector<Pro
         // The host graph's platform, when it has one: what `mcpp build` in this
         // directory compiles the programs for.
         if (!state.hostPlatformSel.none)
-            marker += std::format("platform={}\ntarget={}\n", host_platform_choice(state),
-                                  state.hostPlatformTarget);
+            marker += std::format("platform={}\ntarget={}\n{}", host_platform_choice(state),
+                                  state.hostPlatformTarget,
+                                  tc.platformPrebuilt ? "programs=platform\n" : "");
         for (auto const& [k, v] : pins) marker += std::format("pin={}={}\n", k, v);
         write_if_changed(dir / ".mcpp-build-programs", marker);
     }
@@ -960,6 +966,7 @@ build_group(PrepareState& state, const fs::path& dir, const std::vector<Program>
         sub.host_target     = false;
         sub.toolchain       = "";
         sub.platform_choice = tc.platform;
+        sub.programs_under_platform = tc.platformPrebuilt;
     }
     sub.profile      = "build-program";
     sub.cache_mode   = state.overrides.cache_mode;
@@ -1033,7 +1040,9 @@ build_group(PrepareState& state, const fs::path& dir, const std::vector<Program>
     // THE RUNNER, under a host platform: the platform's, with its program
     // as that build located it (§6.1). A platform with none cannot run what
     // it built, which is said here rather than at the first program's run.
-    if (!tc.platform.empty()) {
+    // A system that starts images itself starts them with no runner.
+    if (!tc.platform.empty()
+        && !mcpp::toolchain::triple::starts_images_itself(mcpp::toolchain::triple::host_triple())) {
         auto const& pr = ctx->plan.platform.fields.runner;
         if (!pr.set || pr.cmd.empty())
             return std::unexpected(std::format(
@@ -1288,6 +1297,45 @@ void notice_outside_reads(PrepareState& state, std::size_t i, const std::vector<
             : "report it to the package's maintainers");
 }
 
+// The identifiers of `line` that are macros a compiler defines for a system.
+void add_system_macros(std::string_view line, std::set<std::string>& out) {
+    const auto word = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_'; };
+    for (std::size_t at = 0; at < line.size();) {
+        std::size_t end = at;
+        while (end < line.size() && word(line[end])) ++end;
+        const auto name = line.substr(at, end - at);
+        if (name == "__linux__" || name == "_WIN32" || name == "__APPLE__") out.emplace(name);
+        at = end + 1;
+    }
+}
+
+// A PROGRAM THAT RUNS AS AN IMAGE IS NOT A PROGRAM OF THIS MACHINE'S SYSTEM: a conditional on a system macro answers
+// for the form it was compiled in (design 2027-01-01 §7.6). Its own source is asked, each conditional directive.
+void notice_system_macros(PrepareState& state, std::size_t i, const ProgramSource& src) {
+    if (src.file.empty()) return;
+    std::ifstream in(src.file, std::ios::binary);
+    std::set<std::string> macros;
+    for (std::string line; std::getline(in, line);) {
+        auto at = line.find_first_not_of(" \t");
+        if (at == std::string::npos || line[at] != '#') continue;
+        at = line.find_first_not_of(" \t", at + 1);
+        if (at == std::string::npos) continue;
+        const auto directive = std::string_view(line).substr(at);
+        if (directive.starts_with("if") || directive.starts_with("elif")) add_system_macros(directive, macros);
+    }
+    if (macros.empty()) return;
+    const auto who = qualified(manifest_of(state, i));
+    mcpp::diag::notice(
+        mcpp::diag::Severity::Warning, "build-program/system-macro", who,
+        std::vector<std::string>(macros.begin(), macros.end()),
+        [&](std::string_view names) {
+            return std::format("build.mcpp of `{}` branches on {} and runs as an image: the macro says what form the "
+                               "program was compiled in, not which machine it runs on", who, names);
+        },
+        state.editablePackage(i) ? "ask `mcpp::host()` (docs/30, \"A build program that runs as an image\")"
+                                 : "report it to the package's maintainers");
+}
+
 // The headers the programs of the project include (§3.3), by usage: one note
 // for each usage, naming the packages that have it.
 struct HeaderUsage {
@@ -1356,6 +1404,7 @@ compile_programs(PrepareState& state, const fs::path& dir, const std::vector<Pro
         for (auto const& f : uncovered)
             reads.push_back({f, mcpp::build::unit_cache::stamp_of(f).value_or(mcpp::build::unit_cache::Stamp{})});
         notice_outside_reads(state, p->index, uncovered);
+        if (!state.hostPlatformRunner.empty()) notice_system_macros(state, p->index, p->source);
         state.buildProgramBinaries[p->index] = {bin, observed_identity(p->identity, reads), took,
                                                 state.hostPlatformRunner, uncovered};
         place_program_copy(state, p->index, bin);
@@ -1482,6 +1531,7 @@ ensure_build_programs(PrepareState& state, const std::vector<std::size_t>& packa
                 std::vector<fs::path> paths;
                 for (auto const& r : *reads) paths.push_back(r.path);
                 notice_outside_reads(state, p.index, paths);
+                if (!runner.empty()) notice_system_macros(state, p.index, p.source);
                 state.buildProgramBinaries[p.index] = {fs::path(it->value("binary", std::string{})),
                                                        observed_identity(p.identity, *reads), {},
                                                        std::move(runner), std::move(paths)};

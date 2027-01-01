@@ -22,9 +22,22 @@ import mcpp.toolchain.model;
 
 export namespace mcpp::build {
 
-// Whether musl's C library answers the name of a system's library itself (`m`, `pthread`): its own installation
-// places empty archives for these.
-bool musl_answers(std::string_view library);
+// The names `words` give the linker to find, behind `-Wl,` or not: `-l<name>`, `-l <name>`, `--library=<name>`,
+// `--library <name>`. One that states its file (`-l:<file>`) is no name.
+std::vector<std::string> named_libraries(const std::vector<std::string>& words);
+// `words`, as the linker takes them, without those that name a library of `names`.
+std::vector<std::string> without_libraries(const std::vector<std::string>& words,
+                                           const std::set<std::string>& names);
+// The directories in which `words` have the linker search, however each spells it; a relative one is of `root`.
+std::vector<std::filesystem::path> searched_directories(const std::filesystem::path& root,
+                                                        const std::vector<std::string>& words);
+// Whether a directory of `dirs`, or an action of the plan, has `lib<name>.a` or `lib<name>.so`.
+bool library_at_hand(const BuildPlan& plan, std::span<const std::filesystem::path> dirs, const std::string& name);
+// Whether an entry of `[runtime] libraries` is a word or a file, and not a name for `-l` to find.
+bool names_its_file(const std::string& library);
+// A word of `words` that asks a compiler driver for a library, a run-time or a form of the link, or empty: a link the
+// linker is started for itself (`[platform.link] driver = "lld"`) has no driver to answer it.
+std::string driver_only_word(const std::vector<std::string>& words);
 
 struct CompileFlags {
     std::string cxx;                  // full cxxflags string
@@ -494,6 +507,137 @@ bool is_loader_relative_search_path(std::string_view entry) {
     return false;
 }
 
+// A COMPILER DRIVER'S WORDS in a link the linker is started for itself (`[platform.link] driver = "lld"`), in two sets.
+//
+// Those that steer a driver or its compiler and ask nothing of that link: left out of the words the linker is given.
+constexpr std::string_view kSteeringWords[] = { "-pipe", "-nostdinc", "-fexceptions", "-ffunction-sections",
+    "-fdata-sections" };
+constexpr std::string_view kSteeringPrefixes[] = { "-fuse-ld=", "-flto", "-fPIC", "-fpic", "-fPIE", "-fpie", "-fno-",
+    "-fstack-", "-fvisibility", "-march=", "-mcpu=", "-mtune=", "-mabi=", "-mfpu=", "-mfloat-abi=", "-msse", "-mavx",
+    "-std=", "-stdlib=", "--stdlib=" };
+// Those that ask for a library, a run-time or a form the link would then not have: refused. (`-Wa,` and `-Wp,` pass
+// words to a program the link does not start, and are refused with them.)
+constexpr std::string_view kAskingWords[] = { "-static-pie", "-nodefaultlibs", "-nostartfiles", "-nostdlib++", "-m32",
+    "-m64", "-mx32", "-mwindows", "-mconsole", "-municode", "-mthreads", "-target", "-framework" };
+constexpr std::string_view kAskingPrefixes[] = { "-fopenmp", "-fopenacc", "-fsanitize", "-fprofile", "-fcoverage",
+    "-static-lib", "-shared-lib", "-rtlib=", "--rtlib=", "-unwindlib=", "--unwindlib=", "--target=", "-Wa,", "-Wp," };
+
+bool one_of(std::string_view word, std::span<const std::string_view> whole, std::span<const std::string_view> begun) {
+    return std::ranges::contains(whole, word)
+        || std::ranges::any_of(begun, [&](std::string_view b) { return word.starts_with(b); });
+}
+
+// A steering word: one of the first set, or a warning's (`-W<warning>`, which `-Wl,`, `-Wa,` and `-Wp,` are not).
+bool steers_the_driver(std::string_view word) {
+    if (word.starts_with("-W") && !word.starts_with("-Wl,") && !word.starts_with("-Wa,") && !word.starts_with("-Wp,"))
+        return true;
+    return one_of(word, kSteeringWords, kSteeringPrefixes);
+}
+
+// The words of `words` as the linker takes them: what follows `-Wl,` split at
+// its commas and the word behind `-Xlinker` as it stands; a driver's word that
+// asks for what the linker has a word for written as that word, and one that
+// only steers a driver left out.
+std::vector<std::string> linker_words_of(const std::vector<std::string>& words) {
+    std::vector<std::string> out;
+    bool linkers = false;   // the word is the linker's as it stands
+    for (auto const& word : words) {
+        if (std::exchange(linkers, false)) { out.push_back(word); continue; }
+        if (word == "-Xlinker") { linkers = true; continue; }
+        // `-pthread` asks for the C library's threads, which the data that answers `-lpthread` answers.
+        if (word == "-pthread") { out.emplace_back("-lpthread"); continue; }
+        if (word == "-rdynamic") { out.emplace_back("--export-dynamic"); continue; }
+        if (word.starts_with("-Wl,")) {
+            for (auto part : std::views::split(std::string_view(word).substr(4), ','))
+                out.emplace_back(std::string_view(part));
+        } else if (!steers_the_driver(word)) {
+            out.push_back(word);
+        }
+    }
+    return out;
+}
+
+std::string driver_only_word(const std::vector<std::string>& words) {
+    // The driver's own words only: what `-Wl,` and `-Xlinker` carry is the linker's, which answers it itself. By
+    // name, since `ld.lld` reads its own `-f...` and `-m <emulation>` words.
+    bool linkers = false;
+    for (auto const& word : words) {
+        if (std::exchange(linkers, false)) continue;
+        if (word == "-Xlinker") linkers = true;
+        else if (one_of(word, kAskingWords, kAskingPrefixes)) return word;
+    }
+    return {};
+}
+
+// Whether an entry of `[runtime] libraries` is a word or a file, and not a name for `-l` to find.
+bool names_its_file(const std::string& library) {
+    const std::filesystem::path path(library);
+    return library.starts_with('-') || library.starts_with('/') || path.has_parent_path() || path.has_extension();
+}
+
+// The directories in which `words` have the linker search, however each spells it: `-L<dir>`, `-L <dir>`,
+// `--library-path=<dir>`, `--library-path <dir>`, behind `-Wl,` or not. A relative one is of `root`.
+std::vector<std::filesystem::path> searched_directories(const std::filesystem::path& root,
+                                                        const std::vector<std::string>& words) {
+    constexpr std::string_view kShort = "-L", kLong = "--library-path", kLongWith = "--library-path=";
+    std::vector<std::filesystem::path> out;
+    const auto at = linker_words_of(words);
+    for (std::size_t i = 0; i < at.size(); ++i) {
+        const std::string_view word = at[i];
+        std::string_view dir;
+        if (word == kShort || word == kLong) dir = i + 1 < at.size() ? std::string_view(at[++i]) : std::string_view{};
+        else if (word.starts_with(kLongWith)) dir = word.substr(kLongWith.size());
+        else if (word.starts_with(kShort)) dir = word.substr(kShort.size());
+        if (!dir.empty()) out.push_back(root / std::filesystem::path(std::string(dir)));
+    }
+    return out;
+}
+
+std::vector<std::string> named_libraries(const std::vector<std::string>& words) {
+    std::vector<std::string> out;
+    const auto at = linker_words_of(words);
+    for (std::size_t i = 0; i < at.size(); ++i) {
+        const std::string_view word = at[i];
+        std::string_view name;
+        if (word == "-l" || word == "--library") name = i + 1 < at.size() ? std::string_view(at[++i]) : std::string_view{};
+        else if (word.starts_with("--library=")) name = word.substr(std::string_view("--library=").size());
+        else if (word.starts_with("-l")) name = word.substr(2);
+        if (!name.empty() && !name.starts_with(':')) out.emplace_back(name);
+    }
+    return out;
+}
+
+std::vector<std::string> without_libraries(const std::vector<std::string>& words,
+                                           const std::set<std::string>& names) {
+    const auto at = linker_words_of(words);
+    std::vector<std::string> out;
+    for (std::size_t i = 0; i < at.size(); ++i) {
+        const bool pair = (at[i] == "-l" || at[i] == "--library") && i + 1 < at.size();
+        const auto given = pair ? std::vector<std::string>{ at[i + 1] } : named_libraries({ at[i] });
+        if (!given.empty() && names.contains(given.front())) {
+            i += pair ? 1 : 0;
+            continue;
+        }
+        out.push_back(at[i]);
+    }
+    return out;
+}
+
+bool library_at_hand(const BuildPlan& plan, std::span<const std::filesystem::path> dirs, const std::string& name) {
+    const auto is_file_of = [&](const std::filesystem::path& file) {
+        return file.filename() == std::format("lib{}.a", name) || file.filename() == std::format("lib{}.so", name);
+    };
+    const auto held = [&](const std::filesystem::path& dir) {
+        std::error_code ec;
+        return std::filesystem::exists(dir / std::format("lib{}.a", name), ec)
+            || std::filesystem::exists(dir / std::format("lib{}.so", name), ec);
+    };
+    const auto made = [&](const mcpp::manifest::BuildAction& action) {
+        return std::ranges::any_of(action.outputs, [&](const std::string& o) { return is_file_of(o); });
+    };
+    return std::ranges::any_of(dirs, held) || std::ranges::any_of(plan.actions, made);
+}
+
 namespace {
 
 std::filesystem::path staged_std_bmi_path(const BuildPlan& plan) {
@@ -511,28 +655,6 @@ std::string escape_path(const std::filesystem::path& p) {
     const auto s = p.string();
     const auto g = p.generic_string();
     return shell_quote_arg(g) == g ? escape_ninja_chars(s) : ninja_command_word(s);
-}
-
-// The words of `words` as the linker takes them: what follows `-Wl,` split at
-// its commas, and `-Xlinker` dropped from before its word.
-std::vector<std::string> linker_words_of(const std::vector<std::string>& words) {
-    std::vector<std::string> out;
-    for (auto const& word : words) {
-        if (word == "-Xlinker") continue;
-        if (!word.starts_with("-Wl,")) {
-            out.push_back(word);
-            continue;
-        }
-        for (auto part : std::views::split(std::string_view(word).substr(4), ','))
-            out.emplace_back(std::string_view(part));
-    }
-    return out;
-}
-
-// Whether an entry of `[runtime] libraries` is a word or a file, and not a name for `-l` to find.
-bool names_its_file(const std::string& library) {
-    const std::filesystem::path path(library);
-    return library.starts_with('-') || library.starts_with('/') || path.has_parent_path() || path.has_extension();
 }
 
 // One WORD of the link-flag list, with a package-relative search path made
@@ -561,66 +683,19 @@ std::string normalize_ldflag(const std::filesystem::path& root, const std::strin
     return word;
 }
 
-// The directories in which `words` have the linker search, however each spells it: `-L<dir>`, `-L <dir>`,
-// `--library-path=<dir>`, `--library-path <dir>`, behind `-Wl,` or not. A relative one is of `root`.
-std::vector<std::filesystem::path> searched_directories(const std::filesystem::path& root,
-                                                        const std::vector<std::string>& words) {
-    constexpr std::string_view kShort = "-L", kLong = "--library-path", kLongWith = "--library-path=";
-    std::vector<std::filesystem::path> out;
-    const auto at = linker_words_of(words);
-    for (std::size_t i = 0; i < at.size(); ++i) {
-        const std::string_view word = at[i];
-        std::string_view dir;
-        if (word == kShort || word == kLong) dir = i + 1 < at.size() ? std::string_view(at[++i]) : std::string_view{};
-        else if (word.starts_with(kLongWith)) dir = word.substr(kLongWith.size());
-        else if (word.starts_with(kShort)) dir = word.substr(kShort.size());
-        if (!dir.empty()) out.push_back(root / std::filesystem::path(std::string(dir)));
-    }
-    return out;
-}
-
 // The libraries that a link without a system's is given (a platform's direct link): what is stated by a path or as a
-// word, and each name for which a directory of the packages', or one that `words` name, holds the file, or an action
-// of this build makes it. What such a link makes (an ok image) has no library of a system: a name that the C library
-// answers itself is left out, and any other is left out with a word, since the linker names a symbol and not the
-// library that was to define it.
+// word, and each name a directory of the packages', or one that `words` name, holds the file of, or an action of this
+// build makes. The other names are answered (`answeredLibraries`) or were refused before the link (SPEC-013 §9.2).
 std::vector<std::string> libraries_at_hand(const BuildPlan& plan, const std::vector<std::string>& words) {
     auto dirs = plan.linkIntent.linkLibraryDirs;
     dirs.append_range(searched_directories(plan.projectRoot, words));
-    const auto is_file_of = [](const std::filesystem::path& file, const std::string& name) {
-        return file.filename() == std::format("lib{}.a", name) || file.filename() == std::format("lib{}.so", name);
-    };
-    const auto at_hand = [&](const std::string& name) {
-        const auto held = [&](const std::filesystem::path& dir) {
-            std::error_code ec;
-            return std::filesystem::exists(dir / std::format("lib{}.a", name), ec)
-                || std::filesystem::exists(dir / std::format("lib{}.so", name), ec);
-        };
-        const auto made = [&](const mcpp::manifest::BuildAction& action) {
-            return std::ranges::any_of(action.outputs, [&](const std::string& o) { return is_file_of(o, name); });
-        };
-        return std::ranges::any_of(dirs, held) || std::ranges::any_of(plan.actions, made);
-    };
     std::vector<std::string> out;
-    for (auto const& library : plan.linkIntent.libraries) {
-        if (names_its_file(library) || at_hand(library)) out.push_back(library);
-        else if (plan.targetSide.cAbi.interfaceName != "musl" || !musl_answers(library))
-            mcpp::diag::degraded("build/library-not-at-hand",
-                std::format("`{}` of `[runtime] libraries` is left out of the link: no directory of this build holds "
-                            "lib{}.a, and this target has no libraries of a system", library, library),
-                "a symbol that only this library defines is reported as missing",
-                "state its directory in `link_library_dirs`, or the library by its path");
-    }
+    for (auto const& library : plan.linkIntent.libraries)
+        if (names_its_file(library) || library_at_hand(plan, dirs, library)) out.push_back(library);
     return out;
 }
 
 }  // namespace
-
-bool musl_answers(std::string_view library) {
-    static constexpr std::array<std::string_view, 8> kNames = {
-        "m", "rt", "pthread", "crypt", "util", "xnet", "resolv", "dl"};
-    return std::ranges::contains(kNames, library);
-}
 
 // The words of a rendered link line that decide which linker its driver runs
 // (`--target`, `-fuse-ld`, `--ld-path`, `-B`, a driver configuration) and
@@ -1631,7 +1706,8 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
         : std::vector<std::string>{};
     // A platform's direct link is the linker's own: a word a driver would pass
     // on (`-Wl,a,b`, `-Xlinker a`) reaches it as the driver would pass it.
-    if (plan.platform.fields.link.driver.value == "lld") linkWords = linker_words_of(linkWords);
+    if (plan.platform.fields.link.driver.value == "lld")
+        linkWords = without_libraries(linkWords, plan.answeredLibraries);
     for (auto const& word : linkWords) {
         const auto rendered = ninja_command_word(normalize_ldflag(plan.projectRoot, word));
         if (plan.cxxIsland && std::ranges::find(plan.cxxIsland->namedWords, word)
@@ -2981,7 +3057,8 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
             // By the words the manifest states, which the flags of a build's contract leave out of the line: read there,
             // a library beside the project was reported as missing and linked all the same.
             intent.libraries = libraries_at_hand(plan, mcpp::manifest::flag_words(plan.manifest.buildConfig.ldflags));
-            f.ld  = words(p.fields.link.flags.value) + words(p.flags.ldflags)
+            f.ld  = words(without_libraries(p.fields.link.flags.value, plan.answeredLibraries))
+                  + words(without_libraries(p.flags.ldflags, plan.answeredLibraries))
                   + render_link_intent_flags(intent, LinkIntentFlavor::ElfLinker, false)
                   + user_ldflags;
             // The row's emulation first, as for a bare-metal row (E1).

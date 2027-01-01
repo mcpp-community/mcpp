@@ -191,6 +191,10 @@ UTest refusals_name_the_key{"PlatformManifest/RefusalsNameTheKey", [] {
         { "[target.'cfg(platform = \"openkal\")']\nplatform = \"x@1.0.0\"\n",
           "cannot be selected under a selector" },
         { "[target.x86_64-openkal]\nlayers = \"x\"\n", "must be a table" },
+        { "[platform]\ntargets = [\"x86_64-openkal\"]\n[platform.layers]\n"
+          "c-abi = { path = \"../c\", published = \"xim:c@1.0.0\" }\n", "accepted in `tools` only" },
+        { "[platform]\ntargets = [\"x86_64-openkal\"]\n[platform.tools]\n"
+          "okld = { path = \"../t\", published = \"okld\" }\n", "must be an ecosystem payload" },
     };
     for (auto const& r : rows) {
         auto e = parse_error(head + r.body);
@@ -285,6 +289,30 @@ UTest references_in_every_form{"PlatformManifest/ReferencesInEveryForm", [] {
     expect(!mp::parse_ref_text("@1.0"));
     expect(eq(mp::platform_name("openkal-platform"), "openkal"));
     expect(eq(mp::platform_name("stm32-bsp"), "stm32-bsp"));
+}};
+
+// SPEC-013 §4.3: a tool's published program is stated beside its source, and taken where the host starts images
+// itself; every other host builds the tool, and one named by its program is found everywhere.
+UTest a_tools_published_program_is_read_and_chosen_by_the_host{"PlatformSelect/AToolsPublishedProgramIsChosenByTheHost", [] {
+    auto m = parse("[package]\nname = \"p\"\nversion = \"1.0.0\"\n[platform]\ntargets = [\"x86_64-openkal\"]\n"
+                   "[platform.tools]\n"
+                   "okld = { name = \"mcpplibs.openkal-tools\", version = \"0.10.5\", published = \"xim:okld@0.10.9\" }\n"
+                   "okdos = \"openkal-tools@0.10.5\"\n"
+                   "probe = { program = \"probe-rs\" }\n");
+    auto const& tools = m.platform.tools;
+    expect(fatal(eq(tools.size(), 3u)));
+    auto const& published = tools.at("okld").ref;
+    expect(eq(published.published, "xim:okld@0.10.9"));
+    expect(eq(published.spec.version, "0.10.5")) << "the source stays beside it";
+    const auto linux_ = *mcpp::toolchain::triple::parse("x86_64-linux-gnu");
+    const auto openkal = *mcpp::toolchain::triple::parse("x86_64-openkal");
+    using Route = pf::ToolRoute;
+    expect(pf::tool_route(published, linux_) == Route::built);
+    expect(pf::tool_route(published, openkal) == Route::published);
+    expect(pf::tool_route(tools.at("okdos").ref, linux_) == Route::built);
+    expect(pf::tool_route(tools.at("okdos").ref, openkal) == Route::absent);
+    expect(pf::tool_route(tools.at("probe").ref, linux_) == Route::found);
+    expect(pf::tool_route(tools.at("probe").ref, openkal) == Route::found);
 }};
 
 // ── Selection: the first tier that answers decides ─────────────────────────

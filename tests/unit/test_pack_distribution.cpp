@@ -317,6 +317,35 @@ UTest a_posix_launcher_runs_through_a_link{"PackDistribution/APosixLauncherRunsT
                                       (fs::canonical(pkg) / "lib" / arch / "hello.oke").string())));
 }};
 
+// The launcher beside an image (SPEC-013 §4.3): the image is the one of its own directory, and no system of the
+// Windows family is handed to a program of another name.
+UTest a_launcher_beside_its_image_runs_it{"PackDistribution/ALauncherBesideItsImageRunsIt", [] {
+    d::Launch l;
+    l.name = "hello";
+    l.runner = { "fakerun", "{}" };
+    l.entry = { { "x86_64", "hello.oke" }, { "aarch64", "hello.oke" } };
+    l.beside = true;
+    const auto sh = d::posix_launcher(l);
+    expect(ne(sh.find("image=\"$top/$entry\""), std::string::npos)) << sh;
+    expect(ne(sh.find("cd -P -- \"$(dirname -- \"$self\")\""), std::string::npos)) << sh;
+    expect(eq(sh.find("MINGW"), std::string::npos)) << sh;
+    expect(eq(sh.find("$top/lib/"), std::string::npos)) << sh;
+    if (!fs::exists("/bin/sh")) skip("no /bin/sh");
+    Tmp t;
+    const auto dir = t.path / "my bin";
+    write(dir / "hello", sh);
+    write(dir / "hello.oke", "image");
+    write(t.path / "path/fakerun", "#!/bin/sh\nprintf '%s|' \"$@\"\n");
+    for (auto f : { dir / "hello", t.path / "path/fakerun" })
+        fs::permissions(f, fs::perms::owner_all, fs::perm_options::add);
+    const auto out = t.path / "out";
+    const auto rc = std::system(std::format("PATH='{}':\"$PATH\" '{}' c > '{}' 2>&1",
+                                            (t.path / "path").string(), (dir / "hello").string(), out.string()).c_str());
+    if (rc != 0 && slurp(out).contains("holds")) skip("no launcher row for this machine");
+    expect(eq(rc, 0)) << slurp(out);
+    expect(eq(slurp(out), std::format("{}|c|", (fs::canonical(dir) / "hello.oke").string())));
+}};
+
 // The Windows launcher states the runner's `argv0` words and tells them its
 // own argv[0] (mcpp#1090); without them it passes no name.
 UTest the_windows_launcher_passes_the_name_it_was_started_under{"PackDistribution/TheWindowsLauncherPassesTheNameItWasStartedUnder", [] {
@@ -814,6 +843,13 @@ UTest the_compression_fits_the_container{"PackMerge/TheCompressionFitsTheContain
     if (auto&& failed = expect(fatal(bool(fits))); !failed) failed << fits.error();
 }};
 
+namespace {
+std::string block_of(const std::string& entry, std::string_view system) {
+    const auto at = entry.find(std::format("        {} = {{\n", system));
+    return at == std::string::npos ? std::string() : entry.substr(at, entry.find("\n        },\n", at) - at);
+}
+} // namespace
+
 // #860 (design 2026-10-29 §4.4): a self-contained tree of images runs where
 // it carries a runner, and its entry names exactly those pairs -- macOS aarch64
 // only, Windows x86_64 only -- with no runner to install. A package that needs
@@ -858,6 +894,11 @@ UTest an_entry_names_where_the_package_runs{"PackDistribution/AnEntryNamesWhereT
     // Where it needs the machine's runner it still names no runner: the host's format table
     // starts an ok image wherever it lists the platform (xpkg 0.0.70).
     if (auto&& failed = expect(eq(v->find("deps = {"), std::string::npos)); !failed) failed << *v;
+    // One `openkal` table holds the archive for every architecture, and each system's table inherits it (xpkg §4.10).
+    const auto openkal = block_of(*v, "openkal");
+    expect(openkal.contains("[\"x86_64\"]") && openkal.contains("[\"aarch64\"]") && openkal.contains("url = ")) << *v;
+    for (const std::string_view system : { "linux", "macosx", "windows" })
+        expect(eq(block_of(*v, system), std::format("        {} = {{\n            inherits = \"openkal\",", system))) << *v;
 
     // A platform that states no hosts for its runner is read as every system
     // of each architecture, as before runs_on existed.
@@ -872,7 +913,8 @@ UTest an_entry_names_where_the_package_runs{"PackDistribution/AnEntryNamesWhereT
     a.pkg.needs = "xim:okrun@>=0.9.0";
     v = d::xpkg_descriptor({ a }, "https://example.org/v0.1.1");
     if (auto&& failed = expect(fatal(bool(v))); !failed) failed << v.error();
-    expect(ne(v->find("        linux = {\n            deps = { \"xim:okrun@>=0.9.0\" },\n"), std::string::npos)) << *v;
+    expect(block_of(*v, "openkal").contains("deps = { runner = \"xim:okrun@>=0.9.0\" },\n")) << *v;
+    expect(ne(v->find("        linux = {\n            inherits = \"openkal\",\n            deps = { \"xim:okrun@>=0.9.0\" },\n"), std::string::npos)) << *v;
     expect(ne(v->find("format = \"ok\", runner = \"xim:okrun@>=0.9.0\" })"), std::string::npos)) << *v;
     expect(ne(d::to_json(a.pkg).find("\"needs\": \"xim:okrun@>=0.9.0\""), std::string::npos));
 }};
@@ -895,10 +937,6 @@ d::Asset library_of(std::string file, std::vector<std::string> legs, char digest
         else if (leg.ends_with("-linux-gnu")) a.pkg.legDeps[leg] = { "xim:glibc@>=2.17" };
     }
     return a;
-}
-std::string block_of(const std::string& entry, std::string_view system) {
-    const auto at = entry.find(std::format("        {} = {{\n", system));
-    return at == std::string::npos ? std::string() : entry.substr(at, entry.find("\n        },\n", at) - at);
 }
 }  // namespace
 

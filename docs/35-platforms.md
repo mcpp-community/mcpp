@@ -42,12 +42,12 @@ mcpp run --target x86_64-openkal
 
 ```
     Resolved llvm@23.1.3 → x86_64-openkal → …/xim-x-llvm/23.1.3/bin/clang++
-             the platform's (openkal-platform 0.34.8), replacing your gcc@16.1.0 — override with `[target.x86_64-openkal] toolchain`
+             the platform's (openkal-platform 0.34.10), replacing your gcc@16.1.0 — override with `[target.x86_64-openkal] toolchain`
       Target x86_64-openkal → x86_64-unknown-none-elf
              compiler-runtime  compiler-rt    (libokrt-dev@1.0.1, platform)
              c-abi             musl           (libokrt-dev@1.0.1, platform)
              c++-abi           libc++         (libokrt-dev@1.0.1, platform)
-    Platform openkal-platform 0.34.8 (built-in)
+    Platform openkal-platform 0.34.10 (built-in)
              tools             okld, okprof, okrun (openkal-tools@0.10.2, platform)
              runner            okrun (platform)
              runner debuggee   okrun --debugger {} (platform)
@@ -102,7 +102,7 @@ runner = ["my-okrun", "{}"]
 | compile flags, `link.flags` | appended after the platform's; a convention cannot be removed |
 | `link.inputs`, `link.seal` | replaced whole |
 | `layers`, `tools` | replaced key by key; `<layer> = false` leaves the layer out |
-| `runner`, each of `runners` | `cmd`, `requires` and `enabled` are replaced together, and a runner whose `cmd` is replaced is enabled unless stated; `host`, `hosts`, `exclusive` and `longlived` are kept unless stated; a table without `cmd` in `config.toml` or the project adjusts the keys it writes (2026.11.16.1) |
+| `runner`, each of `runners` | `cmd`, `requires`, `test_env`, `not_run_exit` and `enabled` are replaced together, and a runner whose `cmd` is replaced is enabled unless stated; `host`, `hosts`, `exclusive` and `longlived` are kept unless stated; a table without `cmd` in `config.toml` or the project adjusts the keys it writes (2026.11.16.1) |
 | every other field | replaced |
 
 The same tables are accepted in `~/.mcpp/config.toml` for one machine. A layer
@@ -148,8 +148,63 @@ platform = "openkal-platform@0.24.0"
 Every build program then compiles as an ok image of this machine's
 architecture, with one toolchain on Linux, macOS and Windows, and runs through
 the platform's runner. The platform's own tools are still built natively.
+
+A build program's dependencies may have build programs of their own. Under a
+platform that states its C library and C++ run-time in a prebuilt form
+(`sysroot`), these are images as well, at every level: in the graph of a build
+program the platform is its data -- its `plugin` does not run there -- and the C
+library and the run-time are the prebuilt ones. A platform without a prebuilt
+form builds the nested programs for the machine. A platform that serves as the
+host graph's therefore states in its manifest everything its images need, its
+seal steps included.
 `--host-platform` and `MCPP_HOST_PLATFORM` select it for one run, and
 `[host]` in `~/.mcpp/config.toml` for one machine.
+
+**On a system that starts images itself** (2027.1.2.1+) -- mcpp
+is then an image the system started, without a loader -- the machine is
+`<arch>-openkal`: the default toolchain is the one of the platform of ok images,
+a platform's tools are taken as published programs and not built (a tool states
+its program beside its source, `okld = { name = "openkal-tools", version =
+"0.10.8", published = "xim:okld@0.10.9" }`; such a system acquires that package
+as it acquires one of `[xlings]`, and every other machine builds the source and
+does not read the key), and images of
+the machine's architecture are started directly, not through the platform's
+runner. The commands mcpp writes for a build are split into words by their
+quoting and started without a shell; one that holds a shell operator is reported
+as failed, naming it. Hooks and environment scripts of the project are still read
+by a shell. No such system is released yet.
+
+## The target follows the environment
+
+The environment states the order of platforms packages are taken from: a
+project's `xlings.toml`, the environment in `XLINGS_HOME` that
+`XLINGS_ACTIVE_SUBOS` names, or a Luban system (xpkg 4.10):
+
+```toml
+[subos]
+platforms = ["openkal", "host"]
+```
+
+Where openkal comes first, a build that states no target builds for
+`<arch>-openkal` (2027.1.2.1+), and the `Target` line says why
+(`the environment's order: openkal, linux`). `--target`, `[build] target`, the
+configured default target and a stated toolchain that decides one -- one that
+names a target of its own, or that builds no ok image, such as GCC -- keep the
+target they name. Host tools and build programs are built for the host.
+
+### The starter beside an image
+
+Where the build is for `<arch>-openkal` and the environment takes openkal first,
+the products' directory holds, beside each program's image (`hello.oke`), a
+starter named as the program (`hello`): the POSIX launcher `mcpp pack` writes,
+which starts the image through the platform's runner found on `PATH`, and holds
+no path of the build (2027.1.2.1+). The image remains the
+product. The starter is listed among the products, so `mcpp clean` removes it,
+and it goes when a build no longer makes it; `mcpp run` and `mcpp test` do not
+use it. No starter is written on a host that starts images itself, nor on
+Windows: a `.cmd` is not generated (SPEC-014 §4.2), and the Windows launcher is
+a program that would have to be built, so `mcpp run` starts the image there. A
+runner stated as a path gets no starter, and the build says so.
 
 ## The hosted arrangement
 
@@ -353,6 +408,12 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
 - **Programs are named, not located.** `okld` in `inputs` and `seal` is found among
   the programs the graph built for this machine, then in declared payloads, then
   on `PATH`.
+- **A program of the toolchain is named by its role.** `{tool:<role>}` in a seal
+  step is the target toolchain's program: `cc`, `cxx`, `ld`, `ar`, `rc`, `as`,
+  `mt` (the roles of `mcpp::tool()`), `ranlib`, `nm`, `objcopy`, `strip`, or
+  `llvm-<utility>` for the utility of an LLVM toolchain, for example
+  `["{tool:llvm-objcopy}", "--strip-debug", "{}"]`. A name that is no role is
+  refused; a toolchain without the program refuses the build before it links.
 - **`{}` is the artifact.** In a seal step `{needed}` expands to the shared images
   the artifact needs; a preceding `--with` is repeated before each.
 - **A seal step that fails publishes nothing.** The artifact published by the
@@ -360,11 +421,28 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
 - **A direct link takes the dependencies' statements** (2026.12.26.1+). With
   `driver = "lld"`, a dependency's `[build] ldflags` (`-Wl,` written as the
   words it carries), `link_library_dirs` and `libraries` reach the `ld.lld`
-  line. No run-time search path is written. A name in `libraries` that no
-  directory of the build holds is a library of the system, which an artifact
-  linked so has none of. `m`, `pthread` and the other names its C library
-  answers are left out; any other is left out with a notice
-  (`build/library-not-at-hand`).
+  line. No run-time search path is written.
+- **A library stated by name has a source** (2027.1.2.1+). An
+  artifact linked so has no library of a system. A name the graph's C library
+  contains (`m`, `pthread`, `dl`, `rt` and the others of musl, and the names a
+  C library's package states in `[c-abi-link]`) is answered and adds no word to
+  the link. Any other name is a file in a directory the build holds, one an
+  action of the build makes, or a library target of a package of the graph.
+  Otherwise the build is refused before the link (`library-not-at-hand`),
+  naming the package that stated it: depend on a package that provides it, or
+  state it only where a system has it
+  (`[target.'cfg(not(os = "openkal"))'.build]`).
+- **Words of a compiler driver in `ldflags`** (2027.1.2.1+).
+  `ld.lld` is started for itself, so `-Wl,` is unwrapped, `-pthread` is written as
+  `-lpthread` (answered by the C library's names) and `-rdynamic` as
+  `--export-dynamic`. Words that only steer a driver or its compiler
+  (`-fuse-ld=`, `-flto*`, `-fPIC`, `-fno-*`, `-fstack-*`, `-fvisibility*`,
+  `-march=`, `-std=`, `-stdlib=`, warnings and the like) are left out of the
+  link. A word that asks for a library, a run-time or a form of link that
+  needs a driver (`-fopenmp`, `-fsanitize*`, `-fprofile*`, `-static-libgcc`,
+  `-rtlib=`, `-m32`, `--target=` and the like) refuses the build before the
+  link (`driver-word-in-link`), naming the package that stated it. What `-Wl,`
+  and `-Xlinker` carry is the linker's own (SPEC-013 §9.2).
 - **Images that packages carry** (2026.12.26.1+). A shared image that a
   dependency's link statement names, with the suffix of `shared`, is part of
   `{needed}`; with `driver = "lld"` it is also placed beside the programs.
@@ -393,6 +471,12 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   `artifact` actions, which make e.g. an `okb` from the staged tree). A
   board-support package's build program states the same fields in its build
   phase ([34](34-authoring-a-bsp.md)).
+- **A program that only packing needs says so.** `plugin_phases = ["pack"]` runs
+  the platform's program in the preparations of `mcpp pack` and in no other
+  build, which then neither compiles nor runs it; `"build"` is every other
+  preparation, and without the key the program runs in every build. A platform
+  that states the key states `[package] mcpp` as well: an mcpp that does not know
+  the key runs the program in every build.
 - **The carrier's entry reads what it carries.** mcpp places the carried bytes
   between `mcpp_carried_begin` and `mcpp_carried_end` (the entry's name at
   `mcpp_carried_name`): nothing, when the program is a self-contained tree's

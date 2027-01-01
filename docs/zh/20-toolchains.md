@@ -29,6 +29,7 @@ mcpp 把所有工具链装进同一个沙盒目录（`~/.mcpp/registry/data/xpkg
 - Linux aarch64 使用面向原生 glibc ABI 的 `llvm@23.1.3`（2026.10.8.1+）。
 - 其他 Linux 架构使用 `gcc@16.2.0-musl`，这是一套自包含的全静态工具链。
 - macOS 使用 `llvm@23.1.3`。
+- 自己启动映像的系统(2027.1.2.1+;此时 mcpp 是系统启动的映像)使用 `llvm@23.1.3`,目标为 `<arch>-openkal`。
 - Windows 上存在可用 MSVC 时使用面向 MSVC ABI 的 `llvm@23.1.3`；没有可用
   MSVC 时使用 `gcc@16.2.0`，target 为 `x86_64-windows-gnu`（MinGW-w64，默认
   静态链接），说明 MSVC ABI 缺的是哪一半（Visual Studio 的 C++ 工具或 Windows SDK）

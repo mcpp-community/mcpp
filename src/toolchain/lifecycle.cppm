@@ -287,7 +287,7 @@ list_available_xpkg_versions(const mcpp::config::GlobalConfig& cfg,
         // and partial-version resolution empty on Windows/macOS for any
         // package, e.g. mingw-gcc has no linux block.)
         return mcpp::manifest::list_xpkg_versions(
-            body, mcpp::toolchain::platform::HostPlatform::current());
+            body, mcpp::toolchain::platform::HostPlatform::programs());
     };
 
     auto data = mcpp::provider::open(mcpp::config::make_xlings_env(cfg))->data_root();
@@ -1018,7 +1018,7 @@ std::expected<bool, std::string>
 ensure_declared_runtime(const mcpp::config::GlobalConfig& cfg,
                         mcpp::runtime::RuntimeBinding& binding) {
     namespace rt = mcpp::runtime;
-    if (mcpplibs::os::host() != mcpplibs::os::platform::linux) return false;
+    if (!mcpp::toolchain::platform::starts_programs_of(mcpplibs::os::platform::linux)) return false;
     if (rt::runtime_provider(binding.runtimeId) != "glibc") return false;
     // The toolchains the provider installs run on this runtime (design
     // 2026-10-16 §7.2), not on whatever it installs newest; pinned once its

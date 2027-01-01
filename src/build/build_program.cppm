@@ -769,6 +769,33 @@ std::string sanitize_feature_env(std::string f) {
     return f;
 }
 
+// The argument list that starts `program` under `runner`: at its `{}`, or after it.
+std::vector<std::string> under_runner(const std::vector<std::string>& runner, const std::string& program) {
+    std::vector<std::string> argv;
+    bool placed = false;
+    for (auto const& word : runner) {
+        placed = placed || word == "{}";
+        argv.push_back(word == "{}" ? program : word);
+    }
+    if (!placed) argv.push_back(program);
+    return argv;
+}
+
+// A tool that is an image of the form this program has is started as the program is, so `tool_command` answers the
+// runner's words with it; a tool of any other form is started by its path, which `dep_bin` already states.
+void publish_tool_commands(std::vector<std::pair<std::string, std::string>>& e, const BuildProgramEnv& env) {
+    const auto image = env.programBinary.extension();
+    if (env.programRunner.empty() || image.empty()) return;
+    std::set<std::string> seen;   // the first answer of a variable is the one `dep_bin` gives
+    for (auto const& tool : env.toolPaths) {
+        if (!seen.insert(tool.var).second || fs::path(tool.value).extension() != image) continue;
+        std::string words;
+        for (auto const& word : under_runner(env.programRunner, tool.value))
+            words += words.empty() ? word : "\n" + word;
+        e.emplace_back("MCPP_CMD_OF_" + tool.var, std::move(words));
+    }
+}
+
 // The injected contract values, as (NAME, value) pairs for the child process.
 // Nothing here is said: a name several dependencies answer is wrong only when
 // a program asks for it, and the reader refuses or warns then (§3.7).
@@ -928,6 +955,7 @@ contract_env(const fs::path& root, const fs::path& outDir, const BuildProgramEnv
     for (auto const& kv : env.toolsVars) e.push_back(kv);
 
     publish_by_variable(e, env.toolPaths);
+    publish_tool_commands(e, env);
     return e;
 }
 
@@ -1576,16 +1604,8 @@ std::expected<void, std::string> run_build_program_impl(
     // the one who knows how long it takes.
     const auto deadline =
         dirs::run_timeout_for(m.buildConfig.buildProgramTimeoutSecs);
-    std::vector<std::string> argv{bin.string()};
-    if (!env.programRunner.empty()) {
-        argv.clear();
-        bool placed = false;
-        for (auto const& a : env.programRunner) {
-            if (a == "{}") { argv.push_back(bin.string()); placed = true; }
-            else argv.push_back(a);
-        }
-        if (!placed) argv.push_back(bin.string());
-    }
+    auto argv = env.programRunner.empty() ? std::vector<std::string>{bin.string()}
+                                          : under_runner(env.programRunner, bin.string());
     const auto stamps = stamp_outputs(outDir);
     auto rres = mcpp::run::capture_exec_deadline(
         argv, childEnv, deadline, &timedOut, root.string());

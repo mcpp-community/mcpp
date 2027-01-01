@@ -1,5 +1,5 @@
 // Ok images: built once and run by okrun, entered at one stated symbol, the host graph's build
-// programs as images, an image of another architecture through its execution host, an image
+// programs as images at every level (1228) and what such a program is told (1230), an image of another architecture through its execution host, an image
 // that waits for a prepare action, an image on the system that built it, and `cache gc` asking
 // the runner (formerly tests/e2e/942, 947, 953, 960, 996, 1009, 1033).
 import std;
@@ -345,6 +345,77 @@ asm(".section .text.entry,\"ax\",@progbits\n"
         expect(fatal(e2e::succeeded(r))) << "D: --host-platform none: " << s::text(r);
         expect(fatal(s::lacks(s::text(r), "Host platform"))) << "D: a host platform is reported under --host-platform none: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "host graph: 1, answer 42"))) << "D: the answer differs without the host platform: " << s::text(r);
+    };
+
+    "1228 every level of the host graph builds its programs as images"_test[s::llvm] = [] {
+        // SPEC-013 §4.2 v1.24 (design 2027-01-01 §7.3, V5). Under a host platform that states its C library and C++
+        // run-time in a prebuilt form, the build programs of a build program's graph are images too (B1), the platform
+        // package's program is not run in that graph (B2), and neither the C library nor the run-time is built from
+        // sources (B3): every record of every level names a runner. The level below the first is the build program of a
+        // package the project's build program imports.
+        needs_image_row();
+        s::project app({{"mcpp.toml", "[package]\nname    = \"levels\"\nversion = \"0.1.0\"\n\n[host]\nplatform = \"openkal-platform@0.34.10\"\n\n[target.'cfg(os = \"openkal\")']\nplatform = \"openkal-platform@0.34.10\"\n\n[build-dependencies]\nhelper = { path = \"helper\" }\n"},
+                        {"helper/mcpp.toml", "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n\n[targets.helper]\nkind = \"lib\"\n"},
+                        {"helper/build.mcpp", "import mcpp;\nint main() { mcpp::define(\"BELOW_THE_FIRST=2\"); }\n"},
+                        {"helper/src/helper.cppm", "export module helper;\nexport namespace helper { int below() { return BELOW_THE_FIRST; } }\n"},
+                        {"build.mcpp", "import mcpp;\nimport std;\nimport helper;\nint main() { mcpp::define(std::format(\"LEVELS={}\", helper::below()).c_str()); }\n"},
+                        {"src/main.cpp", "#include <cstdio>\nint main() { std::printf(\"levels: %d\\n\", LEVELS); return 0; }\n"}});
+        auto r = app.mcpp({"run", "--target", std::format("{}-openkal", host_arch)});
+        expect(fatal(e2e::succeeded(r))) << "the project did not build or run: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "levels: 2"))) << s::text(r);
+
+        const auto records = s::glob(app.at("target"), ".build-mcpp/host/*/programs.json");
+        std::size_t nested = 0;
+        for (auto const& record : records) {
+            const bool below = record.parent_path().filename().string().contains('.');
+            nested += below;
+            const auto rows = s::json(s::read_file(record));
+            expect(fatal(rows.is_object() && !rows.empty())) << record.string();
+            for (auto const& item : rows.items()) {
+                const auto& row = item.value();
+                const auto package = row["package"].get<std::string>();
+                expect(row.contains("runner")) << "a build program compiled for this machine: " << package << " in " << record.string();
+                expect(!package.ends_with("openkal-musl")) << "the C library was built from sources: " << record.string();
+                expect(!below || !package.ends_with("openkal-platform")) << "the platform's program ran in a build program's graph: " << record.string();
+            }
+        }
+        expect(fatal(nested > 0)) << "no nested level was recorded, so nothing below the first is measured: " << records.size();
+    };
+
+    "1230 a build program that runs as an image is told the words that start a tool"_test[s::llvm] = [] {
+        // SPEC-007 R6.8 and R6.9 v0.23 (design 2027-01-01 §7.6). `tool_command` answers the words that start a
+        // dependency's tool: of a native program, the path; of an image, the runner's words and the path. The same
+        // source branches on a system macro, which is warned only where the program is an image.
+        needs_image_row();
+        const auto tmp = s::case_dir();
+        s::project tool(tmp / "gen", {{"mcpp.toml", "[package]\nname    = \"gen\"\nversion = \"0.1.0\"\n\n[targets.gen]\nkind = \"bin\"\nmain = \"src/gen.cpp\"\n"},
+                                      {"src/gen.cpp", "int main() { return 0; }\n"}});
+        constexpr std::string_view manifest =
+            "[package]\nname    = \"words\"\nversion = \"0.1.0\"\n\n[dependencies]\ngen = { path = \"../gen\", tools = [\"gen\"] }\n\n"
+            "[tools.overrides]\n\"gen:gen\" = \"tools/gen.oke\"\n";
+        s::project app(tmp / "app",
+                       {{"mcpp.toml", std::string(manifest)},
+                        {"tools/gen.oke", "an image by its name; nothing starts it here\n"},
+                        {"build.mcpp", "import mcpp;\nimport std;\nint main() {\n    std::string words;\n"
+                                       "    for (const char* word : mcpp::tool_command(\"gen\", \"gen\"))\n"
+                                       "        words += std::format(\"<{}>\", std::filesystem::path(word).filename().string());\n"
+                                       "    mcpp::warning((\"words \" + words).c_str());\n#ifdef __linux__\n"
+                                       "    mcpp::warning(\"compiled for linux\");\n#endif\n}\n"},
+                        {"src/main.cpp", "int main() { return 0; }\n"}});
+
+        auto r = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "as a native program: " << s::text(r);
+        expect(e2e::contains(s::text(r), "words <gen.oke>\n")) << "a native program was not told the path alone: " << s::text(r);
+        expect(s::lacks(s::text(r), "build-program/system-macro") && s::lacks(s::text(r), "branches on"))
+            << "a native program was warned: " << s::text(r);
+
+        app.write("mcpp.toml", std::string(manifest) + "\n[host]\nplatform = \"openkal-platform@0.34.10\"\n");
+        app.remove("target");
+        r = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "as an image: " << s::text(r);
+        expect(e2e::contains(s::text(r), "words <okrun><gen.oke>")) << "an image was not told the runner's words: " << s::text(r);
+        expect(e2e::contains(s::text(r), "build.mcpp of `words` branches on __linux__ and runs as an image")) << s::text(r);
+        expect(s::lacks(s::text(r), "compiled for linux")) << s::text(r);
     };
 
     "960 an image of another architecture runs through its execution host"_test[s::llvm][s::python3] = [] {

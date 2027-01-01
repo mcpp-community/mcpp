@@ -24,6 +24,8 @@ import mcpp.ui;
 import mcpp.provider;
 import mcpp.provider.select;
 import mcpp.provider.address_set;
+import mcpp.libs.path_identity;
+import mcpp.log;
 
 namespace mcpp::build {
 
@@ -360,6 +362,34 @@ std::optional<std::string> dependency_override_refusal(const PrepareState& state
     return std::nullopt;
 }
 
+// The variables of the words that start each program the package at `dir` registered: `CMD_<PROGRAM>`, one word
+// a line (`mcpp::xpkg_command`, protocol 25).
+static std::vector<std::pair<std::string, std::string>>
+start_word_variables(std::span<const mcpp::provider::InstalledPackage> installed, const std::filesystem::path& dir) {
+    std::vector<std::pair<std::string, std::string>> out;
+    const auto at = std::ranges::find_if(installed, [&](const auto& package) {
+        return !package.dir.empty() && mcpp::libs::path_identity::same(package.dir, dir);
+    });
+    if (at == installed.end()) return out;
+    for (auto const& [program, words] : at->start) {
+        std::string lines;
+        for (auto const& word : words) lines += lines.empty() ? word : "\n" + word;
+        out.emplace_back("CMD_" + mcpp::build::xpkg_env_key("", program), std::move(lines));
+    }
+    return out;
+}
+
+std::span<const mcpp::provider::InstalledPackage> registered_packages(PrepareState& state) {
+    if (!state.installedPackages) {
+        state.installedPackages.emplace();
+        if (auto cfg = state.get_cfg(true)) {
+            mcpp::log::ScopedTimer timer("provider", "the packages of the registry");
+            state.installedPackages = mcpp::provider::open(mcpp::config::make_xlings_env(**cfg))->installed();
+        }
+    }
+    return *state.installedPackages;
+}
+
 void fill_xpkg_env(PrepareState& state, mcpp::build::BuildProgramEnv& e,
                    const mcpp::manifest::Manifest& owner, std::size_t consumer) {
     // `[feature-xlings.<f>]` is provisioned when `<f>` is active, so it has
@@ -439,6 +469,8 @@ void fill_xpkg_env(PrepareState& state, mcpp::build::BuildProgramEnv& e,
         if (dir) {
             put(ref, "DIR", dir->string());
             put(ref, "SOURCE", "payload");
+            for (auto const& [suffix, words] : start_word_variables(registered_packages(state), *dir))
+                put(ref, suffix, words);
             continue;
         }
         // Declared on request and not installed: the program may ask.
@@ -486,6 +518,7 @@ answer_payload_requests(PrepareState& state, mcpp::manifest::Manifest& m,
             **cfg, addresses, *state.root,
             std::format("payloads requested by the build program of `{}`", who));
         !pv) return std::unexpected(pv.error());
+    state.installedPackages.reset();
     for (std::size_t i = 0; i < keys.size(); ++i) {
         state.requestedPayloads.insert(keys[i]);
         state.xlingsDeferred.erase(keys[i]);

@@ -80,7 +80,8 @@ platforms_of() {
 # The rows of the built-in table: `<of> <use> <target> <hosts...>`.
 rows() {
     awk '
-        function flush() { if (use != "") print of, use, (target == "" ? "-" : target), hosts; of = ""; use = ""; target = ""; hosts = "" }
+        # A default target names no package.
+        function flush() { if (use != "" && of != "target") print of, use, (target == "" ? "-" : target), hosts; of = ""; use = ""; target = ""; hosts = "" }
         /^\[\[default\]\]/ { flush() }
         /^of *=/     { gsub(/"/, "", $3); of = $3 }
         /^use *=/    { gsub(/"/, "", $3); use = $3 }

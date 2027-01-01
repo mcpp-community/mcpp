@@ -238,6 +238,19 @@ UTest child_sees_injected_env{"RunExec/ChildSeesInjectedEnv", [] {
     expect(eq(rc, 0));
 }};
 
+// A LINE mcpp COMPOSED, WITHOUT A SHELL (SPEC-013 §4.3): its words are the program's arguments, and a line that
+// needs a shell is refused with the line, not handed to one.
+UTest a_composed_line_without_a_shell_is_its_words{"RunExec/AComposedLineWithoutAShellIsItsWords", [] {
+    mcpp::invocation::ScopedEnv direct("MCPP_NO_SHELL", "1");
+    const auto sh = process::composed("/bin/echo 'a  b' $HOME");
+    expect(fatal(sh.refused.empty())) << sh.refused;
+    expect(eq(sh.argv, std::vector<std::string>{"/bin/echo", "a  b", "$HOME"}));
+    expect(eq(process::capture_shell("/bin/echo 'a  b' $HOME").output, std::string("a  b $HOME\n")));
+    const auto refused = process::capture_shell("/bin/echo a && /bin/echo b");
+    expect(eq(refused.exit_code, 127));
+    expect(refused.output.contains("/bin/echo a && /bin/echo b")) << refused.output;
+}};
+
 UTest propagates_child_exit_code{"RunExec/PropagatesChildExitCode", [] {
     expect(eq(process::run_exec({"/bin/sh", "-c", "exit 7"}), 7));
 }};

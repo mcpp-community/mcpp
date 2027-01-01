@@ -494,6 +494,40 @@ E2E basics{"basics", s::home_fixture, [] {
         expect(s::lacks(s::text(r), "tip:")) << "C: a build that succeeded gave a tip: " << s::text(r);
     };
 
+    "1232 a build takes every step of its graph without a shell"_test[s::elf][s::llvm] = [] {
+        // SPEC-013 §4.3: a host that starts images itself has no shell, and every command mcpp composes there is its
+        // words, started directly. `MCPP_NO_SHELL=1` holds a build to the same on this machine: A the build program,
+        // the std module, a C unit, a module, a shared library, its alias and the link, with a value that has a
+        // space; no command of the graph holds an operator; the program and its test run; B nothing is built again.
+        s::project p({
+            {"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n"
+                                      "[toolchain]\ndefault = \"llvm@{}\"\n"
+                                      "[dependencies]\ngreet = {{ path = \"greet\" }}\n", s::llvm_version())},
+            {"build.mcpp", "import std;\nint main() { std::println(\"mcpp:cxxflag=-DWORDS=\\\"two words\\\"\"); }\n"},
+            {"src/main.cpp", "import std;\nimport greet;\nint main() { std::println(\"{} {} {}\", WORDS, greet(), twice(21)); }\n"},
+            {"tests/greets.cpp", "import greet;\nint main() { return twice(2) == 4 && greet()[0] == 'h' ? 0 : 1; }\n"},
+            {"greet/mcpp.toml", "[package]\nname = \"greet\"\nversion = \"0.1.0\"\n[targets.greet]\nkind = \"shared\"\n"},
+            {"greet/src/greet.cppm", "export module greet;\nimport std;\nextern \"C\" int c_twice(int);\n"
+                                     "export const char* greet() { return \"hello\"; }\nexport int twice(int v) { return c_twice(v); }\n"},
+            {"greet/src/twice.c", "int c_twice(int v) { return 2 * v; }\n"},
+        });
+        // A home of its own: the std module is built by this case, without a shell.
+        s::own_home();
+        const s::options direct{.env = {{"MCPP_NO_SHELL", "1"}}};
+        auto r = p.mcpp({"build"}, direct);
+        expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r);
+        const auto g = graph_text(p);
+        expect(!g.contains("&&") && !g.contains("2>&1") && !g.contains("ln -s")) << "A: a command of the graph needs a shell:\n" << g;
+        r = p.mcpp({"run"}, direct);
+        expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r);
+        expect(s::has_line(s::text(r), "two words hello 42")) << "A: " << s::text(r);
+        r = p.mcpp({"test"}, direct);
+        expect(e2e::succeeded(r)) << "A: " << s::text(r);
+        r = p.mcpp({"build", "--verbose"}, direct);
+        expect(fatal(e2e::succeeded(r))) << "B: " << s::text(r);
+        expect(eq(s::count_matching(s::text(r), R"(^\[[0-9]+/)"), 0u)) << "B: the second build built again:\n" << s::text(r);
+    };
+
     "07 static library"_test[s::elf] = [] {
         // A `kind = "lib"` target is archived (cxx_archive) into a non-empty libmathlib.a of objects.
         auto p = s::project::scaffold("mathlib");

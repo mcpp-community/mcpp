@@ -14,7 +14,6 @@ export module mcpp.pm.bundle;
 
 import std;
 import mcpp.config;
-import mcpp.provider.select;
 import mcpp.pm.lock_io;
 import mcpp.toolchain.platform;
 import mcpp.build.refusal;
@@ -89,6 +88,7 @@ install(const Bundle& b, const mcpp::config::GlobalConfig& cfg, const std::files
 module :private;
 
 import mcpp.provider;
+import mcpp.provider.select;
 import mcpp.effects;
 import mcpp.home;
 import mcpp.home.files;
@@ -240,14 +240,12 @@ write(const fs::path& dirIn, const mcpp::config::GlobalConfig& cfg,
     fs::create_directories(dir, ec);
     if (ec) return std::unexpected(std::format("cannot create {}: {}", mcpp::home::spelling(dir), ec.message()));
 
-    // The payloads, and the build tool the build ran with unless the machine's
-    // is taken: it is installed beside the payloads, not resolved by them.
+    // The payloads, and what the home that takes the bundle is set up with: installed beside them, not resolved by them.
+    const auto provider = mcpp::provider::open(location_for(cfg, projectRoot));
     auto refs = mcpp::effects::packages_used();
-    if (!mcpp::effects::host_tool_allowed("ninja"))
-        refs.push_back(std::format("xim:ninja@{}", mcpp::provider::kNinjaVersion));
+    refs.append_range(provider->home_tools());
     std::ranges::sort(refs);
     refs.erase(std::ranges::unique(refs).begin(), refs.end());
-    const auto provider = mcpp::provider::open(location_for(cfg, projectRoot));
     if (int rc = provider->download_to(refs, dir); rc != 0)
         return std::unexpected(std::format("writing the archives to {} failed (provider exit {})", mcpp::home::spelling(dir), rc));
 

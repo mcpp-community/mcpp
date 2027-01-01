@@ -10,6 +10,7 @@ import mcpp.provider.xlings;
 import mcpp.provider.xlings.subos_info;
 import mcpp.compat.legacy_dirs;
 import nlohmann.json;
+import mcpp.diag;
 import mcpp.libs.json_fields;
 import mcpplibs.os.fs;
 
@@ -48,6 +49,9 @@ public:
     }
     std::filesystem::path in_home_store(std::string_view name, std::string_view requiredRel) const override {
         return paths::find_home_tool(name, requiredRel).value_or(std::filesystem::path{});
+    }
+    std::string source_release(std::string_view version) const override {
+        return paths::source_release(version);
     }
     std::filesystem::path store_in(const std::filesystem::path& dataRoot) const override { return dataRoot / "xpkgs"; }
     std::string legacy_install_dir(const std::filesystem::path& store, std::string_view qualifiedName,
@@ -308,6 +312,24 @@ public:
         if (out.size() != refs.size()) out.clear();
         return out;
     }
+    std::vector<mcpp::provider::InstalledPackage> installed() const override {
+        std::vector<mcpp::provider::InstalledPackage> out;
+        auto r = xlings::capability_record(env_, "list_packages", nlohmann::json::object(), "installed_packages");
+        if (!r || !r->contains("packages") || !(*r)["packages"].is_array()) {
+            mcpp::diag::degraded("provider/registry",
+                std::format("the packages of the registry could not be listed{}{}", r ? "" : ": ", r ? "" : r.error()),
+                "`mcpp::xpkg_command` answers no words for them");
+            return out;
+        }
+        for (const auto& row : (*r)["packages"]) {
+            if (!row.is_object() || !row.contains("start") || !row["start"].is_object()) continue;
+            mcpp::provider::InstalledPackage package{.dir = mcpp::libs::json_fields::text(row, "payload_dir")};
+            for (const auto& item : row["start"].items())
+                package.start.emplace(item.key(), mcpp::libs::json_fields::texts(row["start"], item.key()));
+            out.push_back(std::move(package));
+        }
+        return out;
+    }
     std::filesystem::path sysroot() const override { return paths::sysroot(env_); }
     std::filesystem::path bin_dir() const override { return paths::sandbox_bin(env_); }
     bool initialized() const override {
@@ -396,6 +418,7 @@ public:
     void ensure_runner(bool quiet, const mcpp::provider::BootstrapProgressCallback& cb) const override {
         xlings::ensure_runner(env_, quiet, cb);
     }
+    std::vector<std::string> home_tools() const override { return xlings::home_tools(); }
     std::filesystem::path usable_nasm() const override { return find_usable_nasm(env_).value_or(std::filesystem::path{}); }
     std::filesystem::path placed_nasm() const override { return find_sandbox_nasm(env_).value_or(std::filesystem::path{}); }
     bool nasm_is_from_host(const std::filesystem::path& bin) const override { return xlings::nasm_is_from_host(env_, bin); }

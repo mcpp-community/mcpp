@@ -141,13 +141,11 @@ E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] 
         expect(fatal(e2e::succeeded(r))) << "the image did not link or run\n" << s::text(r);
         expect(e2e::contains(s::text(r), "linked: 5 9")) << s::text(r);
         // A name that no package holds is a library of the system's, and an image has none: `-lm` was not found. This
-        // program has no C library either, which would answer the names, so each is left out with a word.
-        app.write("mcpp.toml", s::read_file(app.at("mcpp.toml")) + "\n[runtime]\nlibraries = [\"m\", \"pthread\"]\n");
+        // program has no C library either, which would answer the names, so the build is refused before it links.
+        app.write("mcpp.toml", s::read_file(app.at("mcpp.toml")) + "\n[runtime]\nlibraries = [\"m\"]\n");
         r = app.mcpp({"run", "--target", target});
-        expect(fatal(e2e::succeeded(r))) << "a library of the system was asked of an image's link\n" << s::text(r);
-        expect(e2e::contains(s::text(r), "linked: 5 9")) << s::text(r);
-        for (const std::string name : {"m", "pthread"})
-            expect(e2e::contains(s::text(r), "`" + name + "` of `[runtime] libraries` is left out of the link")) << s::text(r);
+        expect(fatal(r.started && r.status != 0)) << "a library of the system was asked of an image's link\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "`m` of `[runtime] libraries`, stated by app@0.1.0, has no source")) << s::text(r);
 
         // Over the platform's C library: the directory in each spelling of the option; the names that library answers
         // itself, of which nothing is said; and one that nothing holds.
@@ -155,13 +153,17 @@ E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] 
         for (const auto& words : {std::format("\"-L{}\"", held), std::format("\"-L\", \"{}\"", held),
                                   std::format("\"-Wl,-L,{}\"", held), std::format("\"-Wl,--library-path={}\"", held)}) {
             s::project own(tmp / "own", {{"mcpp.toml", std::format("[package]\nname    = \"own\"\nversion = \"0.1.0\"\n\n[targets.own]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n"
-                                                                   "[build]\nldflags = [{}]\n\n[runtime]\nlibraries = [\"add\", \"vend\", \"m\", \"pthread\"]\n", words)},
+                                                                   "[build]\nldflags = [{}]\n\n[runtime]\nlibraries = [\"add\", \"m\", \"pthread\"]\n", words)},
                                          {"src/main.c", "int add(int, int);\nint main(void) { return add(2, 3) == 5 ? 0 : 1; }\n"}});
             r = own.mcpp({"run", "--target", target});
             expect(e2e::succeeded(r)) << words << "\n" << s::text(r);
-            expect(e2e::contains(s::text(r), "`vend` of `[runtime] libraries` is left out of the link")) << words << "\n" << s::text(r);
             for (const std::string name : {"add", "m", "pthread"})
                 expect(s::lacks(s::text(r), "`" + name + "` of `[runtime] libraries`")) << words << "\n" << s::text(r);
+            own.write("mcpp.toml", s::read_file(own.at("mcpp.toml")) + "\n[target.'cfg(os = \"openkal\")'.runtime]\nlibraries = [\"vend\"]\n");
+            r = own.mcpp({"run", "--target", target});
+            expect(r.started && r.status != 0) << words << "\n" << s::text(r);
+            expect(e2e::contains(s::text(r), "`vend` of `[runtime] libraries`, stated by own@0.1.0, has no source"))
+                << words << "\n" << s::text(r);
         }
     };
 
@@ -352,6 +354,60 @@ E2E packages{"packages", s::home_fixture, timeout{std::chrono::minutes{30}}, [] 
         expect(e2e::contains(s::text(r), "carried: 42")) << s::text(r);
         for (const auto* name : {"libfront.okso", "libapi.okso"})
             expect(first(app.at("target"), std::format("{}/*/bin/{}", target, name)).has_value()) << name;
+    };
+    "1229 a library named for an image has a source or is refused before the link"_test[s::llvm] = [] {
+        // SPEC-013 §9.2 v1.24 (design 2027-01-01 §7.5, V7). A a dependency's build program names the C library's own
+        // parts (`m`, `pthread`, `dl`): satisfied, no word reaches the linker, and the image runs; B a package that
+        // states `[c-abi-link]` without providing the C library is refused; C a library with no source is refused
+        // before the link, naming the package that states it, the target and the two ways out; D stating it only for
+        // another system, or depending on the package that holds it, builds.
+        const auto target = openkal_target();
+        const auto tmp = s::case_dir();
+        const auto dep = [&](std::string_view program) {
+            return s::project(tmp / "wants", {{"mcpp.toml", "[package]\nname    = \"wants\"\nversion = \"0.2.0\"\n\n[targets.wants]\nkind = \"lib\"\n"},
+                                              {"src/wants.c", "int wants_one(void) { return 1; }\n"},
+                                              {"build.mcpp", std::format("import mcpp;\nint main() {{ {} }}\n", program)}});
+        };
+        s::project app(tmp / "app", {{"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[targets.app]\nkind = \"bin\"\nmain = \"src/main.c\"\n\n[dependencies]\nwants = { path = \"../wants\" }\n"},
+                                     {"src/main.c", "int wants_one(void);\nint main(void) { return wants_one() == 1 ? 0 : 1; }\n"}});
+
+        // A
+        dep("mcpp::link_lib(\"m\"); mcpp::link_lib(\"pthread\"); mcpp::link_lib(\"dl\");");
+        auto r = app.mcpp({"run", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << "A: the C library's names were not satisfied\n" << s::text(r);
+        const auto graphs = s::glob(app.at("target"), ".build/*/build.ninja");
+        expect(fatal(!graphs.empty())) << "A: no build.ninja";
+        const auto words = s::read_file(graphs.front());
+        expect(!s::has_line(words, R"( -l(m|pthread|dl)( |$))")) << "A: a satisfied name reached the linker";
+
+        // B
+        s::project(tmp / "claims", {{"mcpp.toml", "[package]\nname    = \"claims\"\nversion = \"0.1.0\"\n\n[c-abi-link]\nnames = [\"vend\"]\n"},
+                                    {"src/x.c", "int x(void) { return 0; }\n"}});
+        r = s::mcpp({"build"}, tmp / "claims");
+        expect(r.started && r.status != 0 && e2e::contains(s::text(r), "[c-abi-link] is declared"))
+            << "B: the table was taken from a package that provides no C library\n" << s::text(r);
+
+        // C
+        dep("mcpp::link_lib(\"X11\");");
+        app.remove("target");
+        r = app.mcpp({"build", "--target", target});
+        expect(fatal(r.started && r.status != 0)) << "C: a library with no source was not refused\n" << s::text(r);
+        expect(e2e::contains(s::text(r), "`-lX11`, stated by wants@0.2.0, has no source in the link of " + target)) << s::text(r);
+        expect(e2e::contains(s::text(r), "Depend on a package that provides it")) << s::text(r);
+        expect(e2e::contains(s::text(r), "[target.'cfg(not(os = \"openkal\"))'.build]")) << s::text(r);
+        expect(s::lacks(s::text(r), "unable to find library")) << "C: the linker was reached\n" << s::text(r);
+
+        // D
+        app.write("../wants/build.mcpp", "import mcpp;\nimport std;\nint main() { if (!std::string_view(mcpp::target()).ends_with(\"-openkal\")) mcpp::link_lib(\"X11\"); }\n");
+        r = app.mcpp({"run", "--target", target});
+        expect(e2e::succeeded(r)) << "D: a name stated only elsewhere was refused\n" << s::text(r);
+        s::project(tmp / "x11", {{"mcpp.toml", "[package]\nname    = \"x11\"\nversion = \"0.1.0\"\n\n[targets.X11]\nkind = \"lib\"\n"},
+                                 {"src/x11.c", "int x11_open(void) { return 0; }\n"}});
+        dep("mcpp::link_lib(\"X11\");");
+        app.write("mcpp.toml", app.read("mcpp.toml") + "x11 = { path = \"../x11\" }\n");
+        app.remove("target");
+        r = app.mcpp({"run", "--target", target});
+        expect(e2e::succeeded(r)) << "D: the graph's library did not satisfy the name\n" << s::text(r);
     };
 }};
 

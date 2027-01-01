@@ -126,6 +126,47 @@ std::vector<mp::Override> project_tables(const mcpp::manifest::Manifest& m) {
     return m.platformOverrides;
 }
 
+// Each `{tool:<role>}` of `word` replaced by the toolchain's program. The name
+// that is no role, or the role the toolchain has no program for, is answered.
+std::optional<std::string> expand_tool_words(std::string& word, const mcpp::manifest::Manifest& m,
+                                             const mcpp::toolchain::Toolchain& tc) {
+    std::size_t from = 0;
+    while (auto t = mp::find_tool_word(word, from)) {
+        const std::string role(t->name);
+        const bool known = std::ranges::find(mp::kSealToolRoles, role) != std::end(mp::kSealToolRoles);
+        const auto program = known ? seal_tool(m, tc, role) : fs::path{};
+        std::error_code ec;
+        if (program.empty() || !fs::exists(program, ec)) return role;
+        const auto spelled = program.generic_string();
+        word.replace(t->at, t->size, spelled);
+        from = t->at + spelled.size();
+    }
+    return std::nullopt;
+}
+
+// THE SEAL'S PROGRAMS OF THE TOOLCHAIN (SPEC-013 §9.3). A statement of data
+// names them by role, so a platform states a step that needs the toolchain's
+// own program without a build program to compute its path. Resolved before the
+// plan holds the steps, which the build's seal edge and `mcpp pack` both run.
+std::expected<void, std::string>
+expand_seal_tools(mp::Link& link, const mcpp::manifest::Manifest& m, const mcpp::toolchain::Toolchain& tc,
+                  bool required, const std::string& stater) {
+    std::vector<std::string*> words;
+    for (auto& step : link.seal)
+        for (auto& word : step) words.push_back(&word);
+    for (auto* word : words) {
+        const auto missing = expand_tool_words(*word, m, tc);
+        if (!missing || !required) continue;
+        refusal::record(refusal::Code::PlatformToolAbsent);
+        return std::unexpected(std::format(
+            "{} seals with {{tool:{}}} ({}), and the toolchain {} has no such program.\n"
+            "       Use a toolchain that has it -- `[target.<selector>] toolchain` -- or state the "
+            "step with a program the graph builds or this machine has.",
+            stater, *missing, mcpp::platform::origin_text(link.sealOrigin), tc.label()));
+    }
+    return {};
+}
+
 // Which layers each package of the graph provides, by layer.
 std::map<std::string, std::string> provided_layers(const PrepareState& state) {
     std::map<std::string, std::string> out;
@@ -222,6 +263,7 @@ WorkItem work_item_of(const mp::PackageRef& ref) {
     if (item.spec.namespace_.empty()) {
         item.spec.namespace_ = std::string(mcpp::pm::kDefaultNamespace);
         item.spec.namespaceOmitted = true;
+        item.byPlace = item.spec.isPath() || item.spec.isGit();
     }
     if (item.spec.candidates.empty())
         item.spec.candidates = {{ .namespace_ = item.spec.namespace_, .shortName = item.spec.shortName }};
@@ -355,6 +397,29 @@ void warn_platform_selected_by_a_layer(const mcpp::manifest::Manifest& m) {
             break;
         }
     }
+}
+
+// THE STARTER BESIDE AN IMAGE (design 2027-01-01 §6.4): where the environment's order begins with the platform the
+// build is for, its runner is how this system starts the program, and this system reads the launcher's language -- a
+// system that names itself to `uname`. One that starts images itself needs none. A starter is started from an
+// environment and holds no path of the build, so a runner whose program is stated as a path gets none.
+bool starts_through_starters(const PrepareState& state, const BuildPlan& plan) {
+    const auto host = mcpp::toolchain::triple::host_triple();
+    if (mcpp::toolchain::triple::starts_images_itself(host) || state.environmentFirst.empty()) return false;
+    auto const* system = mcpp::toolchain::target::find_system(host.os);
+    if (!system || system->uname.empty()) return false;
+    if (mcpp::toolchain::triple::pins::environment_target(state.environmentFirst) != target_of(state).str())
+        return false;
+    auto const& runner = plan.platform.fields.runner;
+    if (!runner.set || runner.cmd.empty()) return false;
+    if (fs::path(runner.cmd.front()).has_parent_path()) {
+        mcpp::diag::degraded("platform/starter",
+            std::format("no starter is written beside the images: the runner is stated as a path ({})",
+                        runner.cmd.front()),
+            "the images are started by `mcpp run`, or by that runner");
+        return false;
+    }
+    return true;
 }
 
 void define_early_platform(PrepareState& state) {
@@ -769,11 +834,26 @@ static std::expected<void, std::string> planned_row_served(PrepareState& state, 
         row, shown, row));
 }
 
+// THE PLATFORM OF THIS MACHINE'S OWN ROW WHERE THE SYSTEM STARTS IMAGES ITSELF (SPEC-013 §4.1): what the host graph is
+// built for when nobody states its platform, since such a system has no program of its own to build. The platform of
+// the build where it is for that row, and otherwise the one the row has by the same statements.
+static std::expected<mcpp::platform::Selection, std::string>
+own_row_platform(const PrepareState& state, const mcpp::toolchain::triple::Triple& host,
+                 std::span<const mp::Override> project, std::span<const mp::Override> config) {
+    if (!state.platform.selection.none && target_of(state).str() == host.str()) return state.platform.selection;
+    const auto* row = mcpp::toolchain::triple::find_known_target(host);
+    const auto key = target_env_name(host, "PLATFORM");
+    const auto env = mcpp::invocation::get(key).value_or("");
+    mcpp::platform::ChoiceInputs in{ "", env, key, project, config, row ? std::string_view(row->platform) : "" };
+    return mcpp::platform::select_target(in, matcher(cfgpred::context_for(host.str())));
+}
+
 std::expected<void, std::string> step1_select_platform(PrepareState& state) {
     // A host sub-build (build programs, tools) is the host graph: its platform
     // is the one its caller states (the build programs' graph under a host
     // platform), or the host conventions -- and a platform's own tools are
-    // always built so (the bootstrap boundary, §6.2).
+    // always built so (the bootstrap boundary, §6.2). The host platform of a
+    // build program's graph under one is that platform again (B1, below).
     const bool nested = state.overrides.host_target || state.overrides.tool_depth > 0
         || state.overrides.build_program_graph;
     if (nested && state.overrides.platform_choice.empty()) return {};
@@ -822,6 +902,15 @@ std::expected<void, std::string> step1_select_platform(PrepareState& state) {
     if (!sel) return std::unexpected(sel.error());
     state.platform = mcpp::platform::Resolved{};
     state.platform.selection = std::move(*sel);
+    // The graph of a build program under a host platform is itself built for
+    // that platform, and its own build programs are too (B1).
+    if (state.overrides.programs_under_platform) state.hostPlatformSel = state.platform.selection;
+    if (const auto host = mcpp::toolchain::triple::host_triple();
+        !nested && state.hostPlatformSel.none && mcpp::toolchain::triple::starts_images_itself(host)) {
+        auto own = own_row_platform(state, host, project, config);
+        if (!own) return std::unexpected(own.error());
+        state.hostPlatformSel = std::move(*own);
+    }
     if (state.platform.selection.none && !state.plannedRow.empty()) {
         const auto column = index_platform_miss_note(t.str());
         refusal::record(refusal::Code::TierPlanned);
@@ -1208,7 +1297,10 @@ std::expected<bool, std::string> step4b_apply_platform(PrepareState& state) {
     std::map<std::string, std::vector<std::string>> toolsByKey;
     std::map<std::string, const mp::ToolEntry*> toolEntryOf;
     for (auto const& [name, e] : P.fields.tools) {
-        if (!e.ref.program.empty()) continue;            // found, not built
+        // Only a tool built from its package is asked of the graph: one named by its program is found, and a system
+        // that starts images itself takes the published one and builds none (SPEC-013 §4.3).
+        if (mcpp::platform::tool_route(e.ref, mcpp::toolchain::triple::host_triple()) != mcpp::platform::ToolRoute::built)
+            continue;
         if (requested.contains(name)) continue;          // the graph builds it already
         const auto key = item_key(e.ref);
         if (key.empty())
@@ -1296,6 +1388,20 @@ std::expected<bool, std::string> step4b_capability_defaults(PrepareState& state)
     return pushed;
 }
 
+// The version the platform's group names for a request of one of its members;
+// none for a request the group does not bind: a package built for this machine
+// only, a path, a repository, or another namespace's.
+std::optional<std::string> step4b_group_version(const PrepareState& state, const WorkItem& item,
+                                                const std::string& name,
+                                                const mcpp::manifest::DependencySpec& spec) {
+    if (spec.isPath() || spec.isGit() || item.buildOnly) return std::nullopt;
+    const auto& platformNs = state.overrides.version_group.empty() ? state.platform.selection.ref.spec.namespace_
+                                                                   : state.overrides.version_group_ns;
+    if (!spec.namespace_.empty() && !platformNs.empty() && spec.namespace_ != platformNs) return std::nullopt;
+    const auto g = state.platformGroup.find(spec.shortName.empty() ? name : spec.shortName);
+    return g == state.platformGroup.end() ? std::nullopt : std::optional(g->second);
+}
+
 // THE PLATFORM'S VERSION GROUP IS A CONSTRAINT (SPEC-013 §7.5): a request of
 // one of its members, by version, resolves to the group's version when the
 // request admits it, and is refused naming both when it does not. A package
@@ -1314,40 +1420,32 @@ std::expected<bool, std::string> step4b_capability_defaults(PrepareState& state)
 std::expected<void, std::string> step4b_pin_to_platform_group(PrepareState& state, WorkItem& item,
                                                               const std::string& name,
                                                               mcpp::manifest::DependencySpec& spec) {
-    if (!state.platformGroup.empty() && !spec.isPath() && !spec.isGit() && !item.buildOnly) {
-        const auto shortName = spec.shortName.empty() ? name : spec.shortName;
-        const auto platformNs = state.overrides.version_group.empty() ? state.platform.selection.ref.spec.namespace_
-                                                                      : state.overrides.version_group_ns;
-        const bool sameNs = spec.namespace_.empty() || platformNs.empty()
-                         || spec.namespace_ == platformNs;
-        if (auto g = state.platformGroup.find(shortName); sameNs && g != state.platformGroup.end()) {
-            if (step4b_root_overrides_group(state, item, shortName, g->second)) return {};
-            const auto group = mcpp::version_req::parse_version(g->second);
-            const auto asked = spec.version.empty() ? std::string("*") : spec.version;
-            if (auto req = mcpp::version_req::parse_req(asked);
-                req && group && !mcpp::version_req::matches(*req, *group)) {
-                refusal::record(refusal::Code::PlatformVersionGroup);
-                refuse_series_release(state, std::format("its version group names {} {}, and {} requests '{}'",
-                                                         shortName, g->second, item.requestedBy, asked));
-                return std::unexpected(std::format(
-                    "{} is requested as '{}' by {}, and the platform {} is a version group\n"
-                    "       that names {} {}.\n"
-                    "       The group chooses one version of each package of the family for a\n"
-                    "       build. Either select the platform release of the version you need\n"
-                    "       ([target.<selector>] platform = \"{}@<version>\"), or admit {} where\n"
-                    "       it is requested ({} = \"^{}\").",
-                    shortName, asked, item.requestedBy, state.platformGroupFrom, shortName,
-                    g->second, state.platformPackageShortName, g->second, shortName, g->second));
-            }
-            if (group) {
-                spec.version = "=" + g->second;
-                // The group's choice is this request's constraint from here on:
-                // the record of the package keeps it, and a later request the
-                // group does not bind is merged with it.
-                item.groupConstraint = spec.version;
-            }
-        }
+    const auto named = step4b_group_version(state, item, name, spec);
+    if (!named) return {};
+    const auto shortName = spec.shortName.empty() ? name : spec.shortName;
+    if (step4b_root_overrides_group(state, item, shortName, *named)) return {};
+    const auto group = mcpp::version_req::parse_version(*named);
+    if (!group) return {};
+    const auto asked = spec.version.empty() ? std::string("*") : spec.version;
+    if (auto req = mcpp::version_req::parse_req(asked); req && !mcpp::version_req::matches(*req, *group)) {
+        refusal::record(refusal::Code::PlatformVersionGroup);
+        refuse_series_release(state, std::format("its version group names {} {}, and {} requests '{}'",
+                                                 shortName, *named, item.requestedBy, asked));
+        return std::unexpected(std::format(
+            "{} is requested as '{}' by {}, and the platform {} is a version group\n"
+            "       that names {} {}.\n"
+            "       The group chooses one version of each package of the family for a\n"
+            "       build. Either select the platform release of the version you need\n"
+            "       ([target.<selector>] platform = \"{}@<version>\"), or admit {} where\n"
+            "       it is requested ({} = \"^{}\").",
+            shortName, asked, item.requestedBy, state.platformGroupFrom, shortName,
+            *named, state.platformPackageShortName, *named, shortName, *named));
     }
+    spec.version = "=" + *named;
+    // The group's choice is this request's constraint from here on: the record
+    // of the package keeps it, and a later request the group does not bind is
+    // merged with it.
+    item.groupConstraint = spec.version;
     return {};
 }
 
@@ -1556,9 +1654,24 @@ namespace {
 
 // A program a platform names, as a runner's program is found: the programs
 // the graph built for this machine, then the declared payloads, then PATH.
-std::optional<fs::path> locate_program(const PrepareState& state, const BuildContext& ctx,
-                                       const std::string& name) {
+// The image a declared payload registered for a program. `mcpp pack` gives a package of images a `bin/<name>` that starts
+// its image on a system that starts none, and a system that does takes the image itself.
+std::optional<fs::path> registered_image(PrepareState& state, const BuildContext& ctx, const std::string& name) {
+    namespace pid = mcpp::libs::path_identity;
+    if (!mcpp::toolchain::platform::starts_images_alone() || ctx.xlingsDepBinDirs.empty()) return std::nullopt;
+    for (auto const& package : registered_packages(state)) {
+        const auto it = package.start.find(name);
+        if (it == package.start.end() || it->second.size() != 1) continue;
+        for (auto const& dir : ctx.xlingsDepBinDirs)
+            if (pid::same(dir, package.dir) || pid::same(dir.parent_path(), package.dir))
+                return fs::path(std::u8string(it->second.front().begin(), it->second.front().end()));
+    }
+    return std::nullopt;
+}
+
+std::optional<fs::path> locate_program(PrepareState& state, const BuildContext& ctx, const std::string& name) {
     if (auto it = state.rootTools.find(name); it != state.rootTools.end()) return it->second;
+    if (auto image = registered_image(state, ctx, name)) return image;
     for (auto const& dir : ctx.xlingsDepBinDirs)
         for (auto const& n : { name, name + ".exe" }) {
             std::error_code ec;
@@ -1611,6 +1724,13 @@ void keep_platform_naming(mp::Statement& s, const mp::Statement& platform, std::
 }
 } // namespace
 
+// A PREPARATION OF `mcpp pack`: one that distributes, that builds a leg of a library's package, or that plans a provided
+// format.
+static bool prepares_a_package(const PrepareState& state) {
+    const auto& ov = state.overrides;
+    return ov.distributes || ov.library_package || !ov.pack_format.empty();
+}
+
 // ── The statement every reader uses: platform → build programs → this
 // machine → the project → the environment (§4.5) ──────────────────────────
 mp::Statement platform_statement(const PrepareState& state, std::vector<std::string>* conflicts) {
@@ -1622,7 +1742,7 @@ mp::Statement platform_statement(const PrepareState& state, std::vector<std::str
     // on the hosts the provider names for it.
     mp::Statement s;
     if (auto const* p = chosen_provider(state); p && !p->runner.empty()) {
-        const auto host = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(),
+        const auto host = mcpp::toolchain::target::host_pair(mcpp::toolchain::triple::host_triple().os,
                                                              mcpp::toolchain::platform::host_arch);
         const bool here = p->runnerHosts.empty()
             || std::ranges::any_of(p->runnerHosts, [&](std::string_view h) {
@@ -1665,6 +1785,7 @@ mp::Statement platform_statement(const PrepareState& state, std::vector<std::str
         if (!f.host.empty()) r.host = f.host;
         if (!f.enabled) { r.enabled = false; r.enabledSet = true; }
         if (f.exclusive) { r.exclusive = true; r.exclusiveSet = true; }
+        r.notRunExit = f.notRunExit;
     };
     if (!state.m->buildConfig.runner.empty()) {
         program.runner.cmd = state.m->buildConfig.runner;
@@ -1717,7 +1838,25 @@ mp::Statement platform_statement(const PrepareState& state, std::vector<std::str
         else mcpp::diag::warning("runner/enabled", std::format(
             "{}={} is not true or false (ignored)", enabledKey, *e));
     }
+    // A system that starts images itself starts an image of its own architecture directly, so the runner the
+    // platform or the row states for other systems is not used; one the project or the machine states still is.
+    // What is distributed is started on those systems, and its package names it.
+    if (!prepares_a_package(state)
+        && !mcpp::toolchain::triple::platform_runner_applies(mcpp::toolchain::triple::host_triple(), t)
+        && (s.runner.origin.tier == mp::Tier::Platform || s.runner.origin.tier == mp::Tier::BuiltIn))
+        s.runner = mp::Runner{};
     return s;
+}
+
+std::vector<std::pair<std::string, std::string>> published_tool_claims(const PrepareState& state) {
+    const auto host = mcpp::toolchain::triple::host_triple();
+    if (!mcpp::toolchain::triple::starts_images_itself(host)) return {};
+    std::vector<std::pair<std::string, std::string>> claims;
+    for (auto const& [name, e] : platform_statement(state).tools)
+        if (mcpp::platform::tool_route(e.ref, host) == mcpp::platform::ToolRoute::published)
+            claims.emplace_back(e.ref.published, std::format("the tool {} ({})", name,
+                                                             mcpp::platform::origin_text(e.origin)));
+    return claims;
 }
 
 void step13_platform_statement(PrepareState& state) {
@@ -1734,6 +1873,25 @@ void step13_platform_statement(PrepareState& state) {
 // before the statement is final, and is a unit like any other.
 std::vector<std::string> platform_unit_cxxflags(const PrepareState& state) {
     return mcpp::platform::evaluate_flags(platform_statement(state), matcher(platform_cfg_context(state))).cxxflags;
+}
+
+bool is_platform_plugin(const PrepareState& state, const fs::path& root) {
+    return state.platform.active && state.platformData.plugin.set
+        && mcpp::libs::path_identity::same(root, state.platform.root);
+}
+
+// THE PHASES A PLATFORM'S PROGRAM RUNS IN (SPEC-013 §12.1), and never in the
+// graph of a build program, whose own program would need itself. A platform whose
+// program states only what a package needs says so, and an ordinary build
+// neither compiles nor runs it.
+bool platform_plugin_runs(const PrepareState& state) {
+    // In the graph of a build program, and of a tool built under the host
+    // platform, the platform is data (B2): its compile, link, seal and layers
+    // are read from its manifest.
+    if (state.overrides.build_program_graph || state.overrides.programs_under_platform) return false;
+    auto const& phases = state.platformData.pluginPhases;
+    if (!phases.set) return true;
+    return std::ranges::find(phases.value, prepares_a_package(state) ? "pack" : "build") != phases.value.end();
 }
 
 std::expected<void, std::string> step13_finish_platform(PrepareState& state, BuildContext& ctx) {
@@ -1767,8 +1925,9 @@ std::expected<void, std::string> step13_finish_platform(PrepareState& state, Bui
         std::set<std::string> needed;
         for (auto const& in : P.fields.link.inputs)
             if (!in.from.empty()) needed.insert(in.from.front());
+        // A step whose program is the toolchain's is resolved below, not here.
         for (auto const& step : P.fields.link.seal)
-            if (!step.empty()) needed.insert(step.front());
+            if (!step.empty() && !mp::find_tool_word(step.front())) needed.insert(step.front());
         for (auto const& [name, e] : P.fields.tools)
             if (auto found = locate_program(state, ctx, e.ref.program.empty() ? name : e.ref.program))
                 P.tools[name] = found->generic_string();
@@ -1780,7 +1939,25 @@ std::expected<void, std::string> step13_finish_platform(PrepareState& state, Bui
             }
             if (!linksSomething) continue;
             refusal::record(refusal::Code::PlatformToolAbsent);
+            const auto selector = P.active ? std::format("'cfg(platform = \"{}\")'",
+                                                         mp::platform_name(state.platformPackageShortName))
+                                           : t.str();
             auto it = P.fields.tools.find(name);
+            if (mcpp::toolchain::triple::starts_images_itself(mcpp::toolchain::triple::host_triple())) {
+                const auto published = it == P.fields.tools.end() ? std::string() : it->second.ref.published;
+                return std::unexpected(std::format(
+                    "{} links {} with `{}`, and it is not on this machine: a system that starts images itself takes "
+                    "a platform's tools as published programs and builds none{}.\n"
+                    "       Name the published program of the tool:\n"
+                    "\n"
+                    "           [target.{}.tools]\n"
+                    "           {} = {{ name = \"<package>\", version = \"<version>\", published = \"xim:<name>@<version>\" }}\n"
+                    "\n"
+                    "       or install the program and name it: {} = {{ program = \"<name>\" }}",
+                    stater, t.str(), name,
+                    published.empty() ? std::string() : std::format("; {} holds no program of that name", published),
+                    selector, name, name));
+            }
             const std::string from = it == P.fields.tools.end()
                 ? std::string("no package that builds it is named")
                 : std::format("{} builds it ({})", mp::display(it->second.ref),
@@ -1792,13 +1969,12 @@ std::expected<void, std::string> step13_finish_platform(PrepareState& state, Bui
                 "\n"
                 "           [target.{}.tools]\n"
                 "           {} = \"<package>@<version>\"      # or {{ path = \"<dir>\" }}, {{ program = \"<name>\" }}",
-                stater, t.str(), name, from,
-                P.active ? std::format("'cfg(platform = \"{}\")'",
-                                       mp::platform_name(state.platformPackageShortName))
-                         : t.str(),
-                name));
+                stater, t.str(), name, from, selector, name));
         }
     }
+    if (state.tc)
+        if (auto r = expand_seal_tools(P.fields.link, *state.m, *state.tc, linksSomething, stater); !r)
+            return r;
     // A platform that links with ld.lld needs one beside the compiler; its
     // absence is said here, not as a link line that starts with a flag.
     if (P.fields.link.driver.value == "lld" && linksSomething
@@ -1835,13 +2011,18 @@ std::expected<void, std::string> step13_finish_platform(PrepareState& state, Bui
                 mcpp::ui::info("", std::format("{:<17} {}", label, value));
     }
     ctx.plan.platform = std::move(P);
+    ctx.plan.startersBeside = starts_through_starters(state, ctx.plan);
+    if (auto r = check_named_libraries(state, ctx, linksSomething); !r) return r;
     // THE HOST GRAPH'S, when the build programs were built under it (§6.1).
     ctx.hostPlatform = state.hostPlatform;
-    if (ctx.hostPlatform.active)
+    // On a system that starts images itself every program is one, and the line says something only where the two differ.
+    if (ctx.hostPlatform.active
+        && !(mcpp::toolchain::triple::starts_images_itself(mcpp::toolchain::triple::host_triple())
+             && ctx.hostPlatform.display() == ctx.plan.platform.display()))
         mcpp::ui::info("Host", std::format("platform {} ({}): build programs are {} images run by {}",
             ctx.hostPlatform.display(), mcpp::platform::origin_text(ctx.hostPlatform.selection.origin),
             state.hostPlatformTarget,
-            state.hostPlatformRunner.empty() ? std::string("its runner")
+            state.hostPlatformRunner.empty() ? std::string("the system")
                 : std::filesystem::path(state.hostPlatformRunner.front()).filename().string()));
     if (state.overrides.configures()) {
         if (ctx.hostPlatform.active) {

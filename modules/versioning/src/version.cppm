@@ -31,6 +31,6 @@ import std;
 
 export namespace mcpp {
 
-inline constexpr std::string_view MCPP_VERSION = "2026.12.31.2";
+inline constexpr std::string_view MCPP_VERSION = "2027.1.2.1";
 
 } // namespace mcpp
