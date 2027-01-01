@@ -25,6 +25,7 @@ import mcpp.provider;
 import mcpp.provider.select;
 import mcpp.provider.address_set;
 import mcpp.libs.path_identity;
+import mcpp.log;
 
 namespace mcpp::build {
 
@@ -457,7 +458,10 @@ void fill_xpkg_env(PrepareState& state, mcpp::build::BuildProgramEnv& e,
         if (dir) {
             put(ref, "DIR", dir->string());
             put(ref, "SOURCE", "payload");
-            if (!state.installedPackages) state.installedPackages = mcpp::provider::open(xlEnv)->installed();
+            if (!state.installedPackages) {
+                mcpp::log::ScopedTimer timer("provider", "the packages of the registry");
+                state.installedPackages = mcpp::provider::open(xlEnv)->installed();
+            }
             for (auto const& [suffix, words] : start_word_variables(*state.installedPackages, *dir))
                 put(ref, suffix, words);
             continue;
