@@ -194,8 +194,18 @@ std::vector<std::pair<std::string, std::optional<std::string>>> started_environm
 struct Shell {
     std::vector<std::string> argv;
     bool one_string = false;
+    // Why the command is not started (`composed` where there is no shell); empty: it is.
+    std::string refused;
 };
 Shell shell(std::string_view command);
+
+// WHETHER THE COMMAND LINES mcpp COMPOSES ARE STARTED WITHOUT A SHELL (SPEC-013 §4.3): on a host that starts images
+// itself, which has none. Decided here for every place that starts such a line and for the forms they are written
+// in. `MCPP_NO_SHELL=1` is the same on a host that has one, by which a whole build is held to the rule there.
+bool starts_without_a_shell();
+
+// A command line mcpp composed itself: `shell`, or without one its words, started directly.
+Shell composed(std::string_view command);
 
 // The argument vector that runs a build rule's command as ninja runs it: `shell` on POSIX; on
 // Windows the line CreateProcess is given, its first word the program and the rest read by the
@@ -234,9 +244,7 @@ private:
     std::unique_ptr<State> state_;
 };
 
-// A command line mcpp composed as text and records as such (a std module's
-// build commands, kept in its metadata): its standard output read, its own
-// redirections deciding the rest, an empty standard input.
+// A command line mcpp composed as text (`composed`): both its streams read as one, an empty standard input.
 RunResult capture_shell(std::string_view command, const Env& extraEnv = {},
                         mcpplibs::os::text::encoding text = mcpplibs::os::text::encoding::utf8);
 
@@ -286,6 +294,7 @@ import mcpp.build.command_line;
 import mcpp.runtime.launch_env;
 import mcpp.toolchain.platform;
 import mcpp.toolchain.target_rows;
+import mcpp.toolchain.triple;
 
 // mcpp.run over mcpplibs.os: the launcher, the registry of running programs,
 // and the watcher that ends mcpp at a request.
@@ -994,7 +1003,20 @@ Shell shell(std::string_view command) {
     }
 }
 
+bool starts_without_a_shell() {
+    return mcpp::toolchain::triple::starts_images_itself(mcpp::toolchain::triple::host_triple())
+        || mcpp::invocation::get("MCPP_NO_SHELL") == "1";
+}
+
+Shell composed(std::string_view command) {
+    if (!starts_without_a_shell()) return shell(command);
+    auto words = mcpp::build::command_line::direct_words(command);
+    if (!words) return { {}, false, std::move(words.error()) };
+    return { std::move(*words), false, {} };
+}
+
 Shell rule_command(std::string_view command) {
+    if (starts_without_a_shell()) return composed(command);
     auto sh = shell(command);
     // Where the interpreter reads its line as one string (Windows), CreateProcess is given the line
     // itself; a line with no program is the interpreter's to refuse, with its own words.
@@ -1115,6 +1137,8 @@ Programs::~Programs() { end(); }
 
 void Programs::start(const Shell& command, std::function<void(RunResult)> ended) {
     auto& s = *state_;
+    if (!command.refused.empty())
+        return s.refused.push_back({ std::move(ended), { .exit_code = 127, .output = command.refused + "\n" } });
     if (!s.events) {
         const int error = errno_of(s.events.error().code);
         return s.refuse(std::move(ended), { .spawn_error = error,
@@ -1165,8 +1189,9 @@ void Programs::end() {
 }
 
 RunResult capture_shell(std::string_view command, const Env& extraEnv, os::text::encoding text) {
-    auto sh = shell(command);
-    auto o = launch({ .argv = sh.argv, .env = extraEnv, .out = Output::stdout_err_shown, .nullInput = true,
+    auto sh = composed(command);
+    if (!sh.refused.empty()) return { .exit_code = 127, .output = sh.refused };
+    auto o = launch({ .argv = sh.argv, .env = extraEnv, .out = Output::merged, .nullInput = true,
                       .oneString = sh.one_string });
     if (text != os::text::encoding::utf8) o.output = os::text::decoder(text)(o.output);
     return result_of(std::move(o), nullptr, true);

@@ -198,7 +198,7 @@ std::expected<void, std::string> verify_hermetic_link(
         if (is && std::getline(is, prev) && prev == key) return {};
     }
 
-    auto cmd = std::format("{} {} -### -x c++ /dev/null -o /dev/null 2>&1",
+    auto cmd = std::format("{} {} -### -x c++ /dev/null -o /dev/null",
                            mcpp::build::command_line::quote(tc.binaryPath.string()),
                            expand_response_files(ldflags));
     // The flags are the link's as ninja runs them, text a shell reads.

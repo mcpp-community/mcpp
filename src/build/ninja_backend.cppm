@@ -423,8 +423,7 @@ namespace {
 // Whether this machine starts the graph's commands with no shell between (SPEC-013 §4.3): the rules then use the
 // forms that need none, which are the ones Windows takes.
 bool no_shell() {
-    return mcpplibs::os::host() == mcpplibs::os::platform::windows
-        || mcpp::toolchain::triple::starts_images_itself(mcpp::toolchain::triple::host_triple());
+    return mcpplibs::os::host() == mcpplibs::os::platform::windows || mcpp::run::starts_without_a_shell();
 }
 
 // The engine a step of `plan`'s graph starts: the build directory's link

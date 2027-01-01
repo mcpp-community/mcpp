@@ -169,7 +169,10 @@ its program beside its source, `okld = { name = "openkal-tools", version =
 as it acquires one of `[xlings]`, and every other machine builds the source and
 does not read the key), and images of
 the machine's architecture are started directly, not through the platform's
-runner. No such system is released yet.
+runner. The commands mcpp writes for a build are split into words by their
+quoting and started without a shell; one that holds a shell operator is reported
+as failed, naming it. Hooks and environment scripts of the project are still read
+by a shell. No such system is released yet.
 
 ## The hosted arrangement
 

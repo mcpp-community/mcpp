@@ -804,9 +804,10 @@ int run_to_completion(std::string_view command,
     if(!log)return 2;
     if(!owner.active())return 130;
     auto sh = mcpp::run::rule_command(command);
-    auto r = mcpp::run::execute(sh.argv, {
-        .should_stop = [&] { return !owner.active(); }, .one_string = sh.one_string,
-        .declared_unit = unit });
+    auto r = sh.refused.empty()
+        ? mcpp::run::execute(sh.argv, {.should_stop = [&] { return !owner.active(); }, .one_string = sh.one_string,
+                                       .declared_unit = unit })
+        : mcpp::run::RunResult{ .exit_code = 127, .output = sh.refused + "\n" };
     // A failure carries the command it ran. Phase 2 replays this file, so the
     // failure arrives with the exact invocation attached -- without it a
     // remote failure can only be guessed at, which is how #425 cost a CI cycle
