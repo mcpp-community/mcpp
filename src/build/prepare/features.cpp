@@ -1676,14 +1676,52 @@ step6_resolve_tool_key(PrepareState& state, HostToolCtx& ctx) {
     return false;
 }
 
-static std::expected<void, std::string>
-step6_build_tool(PrepareState& state, HostToolCtx& ctx) {
-    auto& depPkg = state.packages[ctx.depIdx];
-    mcpp::ui::status("Building", std::format(
-        "host tool {}:{} from {} v{} (once per package source and "
-        "host toolchain)", ctx.depName, ctx.toolName, ctx.depName,
-        depPkg.manifest.package.version));
+// Removes what a tool's sub-build wrote once the tool is published. Packages it
+// installed from the tool's own indices are under its `.mcpp/` and stay: the
+// published program may load a library from one of them.
+static void remove_tool_scratch(const std::filesystem::path& scratch) {
+    const auto& layout = mcpp::provider::layout();
+    auto stores = layout.stores_of(scratch / ".mcpp");
+    for (auto const& data : mcpp::config::project_xlings_data_roots(scratch))
+        stores.push_back(layout.store_in(data));
+    std::error_code ec;
+    const bool installed = std::ranges::any_of(stores, [&](auto const& store) {
+        return std::filesystem::is_directory(store, ec) && !std::filesystem::is_empty(store, ec);
+    });
+    if (!installed) {
+        std::filesystem::remove_all(scratch, ec);
+        return;
+    }
+    std::vector<std::filesystem::path> built;
+    for (auto const& entry : std::filesystem::directory_iterator(scratch, ec))
+        if (entry.path().filename() != ".mcpp") built.push_back(entry.path());
+    for (auto const& path : built) std::filesystem::remove_all(path, ec);
+}
 
+// #359 (D3b): a sub-build failure must be attributable and
+// REPRODUCIBLE. The Windows tool sub-build has been failing
+// on three abseil TUs since #355 and is still unlocated,
+// because what reached the log was a one-line summary with
+// no scratch path, no chain, and — on the ninja branch below
+// — a filtered view of the inner output. Naming the scratch
+// directory is what lets a maintainer re-run the exact inner
+// build; MCPP_TOOL_BUILD_VERBOSE turns off the filtering.
+static std::string tool_build_context(const PrepareState& state, const HostToolCtx& ctx) {
+    return std::format(
+        "\n  chain: {}\n  sub-build scratch: {}\n"
+        "  re-run it directly:  mcpp build --release, in {}\n"
+        "  (set MCPP_TOOL_BUILD_VERBOSE=1 for the inner "
+        "build's unfiltered output)",
+        ctx.sub.tool_chain, ctx.sub.work_dir.string(),
+        state.packages[ctx.depIdx].root.string());
+}
+
+// The tool package's own build, planned for this machine in a scratch of this
+// project's: its graph resolved and its payloads in the home, nothing of the
+// tool compiled.
+static std::expected<BuildContext, std::string>
+step6_plan_tool(PrepareState& state, HostToolCtx& ctx) {
+    auto& depPkg = state.packages[ctx.depIdx];
     auto& sub = ctx.sub;
     sub.project_root = depPkg.root;
     // Never the package root: it is shared across projects and
@@ -1713,6 +1751,7 @@ step6_build_tool(PrepareState& state, HostToolCtx& ctx) {
     sub.toolchain     = ctx.toolTcSpec;
     sub.profile       = "release";
     sub.cache_mode    = state.overrides.cache_mode;
+    sub.for_bundle    = state.overrides.for_bundle;
     sub.tool_depth    = state.overrides.tool_depth + 1;
     sub.tool_chain_sources = state.overrides.tool_chain_sources;
     sub.tool_chain_sources.push_back(ctx.toolSource);
@@ -1754,31 +1793,24 @@ step6_build_tool(PrepareState& state, HostToolCtx& ctx) {
         sub.features += f;
     }
 
-    // #359 (D3b): a sub-build failure must be attributable and
-    // REPRODUCIBLE. The Windows tool sub-build has been failing
-    // on three abseil TUs since #355 and is still unlocated,
-    // because what reached the log was a one-line summary with
-    // no scratch path, no chain, and — on the ninja branch below
-    // — a filtered view of the inner output. Naming the scratch
-    // directory is what lets a maintainer re-run the exact inner
-    // build; MCPP_TOOL_BUILD_VERBOSE turns off the filtering.
-    auto subContext = [&] {
-        return std::format(
-            "\n  chain: {}\n  sub-build scratch: {}\n"
-            "  re-run it directly:  mcpp build --release, in {}\n"
-            "  (set MCPP_TOOL_BUILD_VERBOSE=1 for the inner "
-            "build's unfiltered output)",
-            sub.tool_chain, sub.work_dir.string(),
-            depPkg.root.string());
-    };
     auto subCtx = prepare_build(/*print_fingerprint=*/false,
                                 /*includeDevDeps=*/false,
                                 /*extraTargets=*/{}, sub);
-    if (!subCtx) {
+    if (!subCtx)
         return std::unexpected(std::format(
             "building host tool '{}:{}' failed: {}{}",
-            ctx.depName, ctx.toolName, subCtx.error(), subContext()));
-    }
+            ctx.depName, ctx.toolName, subCtx.error(), tool_build_context(state, ctx)));
+    return std::move(*subCtx);
+}
+
+static std::expected<void, std::string>
+step6_build_tool(PrepareState& state, HostToolCtx& ctx) {
+    mcpp::ui::status("Building", std::format(
+        "host tool {}:{} from {} v{} (once per package source and "
+        "host toolchain)", ctx.depName, ctx.toolName, ctx.depName,
+        state.packages[ctx.depIdx].manifest.package.version));
+    auto subCtx = step6_plan_tool(state, ctx);
+    if (!subCtx) return std::unexpected(subCtx.error());
 
     // Build ONLY the requested target (#274 gave the backend
     // explicit goals) — a tool request must not drag the whole
@@ -1817,12 +1849,12 @@ step6_build_tool(PrepareState& state, HostToolCtx& ctx) {
         return std::unexpected(std::format(
             "building host tool '{}:{}' failed: {}{}\n{}",
             ctx.depName, ctx.toolName, br.error().message,
-            subContext(), diag));
+            tool_build_context(state, ctx), diag));
     }
     if (br->exitCode != 0) {
         return std::unexpected(std::format(
             "building host tool '{}:{}' failed (exit {}){}",
-            ctx.depName, ctx.toolName, br->exitCode, subContext()));
+            ctx.depName, ctx.toolName, br->exitCode, tool_build_context(state, ctx)));
     }
 
     // `goal` and the sub-build's output directory outlive this step: the
@@ -1831,30 +1863,8 @@ step6_build_tool(PrepareState& state, HostToolCtx& ctx) {
     ctx.goal = goal;
     ctx.subOutputDir = subCtx->plan.outputDir;
     ctx.sharedObjects = tool_shared_objects(subCtx->plan, goal);
-    if (!ctx.tree.empty()) ctx.inputs = tool_inputs(state, subCtx->plan, ctx.sources, ctx.tree, sub.work_dir);
+    if (!ctx.tree.empty()) ctx.inputs = tool_inputs(state, subCtx->plan, ctx.sources, ctx.tree, ctx.sub.work_dir);
     return {};
-}
-
-// Removes what a tool's sub-build wrote once the tool is published. Packages it
-// installed from the tool's own indices are under its `.mcpp/` and stay: the
-// published program may load a library from one of them.
-static void remove_tool_scratch(const std::filesystem::path& scratch) {
-    const auto& layout = mcpp::provider::layout();
-    auto stores = layout.stores_of(scratch / ".mcpp");
-    for (auto const& data : mcpp::config::project_xlings_data_roots(scratch))
-        stores.push_back(layout.store_in(data));
-    std::error_code ec;
-    const bool installed = std::ranges::any_of(stores, [&](auto const& store) {
-        return std::filesystem::is_directory(store, ec) && !std::filesystem::is_empty(store, ec);
-    });
-    if (!installed) {
-        std::filesystem::remove_all(scratch, ec);
-        return;
-    }
-    std::vector<std::filesystem::path> built;
-    for (auto const& entry : std::filesystem::directory_iterator(scratch, ec))
-        if (entry.path().filename() != ".mcpp") built.push_back(entry.path());
-    for (auto const& path : built) std::filesystem::remove_all(path, ec);
 }
 
 static std::expected<void, std::string>
@@ -1943,7 +1953,12 @@ step6_provision_one_tool(PrepareState& state, HostToolCtx& ctx) {
 
     auto resolved = step6_resolve_tool_key(state, ctx);
     if (!resolved) return std::unexpected(resolved.error());
-    if (*resolved) return {};
+    if (*resolved) {
+        if (!state.overrides.for_bundle) return {};
+        if (auto planned = step6_plan_tool(state, ctx); !planned) return std::unexpected(planned.error());
+        remove_tool_scratch(ctx.sub.work_dir);
+        return {};
+    }
 
     if (auto r = step6_build_tool(state, ctx); !r)
         return std::unexpected(r.error());

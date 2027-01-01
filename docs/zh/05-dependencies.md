@@ -507,10 +507,11 @@ mcpp index status     # local state: state, age and revision
 
 ### 离线构建与 mcpp fetch（2026.11.21.1 起）
 
-`mcpp fetch` 是构建中「取得所需之物」这一步的命令形式。它像 `mcpp build
---configure-only` 一样解析并规划每个配置 —— 按锁取依赖，工具链及其声明的载荷，
-目标的基础层，构建程序的依赖，测试的依赖 —— 使所需之物都在 home 中，且不编译
-任何东西。它接受 `mcpp build` 的选择选项（`--target`，可重复；`--toolchain`、
+`mcpp fetch` 是构建中「取得所需之物」这一步的命令形式。它像 `mcpp build` 一样、
+并在工程有测试时也像 `mcpp test` 一样，解析并规划每个配置 —— 依赖，工具链及其声明的
+载荷，目标的基础层，构建程序的依赖，测试的依赖 —— 使所需之物都在 home 中，且不编译
+工程的任何东西。dev-dependency 只约束两个依赖图之一，因此两者对共有的包可以取不同的
+版本；两者都会取得（2027.1.2.1 起）。它接受 `mcpp build` 的选择选项（`--target`，可重复；`--toolchain`、
 `--sysroot`、`--platform`、`-p`、`--workspace`、`--profile`、`--features`）。
 
 ```bash
@@ -521,7 +522,8 @@ mcpp build --offline             # 之后：不使用网络
 ```
 
 - `--to <dir>` 写入本次运行用到的每个载荷及其闭包（xlings 的 `download --to
-  --with-index`）、解析它们的每个索引的快照、构建用到的每个 git 克隆的
+  --with-index`）、home 中已有的宿主工具由何构建、初始化 home 所用的工具
+  （2027.1.2.1 起）、解析它们的每个索引的快照、构建用到的每个 git 克隆的
   `git bundle`，以及描述该目录的 `bundle.toml`。目录的布局不是接口：一个版本
   写出的目录，该版本与之后的版本都能读取。
 - `--from <dir>` 把 bundle 的索引快照放到 home 没有自己的索引之处（home 以 git
@@ -537,6 +539,9 @@ mcpp build --offline             # 之后：不使用网络
 |---|---|
 | 没有写明归档目录 | `offline-download-required`：不询问任何来源；补救说明本次如何成为离线，并给出 `mcpp fetch --to`、`--from` |
 | 写明了归档目录（`[xlings] archives`、`MCPP_ARCHIVES`；25 —— Home、索引与存储） | 询问下载缓存与这些目录，不询问网络；都没有该归档时为 `artifact-unavailable-offline`，并附提供者列出的缺少项 |
+
+`mcpp pack` 在程序之外为其他系统构建的部分（`okb` 包的 Windows 启动器）不由 `mcpp fetch`
+取得；这样的包在有网络时制作。
 
 离线时 git 依赖的提交取自 `mcpp.lock`，因此以 `mcpp fetch --to` 携带的工程应提交
 它的锁。无论写明了哪些归档目录，`mcpp self doctor` 都不安装任何东西。

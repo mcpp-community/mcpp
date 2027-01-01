@@ -511,6 +511,7 @@ int install_direct(const Env& env, std::string_view target, bool quiet = false);
 // <dir> <refs>` (xlings 2026.11.21.1), their lines shown as install_direct's.
 int download_to(const Env& env, std::span<const std::string> refs, const std::filesystem::path& dir);
 int install_from(const Env& env, const std::filesystem::path& dir, std::span<const std::string> refs);
+std::vector<std::string> home_tools();
 // `xlings self clean [--dry-run]` in the home: the store's collection, which
 // keeps what the home's environments, their dependency closure and the owners'
 // roots reference (xlings' store-roots specification).

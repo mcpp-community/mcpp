@@ -1117,6 +1117,9 @@ export struct BuildOverrides {
     bool describes()  const { return intent == PrepareIntent::Describe; }
     bool configures() const { return intent == PrepareIntent::Configure || intent == PrepareIntent::RunBuilt; }
     bool compiles()   const { return intent != PrepareIntent::RunBuilt; }
+    // `mcpp fetch --to`: the machine a bundle is for has an empty tool store and builds each tool, so the graph of a
+    // tool this machine's store holds is resolved too, and what it takes is recorded (effects::packages_used).
+    bool        for_bundle = false;
     // #355 tool provisioning re-enters prepare_build for the tool package. A
     // tool package's own build.mcpp may legitimately want another tool (gRPC's
     // wants protoc), so the depth cannot be 1 — but an unbounded chain is a

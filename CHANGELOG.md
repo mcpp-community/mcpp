@@ -4,14 +4,6 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
-## [2027.1.2.2] - 2027-01-02
-
-### Added
-
-- A runner table states the variables `mcpp test` sets for its command, `test_env = { NAME = "1" }`; `mcpp run` does not
-  set them, and a variable the environment has keeps its value. The key belongs to the command: a statement that replaces
-  `cmd` replaces it too (SPEC-013 §10).
-
 ## [2027.1.2.1] - 2027-01-02
 
 ### Added
@@ -49,6 +41,9 @@
   `[xlings.dependencies]`, as xlings starts it: its path, or for an image the runner's words and the image. A
   package published for openkal alone is started with no runner declared by the project (protocol 25,
   SPEC-007 R6.9).
+- A runner table states the variables `mcpp test` sets for its command, `test_env = { NAME = "1" }`; `mcpp run` does not
+  set them, and a variable the environment has keeps its value. The key belongs to the command: a statement that replaces
+  `cmd` replaces it too (SPEC-013 §10).
 - `[platform] plugin_phases` names the preparations the platform's program runs in, `build` or `pack`; with `["pack"]` an
   ordinary build neither compiles nor runs it. Without the key it runs in every build, as before (SPEC-013 §12.1).
 
@@ -81,6 +76,13 @@
 - Where a store held a version's release for the machine and another platform's (`1.0.0` and
   `1.0.0+openkal`) and mcpp had no record of what xlings resolved the request to, `mcpp::xpkg_dir` answered
   whichever the directory listed first; it answers the machine's own.
+- `mcpp fetch` resolved a project as `mcpp test` does and not as `mcpp build` does. Where a dev-dependency constrains a
+  package both use, the build took another version than the one fetched, and was refused offline.
+- `mcpp fetch --to` left out what a host tool is built from when this home already held the tool, and the tools a home is
+  set up with (`okrun`, `patchelf`).
+- `mcpp fetch --from` of a bundle with two toolchains ended in an error on the run that installed them
+  (`ar is 2.47 in effect, not 23.1.3`): what a bundle holds is installed for use by its path, and no version of a
+  program is selected.
 
 ## [2026.12.31.2] - 2027-01-01
 

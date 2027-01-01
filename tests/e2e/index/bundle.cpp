@@ -10,6 +10,7 @@
 // anything is installed.
 import std;
 import mcpplibs.mtest;
+import mcpplibs.os;
 import mcpp.test.support;
 
 using namespace mcpplibs::mtest;
@@ -126,6 +127,44 @@ E2E bundle{"bundle", s::home_fixture, [] {
         expect(fatal(failed(r))) << "a bundle older than the lock was taken\n" << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "does not carry what mcpp.lock records"))) << "the refusal does not name the lock\n" << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "0.0.4"))) << "the refusal does not name the version\n" << s::text(r);
+    };
+
+    "1239 a bundle holds what a build, a test and a host tool resolve"_test[s::gcc][s::llvm] = [] {
+        // A project for openkal, of which the home has built the host tools before. Its build and its test resolve two
+        // graphs, since mcpplibs.mtest constrains a package both hold; the platform's tools are built from sources by
+        // the machine the bundle is for; and the bundle's two toolchains register one name, `ar`.
+        const auto arch = mcpplibs::os::ARCH == mcpplibs::os::architecture::aarch64 ? "aarch64" : "x86_64";
+        const auto target = std::format("{}-openkal", arch);
+        auto unshare = s::on_path("unshare");
+        if (unshare && !e2e::succeeded(s::run(*unshare, {"-rn", "true"}))) unshare.reset();
+        const auto tmp = s::case_dir();
+        const auto project = [&](std::string_view at) {
+            s::project p(tmp / at, {});
+            p.write("mcpp.toml", "[package]\nname = \"carried\"\nversion = \"0.1.0\"\n\n[dev-dependencies]\nmcpplibs.mtest = \"0.11.3\"\n");
+            p.write("src/main.cpp", "import std;\nint main() { std::println(\"carried\"); }\n");
+            p.write("tests/one.cpp", "import std;\nimport mcpplibs.mtest;\nusing namespace mcpplibs::mtest;\n"
+                                     "UTest sums{\"sums\", [] { expect(eq(1 + 1, 2)); }};\n");
+            return p;
+        };
+        auto p = project("p");
+        auto r = p.mcpp({"build", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << "the project does not build here\n" << s::text(r);
+        const auto dir = tmp / "bundle";
+        r = p.mcpp({"fetch", "--to", dir.string(), "--target", target});
+        expect(fatal(e2e::succeeded(r))) << "mcpp fetch --to failed\n" << s::text(r);
+        expect(fatal(e2e::contains(s::read_file(dir / "bundle.toml"), "xim:okrun@"))) << "the bundle lacks a tool a home is set up with";
+
+        const auto home = s::another_home(s::home::fresh);
+        auto q = project("q");
+        s::options there{.env = {{"MCPP_HOME", home.string()}, {"MCPP_OFFLINE", std::nullopt}, {"MCPP_ARCHIVES", std::nullopt}}};
+        if (unshare) there.wrap = {unshare->string(), "-rn"};
+        r = q.mcpp({"fetch", "--from", dir.string(), "--offline", "--target", target}, there);
+        expect(fatal(e2e::succeeded(r))) << "mcpp fetch --from failed without a network\n" << s::text(r);
+        expect(!e2e::contains(s::text(r), "could not be installed")) << "the home was set up without one of its tools\n" << s::text(r);
+        r = q.mcpp({"run", "--offline", "--target", target}, there);
+        expect(fatal(e2e::succeeded(r) && e2e::contains(r.out, "carried"))) << "the build's graph is not whole\n" << s::text(r);
+        r = q.mcpp({"test", "--offline", "--target", target}, there);
+        expect(fatal(e2e::succeeded(r))) << "the test's graph is not whole\n" << s::text(r);
     };
 }};
 

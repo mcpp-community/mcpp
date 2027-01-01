@@ -486,6 +486,9 @@ public:
     virtual int install_with_progress(std::string_view target, const BootstrapProgressCallback& cb,
                                       bool quiet = false) const = 0;
     virtual int install_direct(std::string_view target, bool quiet = false) const = 0;
+    // The packages a first run sets a home up with (`ensure_runner`, `ensure_patchelf`, `ensure_ninja`), each
+    // `<index>:<name>@<version>`: a bundle carries them, since the home it is taken into asks no network for them.
+    virtual std::vector<std::string> home_tools() const = 0;
     // A BUNDLE (design 2026-11-21 §3.2): a directory holding the archives of
     // the packages' closures and a snapshot of each index that resolved them,
     // described by its `bundle.toml`, which other programs add tables to.

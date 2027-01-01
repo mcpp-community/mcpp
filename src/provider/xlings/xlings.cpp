@@ -1905,9 +1905,21 @@ int download_to(const Env& env, std::span<const std::string> refs, const std::fi
 int install_from(const Env& env, const std::filesystem::path& dir, std::span<const std::string> refs) {
     std::optional<mcpp::home::Turn> turn;
     if (!hold_state_turn(turn, env, std::format("installing from {}", dir.string()))) return 1;
+    // BY PATH, AS EVERY PAYLOAD IS USED: the packages of a bundle are of several toolchains, and two of them register one
+    // name (binutils' `ar` and llvm's). Asked for in one call, each with its programs in effect, the provider reported
+    // that `ar` is not llvm's, and the bundle was refused on a home it had just been installed into.
     return run_capability_shown(env, "install_packages",
                                 nlohmann::json{{"targets", std::vector<std::string>(refs.begin(), refs.end())},
-                                               {"yes", true}, {"bundle", dir.string()}});
+                                               {"yes", true}, {"bundle", dir.string()}, {"keepSelection", true}});
+}
+
+std::vector<std::string> home_tools() {
+    std::vector<std::string> out{std::format("xim:ninja@{}", pinned::kNinjaVersion)};
+    if (!pinned::kOkrunVersion.empty()) out.push_back(std::format("xim:okrun@{}", pinned::kOkrunVersion));
+    // Of ELF alone, and installed on Linux alone.
+    if (mcpplibs::os::host() == mcpplibs::os::platform::linux)
+        out.push_back(std::format("xim:patchelf@{}", pinned::kPatchelfVersion));
+    return out;
 }
 
 std::expected<nlohmann::json, std::string>

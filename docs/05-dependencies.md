@@ -632,11 +632,13 @@ Run any command with `-v` to see the decision for each dependency and why.
 ### Offline builds and mcpp fetch (2026.11.21.1+)
 
 `mcpp fetch` is the step of a build that obtains what the build needs, as a
-command of its own. It resolves and plans each configuration as `mcpp build
---configure-only` does — the dependencies by the lock, the toolchain and the
-payloads it declares, the target's base, the build programs' dependencies, the
-tests' dependencies — so that everything is in the home, and it compiles
-nothing. It takes the selection options of `mcpp build` (`--target`, repeatable;
+command of its own. It resolves and plans each configuration as `mcpp build`
+does and, where the project has tests, as `mcpp test` does — the dependencies,
+the toolchain and the payloads it declares, the target's base, the build
+programs' dependencies, the tests' dependencies — so that everything is in the
+home, and it compiles nothing of the project. The two graphs may take different
+versions of a package they share, since a dev-dependency constrains one of them;
+both are obtained (2027.1.2.1+). It takes the selection options of `mcpp build` (`--target`, repeatable;
 `--toolchain`, `--sysroot`, `--platform`, `-p`, `--workspace`, `--profile`,
 `--features`).
 
@@ -648,7 +650,8 @@ mcpp build --offline             # afterwards: no network
 ```
 
 - `--to <dir>` writes every payload the run used, with the closure of each
-  (xlings `download --to --with-index`), a snapshot of each index that resolved
+  (xlings `download --to --with-index`), what a host tool this home already
+  holds is built from, the tools a home is set up with (2027.1.2.1+), a snapshot of each index that resolved
   them, a `git bundle` of each git clone the build used, and `bundle.toml`,
   which describes the directory. The directory's layout is not an interface:
   a directory one release writes, that release and every later one read.
@@ -668,6 +671,10 @@ An offline run that needs a payload the home lacks is refused by its cause:
 |---|---|
 | names no archive directory | `offline-download-required`: nothing is asked; the remedy names how the run became offline and `mcpp fetch --to`, `--from` |
 | names archive directories (`[xlings] archives`, `MCPP_ARCHIVES`; 25 — Home, Indices and Store) | the download cache and the directories are asked, the network is not; `artifact-unavailable-offline` when none holds the archive, with the provider's list of what it lacked |
+
+What `mcpp pack` builds for other systems beside the program (the Windows
+launcher of an `okb` package) is not obtained by `mcpp fetch`; such a package is
+made with a network.
 
 The commit of a git dependency comes from `mcpp.lock` offline, so a project
 carried with `mcpp fetch --to` commits its lock. `mcpp self doctor` installs

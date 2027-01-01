@@ -415,6 +415,7 @@ public:
     void ensure_runner(bool quiet, const mcpp::provider::BootstrapProgressCallback& cb) const override {
         xlings::ensure_runner(env_, quiet, cb);
     }
+    std::vector<std::string> home_tools() const override { return xlings::home_tools(); }
     std::filesystem::path usable_nasm() const override { return find_usable_nasm(env_).value_or(std::filesystem::path{}); }
     std::filesystem::path placed_nasm() const override { return find_sandbox_nasm(env_).value_or(std::filesystem::path{}); }
     bool nasm_is_from_host(const std::filesystem::path& bin) const override { return xlings::nasm_is_from_host(env_, bin); }
