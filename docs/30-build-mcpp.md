@@ -557,6 +557,8 @@ what each address resolved to, and `xpkg_dir` answers from that record first.
 Without one, it selects among the installed version directories by the xlings
 version grammar: a bare version of one or two segments is a prefix range, three
 or more segments must match as written, so `libglvnd@1.7` answers `1.7.0.1`.
+Where a version has both the machine's own release and another platform's
+(`1.0.0` and `1.0.0+openkal`), the machine's own is taken.
 Before this release the Cargo reading of `1.7` could not see a four-segment
 directory, and the answer was `""` for a payload on disk. A declared payload
 that was removed after it was installed is installed again, or refused
@@ -1607,10 +1609,8 @@ hold for a native program too.
 
    `mcpp::xpkg_command(name, program)` does the same for a program of a package
    declared in `[xlings.dependencies]`: the runner of an image comes with the
-   package, so the project declares nothing more, and a package published for
-   openkal alone is started this way on every machine. Where the store holds a
-   machine's own release of a version and another platform's (`1.0.0` and
-   `1.0.0+openkal`), `xpkg_dir` and `xpkg_command` answer the machine's own.
+   package, so the project declares the package alone, also where it is
+   published for openkal only.
 
 3. **Declare tools and libraries** as payloads or dependencies; do not load them
    with `dlopen` or from a fixed path of a system.

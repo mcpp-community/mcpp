@@ -60,8 +60,8 @@
 ### Fixed
 
 - Where a store held a version's release for the machine and another platform's (`1.0.0` and
-  `1.0.0+openkal`), `mcpp::xpkg_dir` answered whichever the directory listed first; it answers the machine's
-  own.
+  `1.0.0+openkal`) and mcpp had no record of what xlings resolved the request to, `mcpp::xpkg_dir` answered
+  whichever the directory listed first; it answers the machine's own.
 
 
 ## [2026.12.31.2] - 2027-01-01
