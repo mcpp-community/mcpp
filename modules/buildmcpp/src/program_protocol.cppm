@@ -162,7 +162,11 @@ export namespace mcpp::build::program_protocol {
 // engine states both for a package read by its CPS description. Same cost as
 // v5's: a package calling them fails on an older engine at the build.mcpp
 // COMPILE. No directive of v23 changes spelling.
-inline constexpr int kProtocolVersion = 24;
+// v25 (design 2027-01-01 §7.6): `mcpp::tool_command(pkg, tool)`, the words that
+// start a dependency's tool, where `dep_bin` gives its path. No directive.
+// Same cost as v5's: a package calling it fails on an older engine at the
+// build.mcpp COMPILE. No directive of v24 changes spelling.
+inline constexpr int kProtocolVersion = 25;
 
 // ── Cache-format epoch ─────────────────────────────────────────────────────
 //

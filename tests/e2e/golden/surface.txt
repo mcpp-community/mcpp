@@ -474,6 +474,7 @@ reason vcs-unavailable
 reason version-floor-unmet
 notice build-program/includes-header
 notice build-program/reads-outside
+notice build-program/system-macro
 notice build/msvc-nostdlib
 notice bundle-lacks-target
 notice host-input

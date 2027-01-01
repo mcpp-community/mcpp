@@ -182,6 +182,7 @@ int main() {
 | `mcpp::rerun_if_changed(p)` / `mcpp::rerun_if_env_changed(v)` | the matching `rerun-*` directives |
 | `mcpp::rerun_if_changed_glob(pat)` *(2026.8.6.2+)* | `mcpp:rerun-if-changed-glob=` — re-run when the **set** of files matching `pat` changes (see below) |
 | `mcpp::dep_bin(pkg, tool)` *(2026.8.5.1+)* | reads `MCPP_DEP_<PKG>_BIN_<TOOL>` — the absolute path of a **host tool** built by a dependency (see below) |
+| `mcpp::tool_command(pkg, tool)` *(protocol 25)* | the words that start that tool: its path, or the runner's words and its path; see [A build program that runs as an image](#a-build-program-that-runs-as-an-image-releases-after-202612312) |
 | `mcpp::link_flag(s)` *(2026.9.6.5+)* | `mcpp:link-flag=` |
 | `mcpp::windows_subsystem(target, value)` / `mcpp::windows_entry(target, value)` *(2026.9.12.2+)* | `mcpp:windows-subsystem=` / `mcpp:windows-entry=` |
 | `mcpp::deploy(from, to)` *(2026.9.12.3+, protocol 11)* | `mcpp:deploy=<from>\t<to>` — see below |
@@ -1573,6 +1574,40 @@ its `[build-dependencies]` and the store.
 Every toolchain mcpp can build a host program with can build a `build.mcpp`,
 including native MSVC — the module handling reads the same tables the main
 build does, so `cl.exe`'s `.ifc` + `/reference` needs no separate support.
+
+## A build program that runs as an image (releases after 2026.12.31.2)
+
+Under a host platform whose programs are images (`--host-platform openkal-platform`,
+[35](35-platforms.md)), a build program is an image that the
+platform's runner starts. It runs on the same machine, but it is not a program of
+that machine's system. Four rules keep a build program right in both forms; they
+hold for a native program too.
+
+1. **Ask `mcpp::host()` what the machine is.** `__linux__`, `_WIN32` and
+   `__APPLE__` say what form the program was compiled in. mcpp warns
+   (`build-program/system-macro`) when a program that runs as an image branches
+   on one of them in its own source.
+2. **A program is a list of words.** `mcpp::tool_command(pkg, tool)` answers the
+   words that start a dependency's tool; `dep_bin` answers its path, which is
+   enough for a program the machine starts itself.
+
+   ```cpp
+   import mcpp;
+   int main() {
+       mcpp::action a;
+       a.id   = "protoc:foo";
+       a.role = mcpp::roles::source;
+       a.cwd(".");
+       for (const char* word : mcpp::tool_command("protobuf", "protoc")) a.arg(word);
+       a.arg("--cpp_out=gen").arg("proto/foo.proto").input("proto/foo.proto")
+        .output("gen/proto/foo.pb.cc").submit();
+   }
+   ```
+
+3. **Declare tools and libraries** as payloads or dependencies; do not load them
+   with `dlopen` or from a fixed path of a system.
+4. **A command is an argument list.** A step that needs a shell declares the
+   shell as a tool.
 
 ## Environment contract (mcpp 0.0.95+)
 

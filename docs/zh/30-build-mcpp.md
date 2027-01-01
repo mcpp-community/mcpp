@@ -163,6 +163,7 @@ int main() {
 | `mcpp::rerun_if_changed(p)` / `mcpp::rerun_if_env_changed(v)` | 对应的 `rerun-*` 指令 |
 | `mcpp::rerun_if_changed_glob(pat)` *(2026.8.6.2+)* | `mcpp:rerun-if-changed-glob=` —— 匹配 `pat` 的文件**集合**发生变化时重跑（见下） |
 | `mcpp::dep_bin(pkg, tool)` *(2026.8.5.1+)* | 读 `MCPP_DEP_<PKG>_BIN_<TOOL>` —— 依赖构建出的 **host 工具**的绝对路径（见下） |
+| `mcpp::tool_command(pkg, tool)` *(协议 25)* | 启动该工具的若干个词：它的路径，或运行器的词与它的路径；见[以映像运行的构建程序](#以映像运行的构建程序202612312-之后的发布) |
 | `mcpp::link_flag(s)` *(2026.9.6.5+)* | `mcpp:link-flag=` |
 | `mcpp::windows_subsystem(target, value)` / `mcpp::windows_entry(target, value)` *(2026.9.12.2+)* | `mcpp:windows-subsystem=` / `mcpp:windows-entry=` |
 | `mcpp::deploy(from, to)` *(2026.9.12.3+,protocol 11)* | `mcpp:deploy=<from>\t<to>` —— 见下 |
@@ -1304,6 +1305,33 @@ mcpp 会把它自己构建时用的**同一份** std 模块暂存过来，缓存
 凡是 mcpp 能用来构建宿主程序的工具链，都能构建 `build.mcpp`，原生 MSVC 也不例外
 ——模块处理读的是主构建同一批表，所以 `cl.exe` 的 `.ifc` + `/reference` 不需要
 单独支持。
+
+## 以映像运行的构建程序（2026.12.31.2 之后的发布）
+
+在程序是映像的宿主平台下（`--host-platform openkal-platform`，见[平台](35-platforms.md)），构建程序是由平台运行器
+启动的映像。它在同一台机器上运行，但不是该机器系统的程序。下面四条规则让构建程序在两种形式下都正确，本机程序同样
+适用。
+
+1. **本机是什么，问 `mcpp::host()`。** `__linux__`、`_WIN32`、`__APPLE__` 说明程序以什么形式编译。以映像运行的程序在
+   自己的源文件中按这些宏分支时，mcpp 给出警告（`build-program/system-macro`）。
+2. **一个程序是若干个词。** `mcpp::tool_command(pkg, tool)` 答复启动依赖工具的词；`dep_bin` 答复它的路径，机器可以直接
+   启动的程序用路径即可。
+
+   ```cpp
+   import mcpp;
+   int main() {
+       mcpp::action a;
+       a.id   = "protoc:foo";
+       a.role = mcpp::roles::source;
+       a.cwd(".");
+       for (const char* word : mcpp::tool_command("protobuf", "protoc")) a.arg(word);
+       a.arg("--cpp_out=gen").arg("proto/foo.proto").input("proto/foo.proto")
+        .output("gen/proto/foo.pb.cc").submit();
+   }
+   ```
+
+3. **工具与库以载荷或依赖声明**，不以 `dlopen` 或某个系统的固定路径取得。
+4. **命令是 argv。** 需要 shell 的步骤把 shell 声明为工具。
 
 ## 环境契约（mcpp 0.0.95+）
 

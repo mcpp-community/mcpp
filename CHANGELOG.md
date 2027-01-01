@@ -11,6 +11,9 @@
 - A seal step of a platform may name a program of the toolchain by its role, `{tool:<role>}` (`{tool:llvm-objcopy}` for
   the utility of an LLVM toolchain), so a platform states such a step as data. A name that is no role is refused, and a
   toolchain without the program refuses the build before it links (SPEC-013 §9.3).
+- `mcpp::tool_command(pkg, tool)` in the build-program interface answers the words that start a dependency's tool
+  (protocol 25), and a build program that runs as an image and branches on a system macro in its own source is warned
+  (`build-program/system-macro`) (SPEC-007 R6.8 to R6.11).
 - `[platform] plugin-phases` names the preparations the platform's program runs in, `build` or `pack`; with `["pack"]` an
   ordinary build neither compiles nor runs it. Without the key it runs in every build, as before (SPEC-013 §12.1).
 
