@@ -140,6 +140,20 @@ platform = "openkal-platform@0.24.0"
 不经平台的运行器。mcpp 为构建写出的命令按引号规则分成单词,不经 shell 启动;含 shell 运算符的命令按失败报告并指出
 该命令。工程的钩子与环境脚本仍由 shell 解释。这样的系统尚未发布。
 
+## 目标跟随环境
+
+环境声明取包的平台顺序：工程的 `xlings.toml`、`XLINGS_HOME` 中 `XLINGS_ACTIVE_SUBOS` 所指的环境，或 Luban 系统
+（xpkg 4.10）：
+
+```toml
+[subos]
+platforms = ["openkal", "host"]
+```
+
+openkal 排在首位时，未陈述目标的构建以 `<arch>-openkal` 为目标（2026.12.31.2 之后的发布），`Target` 行说明来源
+（`the environment's order: openkal, linux`）。`--target`、`[build] target`、配置的缺省目标，以及决定目标的工具链
+（自带目标的，或像 GCC 那样不能构建 ok 映像的）仍按它们所指的目标构建。宿主工具与构建程序按宿主构建。
+
 ## 宿主上的安排
 
 宿主三元组选用一个平台时,只适用平台的 `[platform.hosted]` 部分:它的工具链与它的层。对 openkal-platform 而言,

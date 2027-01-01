@@ -670,6 +670,10 @@ struct PrepareState {
         return out;
     }
     std::filesystem::path runtimeWorkspaceRoot;
+    // THE TARGET THE PERSON'S ENVIRONMENT MAKES THE DEFAULT (design 2027-01-01 §6.1), and the order of platforms it
+    // was read from; empty where the build states a target or a toolchain that decides one, or none is declared.
+    std::string environmentTarget;
+    std::string environmentOrder;
     mcpp::provider::runtime::RuntimeSelection runtimeSelection;
     std::filesystem::path workRoot;
     // The project whose `.mcpp/` the custom indices are registered in and their

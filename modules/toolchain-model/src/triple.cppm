@@ -831,6 +831,18 @@ namespace pins {
     inline const std::string_view kFirstRunNoMsvcTarget =
         first_run_target(host_triple().os, mcpp::toolchain::platform::host_arch, "no-msvc");
 
+    // THE DEFAULT TARGET THE ENVIRONMENT MAKES (`[[default]] of = "target"`, design 2027-01-01 §6.1): the row whose
+    // `when` is the first platform of the environment's order, `{arch}` this machine's; empty where none is.
+    inline std::string environment_target(std::string_view platform) {
+        auto const* d = mcpp::toolchain::target::default_of(mcpp::toolchain::builtin::kDefaults, "target",
+                                                            host_triple().os,
+                                                            mcpp::toolchain::platform::host_arch, platform);
+        if (!d) return {};
+        std::string out(d->use);
+        if (const auto at = out.find("{arch}"); at != std::string::npos) out.replace(at, 6, host_triple().arch);
+        return out;
+    }
+
     // `mcpp toolchain install`'s words for a default: `llvm@23.1.3` is
     // `llvm 23.1.3`.
     inline std::string install_words(std::string_view spec) {

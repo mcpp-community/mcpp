@@ -53,6 +53,19 @@ UTest the_defaults_of_a_system_that_starts_images{"HostSystem/TheDefaultsOfASyst
     }
 }};
 
+UTest the_default_target_of_an_environment{"HostSystem/TheDefaultTargetOfAnEnvironment", [] {
+    // `[[default]] of = "target"`: the platform the environment's order begins with chooses it, on another system.
+    for (auto arch : {"x86_64", "aarch64"}) {
+        for (auto os : {"linux", "macos", "windows"}) {
+            auto const* d = tg::default_of(mcpp::toolchain::builtin::kDefaults, "target", os, arch, "openkal");
+            expect(fatal(d != nullptr)) << os << " " << arch;
+            expect(eq(std::string(d->use), std::string("{arch}-openkal")));
+            expect(tg::default_of(mcpp::toolchain::builtin::kDefaults, "target", os, arch, "linux") == nullptr);
+        }
+        expect(tg::default_of(mcpp::toolchain::builtin::kDefaults, "target", "openkal", arch, "openkal") == nullptr);
+    }
+}};
+
 UTest the_providers_an_openkal_host_is_offered{"HostSystem/TheProvidersAnOpenkalHostIsOffered", [] {
     // The providers of the ok-image rows are offered to an openkal host, and one whose data names another system is not.
     for (auto arch : {"x86_64", "aarch64"}) {

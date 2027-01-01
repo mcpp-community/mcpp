@@ -650,6 +650,62 @@ int main() {
         expect(e2e::contains(s::text(r), "`-fopenmp`, stated by words@0.1.0")) << "B: " << s::text(r);
     };
 
+    "1234 the default target follows the environment"_test[s::elf][s::llvm][s::gcc] = [] {
+        // SPEC-013 §4.3: where the environment takes packages from openkal first, a build that states no target is for
+        // openkal. A a project's declaration makes it, and the report says why; B without the declaration the build
+        // is this machine's again, not the recorded one replayed; C so is one with --target or [build] target for this
+        // machine; D the declaration of the environment in XLINGS_HOME decides as the project's does; E a stated
+        // gcc, which builds no ok image, keeps this machine's target.
+        auto app = s::project::scaffold("app");
+        // The `Target` line says what the build is for; another line may name the configuration before it.
+        const auto is_for = [](const e2e::outcome& r, const std::string& triple) {
+            return s::has_line(s::text(r), "^ *Target +" + triple + "( |;|$)");
+        };
+        const auto manifest = app.read("mcpp.toml");
+        const fs::path home = s::case_dir() / "xlings-home";
+        fs::create_directories(home);
+        const s::options here{.env = {{"XLINGS_HOME", home.string()}, {"XLINGS_ACTIVE_SUBOS", std::nullopt}}};
+        const std::string order = "[subos]\nplatforms = [\"openkal\", \"host\"]\n";
+        const std::string why = "the environment's order: openkal";
+        app.write("xlings.toml", order);
+        auto r = app.mcpp({"build"}, here);
+        expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r);
+        std::smatch m;
+        const auto said = s::text(r);
+        expect(fatal(std::regex_search(said, m, std::regex(R"((x86_64|aarch64)-openkal)")))) << "A: " << said;
+        const std::string arch = m[1].str(), native = arch + "-linux-gnu";
+        expect(e2e::contains(said, why + ", linux")) << "A: the report does not say why: " << said;
+
+        app.remove("xlings.toml");
+        r = app.mcpp({"build"}, here);
+        expect(fatal(e2e::succeeded(r))) << "B: " << s::text(r);
+        expect(is_for(r, native)) << "B: " << s::text(r);
+
+        app.write("xlings.toml", order);
+        r = app.mcpp({"build"}, here);
+        expect(is_for(r, arch + "-openkal")) << "B: the declaration came back: " << s::text(r);
+        r = app.mcpp({"build", "--target", native}, here);
+        expect(fatal(e2e::succeeded(r))) << "C: " << s::text(r);
+        expect(is_for(r, native)) << "C: --target did not decide: " << s::text(r);
+        app.write("mcpp.toml", manifest + "\n[build]\ntarget = \"" + native + "\"\n");
+        r = app.mcpp({"build"}, here);
+        expect(fatal(e2e::succeeded(r))) << "C: " << s::text(r);
+        expect(is_for(r, native)) << "C: the manifest did not decide: " << s::text(r);
+        app.write("mcpp.toml", manifest);
+
+        app.remove("xlings.toml");
+        fs::create_directories(home / "subos" / "current");
+        s::write_executable(home / "subos" / "current" / "xlings.toml", "[subos]\nplatforms = [\"openkal\"]\n");
+        r = app.mcpp({"build"}, here);
+        expect(fatal(e2e::succeeded(r))) << "D: " << s::text(r);
+        expect(e2e::contains(s::text(r), why) && is_for(r, arch + "-openkal")) << "D: " << s::text(r);
+
+        app.write("mcpp.toml", manifest + std::format("\n[toolchain]\ndefault = \"gcc@{}\"\n", s::gcc_version()));
+        r = app.mcpp({"build"}, here);
+        expect(fatal(e2e::succeeded(r))) << "E: " << s::text(r);
+        expect(is_for(r, native)) << "E: a stated gcc did not keep this machine's target: " << s::text(r);
+    };
+
     "1025 the default platform is one release"_test[s::llvm][s::python3] = [] {
         // A a project stating no platform builds x86_64-openkal over the engine's pin of
         // openkal-platform and locks it; B a lock recording another release does not decide,

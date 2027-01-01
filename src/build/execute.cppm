@@ -400,7 +400,13 @@ constexpr int kBuildCacheMaxEntries = 32;
 // global options change how a resolution is fetched (`--offline`), checked
 // (`--locked`) or executed (`--jobs`), not what it chooses, and are not
 // compared.
-std::string toolchain_request_identity() {
+// The directory whose declaration of platforms a build of `root` reads: the workspace's, where it is a member.
+std::filesystem::path declaring_project(const std::filesystem::path& root) {
+    auto workspace = mcpp::project::find_workspace_root(std::filesystem::absolute(root));
+    return workspace.empty() ? root : workspace;
+}
+
+std::string toolchain_request_identity(const std::filesystem::path& projectRoot) {
     std::string cli;
     if (auto e = mcpp::invocation::get("MCPP_TOOLCHAIN")) cli = *e;
     std::string machineDefault;
@@ -440,6 +446,9 @@ std::string toolchain_request_identity() {
     if (auto s = mcpp::invocation::get("MCPP_PLATFORM")) overrides += std::format("MCPP_PLATFORM={};", *s);
     if (auto s = mcpp::invocation::get("MCPP_HOST_PLATFORM"))
         overrides += std::format("MCPP_HOST_PLATFORM={};", *s);
+    // The order of platforms the environment declares, which chooses the default target (design 2027-01-01 §6.1).
+    for (auto const& s : mcpp::provider::environment_platforms(declaring_project(projectRoot)))
+        overrides += std::format("platform={};", s);
     // (The register's switches that shape the graph are not here: this record
     // is written by a build that succeeded, and a switch stated for a build
     // that failed left its graph under the record of the one before. The graph
@@ -2509,7 +2518,7 @@ export int run_build_plan(BuildContext& ctx, bool no_cache,
                           normalize_features(ctx.activeFeatureRequest),
                           // The toolchain request, so a later `--toolchain` or
                           // a changed machine default declines the fast path.
-                          toolchain_request_identity(),
+                          toolchain_request_identity(ctx.projectRoot),
                           // The xlings payloads it read, so a removed one
                           // declines the fast path (#716).
                           [&] {
@@ -3080,6 +3089,8 @@ struct FastPathIdentity {
     // `[build] target` — the project's DEFAULT cross target, and the reason
     // try_fast_run cannot assume the artifact runs here. See its use.
     std::string defaultTarget;
+    // The default target the environment makes where nothing states one, for the same reason.
+    std::string environmentTarget;
     // `[hooks]` with at least one command (#496). Third field down riding on
     // the same single manifest read, and the only one that can VETO the fast
     // path rather than describe it — see try_fast_build.
@@ -3121,6 +3132,9 @@ fast_path_identity(const std::filesystem::path& projectRoot,
     (void)mcpp::build::schedule::resolve_jobs(*m, unread, 1);
     (void)mcpp::build::schedule::resolve_memory_threshold(*m, "", unread);
     if (unreadable) return std::nullopt;
+    const auto order = mcpp::provider::environment_platforms(declaring_project(projectRoot));
+    const auto environmentTarget = order.empty() ? std::string{}
+        : mcpp::toolchain::triple::pins::environment_target(order.front());
     return FastPathIdentity{
         mcpp::build::resolve_profile_name(*m, profileOverride),
         std::string(mcpp::build::cache_mode_name(
@@ -3130,9 +3144,10 @@ fast_path_identity(const std::filesystem::path& projectRoot,
         mcpp::extension_table_for(m->buildConfig.moduleExtensions,
                                   m->buildConfig.deviceExtensions),
         m->buildConfig.target,
+        environmentTarget,
         m->hooks.active(),
         normalize_features(featuresRequested),
-        toolchain_request_identity(),
+        toolchain_request_identity(projectRoot),
         normalize_features([&] {
             std::string joined;
             for (auto const& f : m->testFeatures) joined += (joined.empty() ? "" : ",") + f;
@@ -3954,6 +3969,7 @@ std::optional<int> try_fast_run(const std::filesystem::path& projectRoot, std::s
     // the fast path is off whenever a default target is declared, and the full
     // prepare — which is what resolves the runner — takes over.
     if (!want->defaultTarget.empty()) return fast_path_declined("run", "the manifest names a default target");
+    if (!want->environmentTarget.empty()) return fast_path_declined("run", "the environment names a default target");
 
     auto entries = read_build_cache(projectRoot);
     const BuildCacheEntry* match = nullptr;
@@ -7771,7 +7787,7 @@ void write_test_plan(const TestBuild& tb, std::string_view targetOverride) {
                       tb.ninjaEnvKey.empty() ? "-" : tb.ninjaEnvKey, tb.ninjaEnvValue,
                       {}, "", "", ctx.profile, std::string(cache_mode_name(ctx.cacheMode)),
                       ctx.plan.runtimeBinding, ctx.depSourceRoots, false, ctx.runTierPending,
-                      normalize_features(ctx.activeFeatureRequest), toolchain_request_identity(),
+                      normalize_features(ctx.activeFeatureRequest), toolchain_request_identity(ctx.projectRoot),
                       [&] {
                           std::vector<std::string> v;
                           for (auto const& p : ctx.xlingsPayloads) v.push_back(p.generic_string());
@@ -7802,6 +7818,7 @@ fast_test_plan(const std::filesystem::path& projectRoot, std::string_view profil
     if (want->hooksActive) return declined("the project declares [hooks]");
     if (want->testFiles) return declined("the tests have run files ([test] files)");
     if (!want->defaultTarget.empty()) return declined("the project names a default target");
+    if (!want->environmentTarget.empty()) return declined("the environment names a default target");
     // A test plan names the package's `[test] features` beside the request.
     const auto testRequest = normalize_features(want->features + "," + want->testFeatures);
     auto entries = read_build_cache(projectRoot);

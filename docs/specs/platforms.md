@@ -230,6 +230,15 @@ mcpp **必须**给出警告(`manifest/platform-selector`),并指出按三元组�
 命令与原因。清单与脚本中作者写的命令(钩子、环境脚本)仍由 shell 解释。**已实现**:判断与命令形式以单元测试和
 e2e 1232(一次不经 shell 的完整构建)验证;尚无这样的系统可运行。
 
+**缺省目标跟随环境**(mcpp 2026.12.31.2 之后)。环境声明取包的平台顺序(xpkg §4.10):工程的 `xlings.toml`、
+`XLINGS_HOME`(缺省 `~/.xlings`)中 `XLINGS_ACTIVE_SUBOS` 所指环境、Luban 系统,就近者决定,这里无法启动的平台略去。
+顺序的第一个是某个缺省目标数据行的 `when` 时(引擎的 `[[default]] of = "target"`,现有一行:`openkal` 对应
+`<arch>-openkal`),未陈述目标的构建**必须**以它为目标:没有 `--target`、清单的 `[build] target`、配置的
+`default_target`,也没有决定目标的工具链。本机行、`[toolchain]` 或 `--toolchain` 陈述的工具链自带目标、或与该目标行的
+工具链不同族时决定目标,构建留在本机。`Target` 行**必须**说明来源(`the environment's order: openkal, linux`)。
+构建记录包含该顺序:声明改变即重新解析,`mcpp run` 与 `mcpp test` 不以记录重放这样的构建;该目标不写入机器配置。
+宿主工具与构建程序仍按宿主构建。**已实现**(单元测试 `HostSystem/TheDefaultTargetOfAnEnvironment`,e2e 1234)。
+
 ## 5. `cfg(platform = ...)`
 
 `cfg()` 谓词增加键 `platform`。它匹配所选平台的名字(平台包短名去掉结尾的 `-platform`,`openkal-platform`
@@ -788,5 +797,5 @@ openkal-platform 的 `targets` 因此不含 WebAssembly。Web 经 `wasm32-emscri
 | 1.21 | 2026-12-23 | mcpp 2026.12.24.1:§10 运行器的 `package` 与 `floor`:产物需要的运行器版本由平台的工具回答。 |
 | 1.22 | 2026-12-25 | mcpp 2026.12.26.1:§7.2 库包不写平台加入的层;§9.2 `driver = "lld"` 时依赖的链接陈述进入命令行,ELF 形式的 `soname` 在其他后缀的平台上给出警告,隐藏可见性的平台由目标文件生成导出表;§9.3 `{needed}` 含携带的共享镜像,打包时先剥离后封装;§10 `floor` 的回答以 `provides` 行陈述映像提供的接口;§14 有自己的块的平台不再读借用的块,漏写的键由 `mcpp xpkg parse` 指明。 |
 | 1.23 | 2026-12-27 | mcpp 2026.12.27.2:§9.3 剥离后封装的产物与分离出的调试文件保留构建所发布产物的 build-id(e2e `openkal/1203`、`openkal/1206`)。 |
-| 1.24 | 2027-01-01 | §1.1 `plugin_phases` 与 §12.1:平台插件运行的阶段;§9.3 封装步骤中的 `{tool:<role>}`(e2e 1226、1227);§4.2 宿主图的每一层用同一个平台,平台在构建程序的图中只是数据,C 库与运行时取预制形式(e2e 1228);§9.2 直接链接按名陈述的库必须有来源,C 库包含的名称由数据回应,否则链接前拒绝(e2e 1229、1200);§4.3 改为"按宿主约定得到",并写明自己启动映像的系统(`toolchain-model/tests/test_host_system.cpp`);§1.1、§4.3 工具发布的成品 `published`(e2e 1231);§4.3 自己启动映像的系统上构建命令不经 shell(e2e 1232);§9.2 直接链接中编译器驱动的词(e2e 1233)。 |
+| 1.24 | 2027-01-01 | §1.1 `plugin_phases` 与 §12.1:平台插件运行的阶段;§9.3 封装步骤中的 `{tool:<role>}`(e2e 1226、1227);§4.2 宿主图的每一层用同一个平台,平台在构建程序的图中只是数据,C 库与运行时取预制形式(e2e 1228);§9.2 直接链接按名陈述的库必须有来源,C 库包含的名称由数据回应,否则链接前拒绝(e2e 1229、1200);§4.3 改为"按宿主约定得到",并写明自己启动映像的系统(`toolchain-model/tests/test_host_system.cpp`);§1.1、§4.3 工具发布的成品 `published`(e2e 1231);§4.3 自己启动映像的系统上构建命令不经 shell(e2e 1232);§9.2 直接链接中编译器驱动的词(e2e 1233);§4.3 缺省目标跟随环境(e2e 1234)。 |
 | 1.19 | 2026-12-12 | mcpp 2026.12.12.1 之后的发布:§7.5 版本组成员的工具以版本组构建,版本组进入工具的存储键(e2e `a tool of a version group's member is built with the group`)。 |

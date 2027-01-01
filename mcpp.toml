@@ -71,9 +71,9 @@ mcpplibs.tinyhttps = "0.3.11"
 # packages (base's luban.*, xlings' modules) are its transitive dependencies. Two that mcpp uses
 # itself are named beside it, each at the commit that revision of xlings names: what a command shows
 # (its blocks, its help pages, the pictures of the status row), and base's reader of git repositories.
-xlings.libxlings = { git = "https://github.com/openxlings/xlings", rev = "6d02150462f5aaa103fe5a048310ace262b542c4" }
+xlings.libxlings = { git = "https://github.com/openxlings/xlings", rev = "b4a9c65c712843ac22849be991b47019b274cd49" }
 mcpplibs.cliui   = { git = "https://github.com/mcpplibs/cliui.git", rev = "90a2b7984e57970d1ea8983a269e141398a10503", features = ["cmdline"] }
-luban.git        = { git = "https://github.com/luban-os/base.git", rev = "977c21610f917129cabac6b417237a5f15403b07" }
+luban.git        = { git = "https://github.com/luban-os/base.git", rev = "089c794c89ef162b0ca01fa48f9e31a0a05e970a" }
 # The ninja that runs mcpp's build graphs, in its process (`import ninja;`, mcpp.build.graph_run).
 mcpplibs.ninja   = { git = "https://github.com/mcpp-community/ninja", rev = "5d5326f5e6a95d41341ad3f9cc8f38612ddd0498" }
 

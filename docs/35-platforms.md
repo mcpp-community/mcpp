@@ -174,6 +174,24 @@ quoting and started without a shell; one that holds a shell operator is reported
 as failed, naming it. Hooks and environment scripts of the project are still read
 by a shell. No such system is released yet.
 
+## The target follows the environment
+
+The environment states the order of platforms packages are taken from: a
+project's `xlings.toml`, the environment in `XLINGS_HOME` that
+`XLINGS_ACTIVE_SUBOS` names, or a Luban system (xpkg 4.10):
+
+```toml
+[subos]
+platforms = ["openkal", "host"]
+```
+
+Where openkal comes first, a build that states no target builds for
+`<arch>-openkal` (releases after 2026.12.31.2), and the `Target` line says why
+(`the environment's order: openkal, linux`). `--target`, `[build] target`, the
+configured default target and a stated toolchain that decides one -- one that
+names a target of its own, or that builds no ok image, such as GCC -- keep the
+target they name. Host tools and build programs are built for the host.
+
 ## The hosted arrangement
 
 A host triple that selects a platform takes only the platform's

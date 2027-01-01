@@ -75,6 +75,9 @@ ProviderInfo describe(const std::filesystem::path& binary);
 std::string unmet(const ProviderInfo& info);
 // The home the machine's xlings at `binary` uses for the person running mcpp, as it answers.
 std::optional<std::filesystem::path> home_answered(const std::filesystem::path& binary);
+// The order of platforms the person's environment takes packages from, `project` being the directory whose own
+// declaration is read first (design 2027-01-01 §6.1). Empty: none states one.
+std::vector<std::string> environment_platforms(const std::filesystem::path& project);
 // The provider's home of this process, as the configuration decided it (design 2026-12-18 D22):
 // what `home_store` and the payload lookups read.
 void use_home(const std::filesystem::path& home);
@@ -239,6 +242,10 @@ std::string unmet(const ProviderInfo& info) { return mcpp::provider::xlings::unm
 
 std::optional<std::filesystem::path> home_answered(const std::filesystem::path& binary) {
     return mcpp::provider::xlings::home_answered(binary);
+}
+
+std::vector<std::string> environment_platforms(const std::filesystem::path& project) {
+    return mcpp::provider::xlings::inprocess::environment_platforms(project);
 }
 
 void use_home(const std::filesystem::path& home) { mcpp::provider::xlings::paths::use_home(home); }

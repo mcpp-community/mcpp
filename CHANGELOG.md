@@ -14,6 +14,10 @@
 - An mcpp that is an image the system started answers `<arch>-openkal` as its host: the default toolchain of
   `openkal-*` hosts is data, a platform's tools are taken as published programs, and images of the machine's
   architecture are started without the platform's runner (SPEC-013 §4.3). No such system is released yet.
+- Where the environment takes packages from openkal first (a project's `xlings.toml`, the environment in
+  `XLINGS_HOME`, or a Luban system), a build that states no target is for `<arch>-openkal`, and the `Target` line says
+  why. `--target`, `[build] target`, the configured default target and a stated toolchain that decides one keep the
+  target they name (SPEC-013 §4.3).
 - A tool of a platform states its finished program, `published = "xim:<name>@<version>"`, beside the package it is
   built from. A host that starts images itself acquires that payload as it acquires one declared by `[xlings]` and
   takes the program from it; every other host builds the tool and does not read the key (SPEC-013 §4.3).

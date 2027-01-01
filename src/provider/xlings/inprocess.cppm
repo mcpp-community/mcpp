@@ -24,6 +24,11 @@ std::expected<void, std::string> create(const std::filesystem::path& home, std::
 // Opens the registry at `home` for this process (one per process: another is refused).
 std::expected<void, std::string> open(const std::filesystem::path& home);
 
+// THE ORDER OF PLATFORMS THE PERSON'S ENVIRONMENT TAKES PACKAGES FROM (design 2027-01-01 §4, §6.1), as libxlings
+// reads it: from the declarations of `project`, of the environment `XLINGS_ACTIVE_SUBOS` names in the home
+// `XLINGS_HOME` (else `~/.xlings` of the person), and of the system. No home is opened. Empty: none states one.
+std::vector<std::string> environment_platforms(const std::filesystem::path& project);
+
 // Whether the path holds a home the library opens.
 bool holds_home(const std::filesystem::path& home);
 
@@ -59,6 +64,7 @@ std::string mirror(const std::filesystem::path& home);
 
 module :private;
 
+import mcpp.invocation;
 import nlohmann.json;
 import libxlings;
 
@@ -319,6 +325,18 @@ CallResult files_for_(const Location& at, const libxlings::Scope& s, const json&
 }
 
 }  // namespace
+
+std::vector<std::string> environment_platforms(const std::filesystem::path& project) {
+    const auto stated = [](std::string_view name) { return mcpp::invocation::get(std::string(name)).value_or(""); };
+    std::filesystem::path home = stated("XLINGS_HOME");
+    if (home.empty()) {
+        auto user = stated("USERPROFILE");                 // set where the person's home is not `HOME`
+        if (user.empty()) user = stated("HOME");
+        if (!user.empty()) home = std::filesystem::path(user) / ".xlings";
+    }
+    return libxlings::environment::declared_platforms(
+        {.home = home, .active = stated("XLINGS_ACTIVE_SUBOS"), .project = project});
+}
 
 bool holds_home(const std::filesystem::path& home) {
     std::error_code ec;

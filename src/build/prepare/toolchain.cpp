@@ -569,6 +569,40 @@ static std::expected<void, std::string> step1_define_early_toolchain_closures(Pr
 
 // The closures that answer "is MSVC usable here" and "what would a native
 // build pick", and the Windows first run that seeds the GNU target from them.
+// A TOOLCHAIN STATED FOR THIS MACHINE DECIDES THE TARGET where it names one of its own, or is of another family than
+// the one the environment's target is built with: the build then stays this machine's, as it was.
+static bool step1_stated_toolchain_decides(const PrepareState& state, const std::string& target) {
+    const auto* machine = find_target_entry(*state.m, mcpp::toolchain::triple::host_triple());
+    std::optional<std::string> stated;
+    if (machine && !machine->toolchain.empty()) stated = machine->toolchain;
+    else if (tc_origin_is_user_explicit(state.tcOrigin)) stated = state.tcSpec;
+    if (!stated) return false;
+    const auto spec = mcpp::toolchain::parse_toolchain_spec(*stated);
+    if (!spec || !spec->is_host_target()) return true;
+    const auto parsed = mcpp::toolchain::triple::parse(target);
+    const auto* known = parsed ? mcpp::toolchain::triple::find_known_target(*parsed) : nullptr;
+    if (!known || known->pin.empty()) return spec->family != mcpp::toolchain::Family::Llvm;
+    const auto pin = mcpp::toolchain::parse_toolchain_spec(std::string(known->pin));
+    return !pin || spec->family != pin->family;
+}
+
+// THE DEFAULT TARGET THE ENVIRONMENT MAKES (design 2027-01-01 §6.1), asked where the build states none: not by
+// `--target`, the manifest, the machine's configuration or a toolchain that decides one. A host tool is this
+// machine's.
+static void step1_environment_target(PrepareState& state) {
+    if (!state.overrides.target_triple.empty() || state.overrides.host_target || !state.m->buildConfig.target.empty())
+        return;
+    if (auto cfg = state.get_cfg(true); cfg && !(*cfg)->defaultTarget.empty()) return;
+    const auto order = mcpp::provider::environment_platforms(
+        state.runtimeWorkspaceRoot.empty() ? *state.root : state.runtimeWorkspaceRoot);
+    if (order.empty()) return;
+    auto target = mcpp::toolchain::triple::pins::environment_target(order.front());
+    if (target.empty() || step1_stated_toolchain_decides(state, target)) return;
+    state.environmentTarget = std::move(target);
+    for (auto const& platform : order)
+        state.environmentOrder += (state.environmentOrder.empty() ? "" : ", ") + platform;
+}
+
 static void step1_define_host_default_closures(PrepareState& state) {
     // ─── Windows first run without Visual Studio ────────────────────────
     // The host triple on Windows is MSVC-ABI, so the historical default
@@ -613,9 +647,10 @@ static void step1_define_host_default_closures(PrepareState& state) {
             mcpp::toolchain::triple::pins::host_default_toolchain(msvcUsable));
     };
 
+    step1_environment_target(state);
     state.windowsGnuFirstRun = false;
     if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
-        if (!state.tcSpec.has_value() && state.overrides.target_triple.empty()
+        if (!state.tcSpec.has_value() && state.overrides.target_triple.empty() && state.environmentTarget.empty()
             && state.m->buildConfig.target.empty()
             && !state.msvc_usable_either_origin()) {
             auto cfgW = state.get_cfg(true);
@@ -1437,6 +1472,8 @@ static std::expected<void, std::string> step1_target_and_static_overrides(Prepar
             targetFromGlobalDefault = true;
         }
     }
+    // Nothing states a target: the environment's (`step1_environment_target`), over this machine's own.
+    if (state.overrides.target_triple.empty()) state.overrides.target_triple = state.environmentTarget;
     // Normalize the triple (alias spellings → canonical), validate against
     // the known-target vocabulary, then apply the manifest [target.<triple>]
     // override and the vocabulary-table convention (pin + default linkage).
