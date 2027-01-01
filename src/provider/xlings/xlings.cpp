@@ -478,6 +478,16 @@ xpkg_payload(const Env& env, const XpkgRef& ref) {
     return std::nullopt;
 }
 
+std::optional<std::string>
+pick_release(std::string_view entry, const std::vector<std::string>& installed, std::string_view request) {
+    if (std::ranges::find(installed, request) != installed.end()) return std::string(request);
+    std::vector<std::string> own;
+    std::ranges::copy_if(installed, std::back_inserter(own),
+                         [&](const std::string& version) { return inprocess::own_release(entry, version); });
+    if (auto pick = mcpp::xpkg_version::select_installed(own, request)) return pick;
+    return mcpp::xpkg_version::select_installed(installed, request);
+}
+
 std::optional<std::filesystem::path>
 xpkg_payload_at(const std::filesystem::path& xpkgsBase, const XpkgRef& ref) {
     if (ref.name.empty()) return std::nullopt;
@@ -487,7 +497,7 @@ xpkg_payload_at(const std::filesystem::path& xpkgsBase, const XpkgRef& ref) {
     std::vector<std::string> installed;
     for (auto const& e : std::filesystem::directory_iterator(root, ec))
         if (e.is_directory(ec)) installed.push_back(e.path().filename().string());
-    auto pick = mcpp::xpkg_version::select_installed(installed, ref.version);
+    auto pick = pick_release(root.filename().string(), installed, ref.version);
     if (!pick) return std::nullopt;
     return root / *pick;
 }

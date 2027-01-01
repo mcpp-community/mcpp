@@ -131,6 +131,12 @@ namespace paths {
     std::optional<std::filesystem::path>
     xpkg_payload(const Env& env, const XpkgRef& ref);
 
+    // Which of the version directories `installed` of the store entry `entry` a request takes: the one it names,
+    // else among the machine's own releases, else among all. The grammar reads `1.0.0` and another platform's
+    // `1.0.0+openkal` as one version, which left the choice to the order of the directory.
+    std::optional<std::string>
+    pick_release(std::string_view entry, const std::vector<std::string>& installed, std::string_view request);
+
     // The grammar half of that resolution against an explicit xpkgs base,
     // without the record. Exists so the rule is testable without a home.
     std::optional<std::filesystem::path>

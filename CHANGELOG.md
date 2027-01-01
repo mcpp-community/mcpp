@@ -53,6 +53,13 @@
   the runner as `deps.runner`; `linux`, `macosx` and `windows` inherit it and keep the dependency for hosts before
   xlings 2027.1.2.1. A self-contained tree and every other package are described as before (SPEC-014 §8).
 
+### Fixed
+
+- Where a store held a version's release for the machine and another platform's (`1.0.0` and
+  `1.0.0+openkal`), `mcpp::xpkg_dir` answered whichever the directory listed first; it answers the machine's
+  own.
+
+
 ## [2026.12.31.2] - 2027-01-01
 
 ### Fixed

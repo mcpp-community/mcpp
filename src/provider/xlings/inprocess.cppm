@@ -29,6 +29,10 @@ std::expected<void, std::string> open(const std::filesystem::path& home);
 // `XLINGS_HOME` (else `~/.xlings` of the person), and of the system. No home is opened. Empty: none states one.
 std::vector<std::string> environment_platforms(const std::filesystem::path& project);
 
+// Whether the version directory `version` of the store entry `entry` (`<ns>-x-<name>`) holds this machine's own
+// release and not one of another platform (`<version>+<platform>`), as libxlings reads the path.
+bool own_release(std::string_view entry, std::string_view version);
+
 // Whether the path holds a home the library opens.
 bool holds_home(const std::filesystem::path& home);
 
@@ -234,6 +238,9 @@ const std::map<std::string, Operation, std::less<>>& operations_() {
         {"payload_status", [](const libxlings::Scope& s, const json& a, Bridge& b) {
              return b.finish(libxlings::resolve::payloads(s, refs_(a), b.call()));
          }},
+        {"list_packages", [](const libxlings::Scope& s, const json& a, Bridge& b) {
+             return b.finish(libxlings::installed::list(s, a.value("filter", std::string{}), b.call()));
+         }},
         {"update_packages", [](const libxlings::Scope& s, const json&, Bridge& b) {
              return refreshed_(b, libxlings::index::sync(s, b.call()));
          }},
@@ -336,6 +343,11 @@ std::vector<std::string> environment_platforms(const std::filesystem::path& proj
     }
     return libxlings::environment::declared_platforms(
         {.home = home, .active = stated("XLINGS_ACTIVE_SUBOS"), .project = project});
+}
+
+bool own_release(std::string_view entry, std::string_view version) {
+    const auto ref = libxlings::layout::payload_of(std::format("xpkgs/{}/{}", entry, version));
+    return !ref || ref->platform.empty();
 }
 
 bool holds_home(const std::filesystem::path& home) {

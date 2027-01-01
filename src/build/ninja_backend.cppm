@@ -422,8 +422,6 @@ std::filesystem::path mcpp_exe_path() {
 
 namespace {
 
-// Whether this machine starts the graph's commands with no shell between (SPEC-013 §4.3): the rules then use the
-// forms that need none, which are the ones Windows takes.
 // The starter of a program's image (`BuildPlan::startersBeside`): the image's name without its suffix, beside it.
 std::optional<std::filesystem::path> starter_of(const BuildPlan& plan, const LinkUnit& lu) {
     if (!plan.startersBeside || lu.kind != LinkUnit::Binary || !lu.output.has_extension()) return std::nullopt;
@@ -444,6 +442,8 @@ std::string starter_text(const BuildPlan& plan, const LinkUnit& lu) {
     return mcpp::pack::distribution::posix_launcher(launch);
 }
 
+// Whether this machine starts the graph's commands with no shell between (SPEC-013 §4.3): the rules then use the
+// forms that need none, which are the ones Windows takes.
 bool no_shell() {
     return mcpplibs::os::host() == mcpplibs::os::platform::windows || mcpp::run::starts_without_a_shell();
 }

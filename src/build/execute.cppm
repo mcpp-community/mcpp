@@ -382,6 +382,12 @@ constexpr std::string_view kBuildCacheFile = "target/.build_cache";
 // and a cross target.
 constexpr int kBuildCacheMaxEntries = 32;
 
+// The directory whose declaration of platforms a build of `root` reads: the workspace's, where it is a member.
+std::filesystem::path declaring_project(const std::filesystem::path& root) {
+    auto workspace = mcpp::project::find_workspace_root(std::filesystem::absolute(root));
+    return workspace.empty() ? root : workspace;
+}
+
 // P3: one entry per (target, fingerprint) pair.
 // THE INPUTS THAT CHOOSE A TOOLCHAIN AND ARE NOT IN THE MANIFEST.
 //
@@ -400,12 +406,6 @@ constexpr int kBuildCacheMaxEntries = 32;
 // global options change how a resolution is fetched (`--offline`), checked
 // (`--locked`) or executed (`--jobs`), not what it chooses, and are not
 // compared.
-// The directory whose declaration of platforms a build of `root` reads: the workspace's, where it is a member.
-std::filesystem::path declaring_project(const std::filesystem::path& root) {
-    auto workspace = mcpp::project::find_workspace_root(std::filesystem::absolute(root));
-    return workspace.empty() ? root : workspace;
-}
-
 std::string toolchain_request_identity(const std::filesystem::path& projectRoot) {
     std::string cli;
     if (auto e = mcpp::invocation::get("MCPP_TOOLCHAIN")) cli = *e;
