@@ -35,6 +35,9 @@ std::vector<std::filesystem::path> searched_directories(const std::filesystem::p
 bool library_at_hand(const BuildPlan& plan, std::span<const std::filesystem::path> dirs, const std::string& name);
 // Whether an entry of `[runtime] libraries` is a word or a file, and not a name for `-l` to find.
 bool names_its_file(const std::string& library);
+// A word of `words` that is a compiler driver's and that the linker has none for, or empty: a link the linker is
+// started for itself (`[platform.link] driver = "lld"`) has no driver to read it.
+std::string driver_only_word(const std::vector<std::string>& words);
 
 struct CompileFlags {
     std::string cxx;                  // full cxxflags string
@@ -505,11 +508,15 @@ bool is_loader_relative_search_path(std::string_view entry) {
 }
 
 // The words of `words` as the linker takes them: what follows `-Wl,` split at
-// its commas, and `-Xlinker` dropped from before its word.
+// its commas, `-Xlinker` dropped from before its word, and a driver's word that
+// asks for what the linker has a word for written as that word.
 std::vector<std::string> linker_words_of(const std::vector<std::string>& words) {
     std::vector<std::string> out;
     for (auto const& word : words) {
         if (word == "-Xlinker") continue;
+        // `-pthread` asks for the C library's threads, which the data that answers `-lpthread` answers.
+        if (word == "-pthread") { out.emplace_back("-lpthread"); continue; }
+        if (word == "-rdynamic") { out.emplace_back("--export-dynamic"); continue; }
         if (!word.starts_with("-Wl,")) {
             out.push_back(word);
             continue;
@@ -518,6 +525,23 @@ std::vector<std::string> linker_words_of(const std::vector<std::string>& words) 
             out.emplace_back(std::string_view(part));
     }
     return out;
+}
+
+std::string driver_only_word(const std::vector<std::string>& words) {
+    // By name, as `ld.lld` refuses them or reads them as another word: its own `-f...` and `-m <emulation>` stay.
+    constexpr std::string_view kWhole[] = { "-m32", "-m64", "-mx32", "-mwindows", "-mconsole", "-municode", "-mthreads",
+        "-static-pie", "-nodefaultlibs", "-nostartfiles", "-nostdlib++", "-nostdinc", "-pipe", "-Wall", "-Wextra",
+        "-Werror", "-target", "-framework" };
+    constexpr std::string_view kBegun[] = { "-fopenmp", "-fopenacc", "-fsanitize", "-fno-", "-flto", "-fPIC", "-fpic",
+        "-fPIE", "-fpie", "-fuse-ld=", "-fprofile", "-fcoverage", "-fstack-", "-fvisibility", "-ffunction-sections",
+        "-fdata-sections", "-fexceptions", "-march=", "-mcpu=", "-mtune=", "-mabi=", "-mfpu=", "-mfloat-abi=",
+        "-msse", "-mavx", "-std=", "-stdlib=", "--stdlib=", "-rtlib=", "--rtlib=", "-unwindlib=", "--unwindlib=",
+        "--target=", "-static-lib", "-shared-lib", "-Wa,", "-Wp," };
+    for (auto const& word : linker_words_of(words))
+        if (std::ranges::contains(kWhole, std::string_view(word))
+            || std::ranges::any_of(kBegun, [&](std::string_view b) { return word.starts_with(b); }))
+            return word;
+    return {};
 }
 
 // Whether an entry of `[runtime] libraries` is a word or a file, and not a name for `-l` to find.

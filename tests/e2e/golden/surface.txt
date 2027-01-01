@@ -409,6 +409,7 @@ reason define-unknown
 reason define-value
 reason dependency-key-identity
 reason device-source-unconsumed
+reason driver-word-in-link
 reason emit-inside-a-package
 reason environment-declaration
 reason exclusive-capability

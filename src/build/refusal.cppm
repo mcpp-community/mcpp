@@ -214,6 +214,9 @@ enum class Code {
     // A library stated by name that a link without a system's libraries has no
     // source of.
     LibraryNotAtHand,
+    // A compiler driver's word in the link statement of a link the linker is
+    // started for itself, which has no word for it.
+    DriverWordInLink,
     // The package selected as the platform has no `[platform]` section.
     PlatformNotAPlatform,
     // The platform does not serve the target: the triple is not among its
@@ -385,6 +388,7 @@ constexpr std::string_view name(Code c) {
         case Code::LtoExportDiscovery:   return "lto-export-discovery";
         case Code::PlatformToolAbsent:   return "platform-tool-absent";
         case Code::LibraryNotAtHand:     return "library-not-at-hand";
+        case Code::DriverWordInLink:     return "driver-word-in-link";
         case Code::PlatformNotAPlatform: return "platform-not-a-platform";
         case Code::PlatformTargetUnserved:
                                          return "platform-target-unserved";

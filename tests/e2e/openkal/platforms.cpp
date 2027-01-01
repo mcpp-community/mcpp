@@ -630,6 +630,26 @@ int main() {
                      && e2e::contains(s::text(r), "v0.1.0: its version group names fam 1.1.0, and proj requests '=1.0.0'"))) << "C: the refusal does not name each release and its request: " << s::text(r);
     };
 
+    "1233 a driver's word in a direct link"_test[s::llvm][s::python3] = [] {
+        // SPEC-013 §9.2: a link ld.lld is started for reads no driver. A -pthread, -rdynamic and -Wl, of a
+        // dependency are written as the linker's words and the image links; B a word the linker has none for
+        // refuses the build before the link, naming the package.
+        auto app = s::project::scaffold("app");
+        const auto words = [&](std::string_view ldflags) {
+            app.write("pkg/mcpp.toml", std::format("[package]\nname = \"words\"\nversion = \"0.1.0\"\n"
+                                                   "[build]\nldflags = [{}]\n[targets.words]\nkind = \"lib\"\n", ldflags));
+        };
+        app.write("pkg/src/words.cppm", "export module words;\n");
+        words("\"-pthread\", \"-rdynamic\", \"-lm\", \"-Wl,--gc-sections\"");
+        app.write("mcpp.toml", app.read("mcpp.toml") + "\n[dependencies]\nwords = { path = \"pkg\" }\n");
+        auto r = app.mcpp({"build", "--target", "x86_64-openkal"});
+        expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r);
+        words("\"-fopenmp\"");
+        r = app.mcpp({"build", "--target", "x86_64-openkal"});
+        expect(fatal(!e2e::succeeded(r))) << "B: a driver's word was not refused: " << s::text(r);
+        expect(e2e::contains(s::text(r), "`-fopenmp`, stated by words@0.1.0")) << "B: " << s::text(r);
+    };
+
     "1025 the default platform is one release"_test[s::llvm][s::python3] = [] {
         // A a project stating no platform builds x86_64-openkal over the engine's pin of
         // openkal-platform and locks it; B a lock recording another release does not decide,

@@ -400,6 +400,12 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   naming the package that stated it: depend on a package that provides it, or
   state it only where a system has it
   (`[target.'cfg(not(os = "openkal"))'.build]`).
+- **Words of a compiler driver in `ldflags`** (releases after 2026.12.31.2).
+  `ld.lld` is started for itself, so `-Wl,` is unwrapped, `-pthread` is written as
+  `-lpthread` (answered by the C library's names) and `-rdynamic` as
+  `--export-dynamic`. A driver's word the linker has none for (`-fopenmp`,
+  `-march=`, `-static-libgcc`) refuses the build before the link
+  (`driver-word-in-link`), naming the package that stated it.
 - **Images that packages carry** (2026.12.26.1+). A shared image that a
   dependency's link statement names, with the suffix of `shared`, is part of
   `{needed}`; with `driver = "lld"` it is also placed beside the programs.

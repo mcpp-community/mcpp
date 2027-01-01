@@ -66,6 +66,35 @@ std::string statement_of(const PrepareState& state, const BuildPlan& plan, const
     return std::format("{}, stated by {}@{}", word, root.name, root.version);
 }
 
+// A word of `words` that is a compiler driver's, in a link the linker is started for: refused, naming who states it.
+std::expected<void, std::string>
+check_driver_words(const PrepareState& state, const BuildPlan& plan, const std::vector<std::string>& words) {
+    auto word = driver_only_word(words);
+    if (word.empty()) return {};
+    std::string who;
+    for (std::size_t i = 1; i < state.packages.size() && who.empty(); ++i) {
+        if (!state.compilesHere(i)) continue;
+        auto const& m = state.packages[i].manifest;
+        if (auto own = driver_only_word(mcpp::manifest::flag_words(m.buildConfig.ldflags)); !own.empty()) {
+            word = std::move(own);
+            who = std::format("{}@{}", m.package.name, m.package.version);
+        }
+    }
+    if (who.empty()) {
+        const bool platforms = !driver_only_word(plan.platform.fields.link.flags.value).empty()
+                            || !driver_only_word(plan.platform.flags.ldflags).empty();
+        who = platforms ? std::format("the platform {}", plan.platform.display())
+                        : std::format("{}@{}", plan.manifest.package.name, plan.manifest.package.version);
+    }
+    const auto t = target_of(state);
+    refusal::record(refusal::Code::DriverWordInLink);
+    return std::unexpected(std::format(
+        "`{}`, stated by {}, is a word for a compiler driver, and the link of {} is started without one: the linker "
+        "has no word for it.\n"
+        "       State it only where a driver links, under [target.'cfg(not(os = \"{}\"))'.build].",
+        word, who, t.str(), t.os));
+}
+
 } // namespace
 
 std::expected<void, std::string>
@@ -75,6 +104,8 @@ check_named_libraries(PrepareState& state, BuildContext& ctx, bool linksSomethin
     auto words = mcpp::manifest::flag_words(plan.manifest.buildConfig.ldflags);
     words.append_range(plan.platform.fields.link.flags.value);
     words.append_range(plan.platform.flags.ldflags);
+    if (linksSomething)
+        if (auto r = check_driver_words(state, plan, words); !r) return r;
     auto names = named_libraries(words);
     names.append_range(plan.linkIntent.libraries);
     auto dirs = plan.linkIntent.linkLibraryDirs;

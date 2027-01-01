@@ -20,6 +20,10 @@
 - On a host that starts images itself, the command lines mcpp composes for a build (the graph's rules, the std module,
   the link probe) are split into words and started without a shell; a line that holds a shell operator fails naming it
   (SPEC-013 §4.3).
+- Under a platform that links with `ld.lld`, `-pthread` in a package's `ldflags` asks for the C library's threads
+  (`-lpthread`) and `-rdynamic` is `--export-dynamic`; a compiler driver's word the linker has none for refuses the
+  build before it links, naming the package (`driver-word-in-link`). Before, `ld.lld` reported an unknown argument
+  and did not say who stated it (SPEC-013 §9.2).
 - `mcpp::tool_command(pkg, tool)` in the build-program interface answers the words that start a dependency's tool
   (protocol 25), and a build program that runs as an image and branches on a system macro in its own source is warned
   (`build-program/system-macro`) (SPEC-007 R6.8 to R6.11).

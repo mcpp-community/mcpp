@@ -309,6 +309,9 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   构建持有的某个目录中的文件、本次构建的动作产生的文件，或依赖图中某个包的库目标。否则构建在链接之前被拒绝
   （`library-not-at-hand`），并指名陈述它的包：依赖提供它的包，或只在有它的系统上陈述它
   （`[target.'cfg(not(os = "openkal"))'.build]`）。
+- **`ldflags` 中编译器驱动的词**（2026.12.31.2 之后的发布）。`ld.lld` 由平台直接调用，因此 `-Wl,` 展开，`-pthread` 写作
+  `-lpthread`（按 C 库包含的名称回应），`-rdynamic` 写作 `--export-dynamic`。链接器没有对应写法的驱动词（`-fopenmp`、
+  `-march=`、`-static-libgcc`）使构建在链接之前被拒绝（`driver-word-in-link`），并指名陈述它的包。
 - **依赖包携带的映像**（2026.12.26.1+）。依赖的链接陈述所指名、后缀为 `shared` 的共享映像属于 `{needed}`；
   `driver = "lld"` 时它同时放置在程序旁。
 - **`-fvisibility=hidden` 下的导出**（2026.12.26.1+）。ELF 共享库的导出表由其包的目标文件生成：库以缺省可见性标注的
