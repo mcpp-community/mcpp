@@ -351,14 +351,18 @@ asm(".section .text.entry,\"ax\",@progbits\n"
         // SPEC-013 §4.2 v1.24 (design 2027-01-01 §7.3, V5). Under a host platform that states its C library and C++
         // run-time in a prebuilt form, the build programs of a build program's graph are images too (B1), the platform
         // package's program is not run in that graph (B2), and neither the C library nor the run-time is built from
-        // sources (B3): every record of every level names a runner.
+        // sources (B3): every record of every level names a runner. The level below the first is the build program of a
+        // package the project's build program imports.
         needs_image_row();
-        s::project app({{"mcpp.toml", "[package]\nname    = \"levels\"\nversion = \"0.1.0\"\n\n[host]\nplatform = \"openkal-platform@0.34.10\"\n\n[target.'cfg(os = \"openkal\")']\nplatform = \"openkal-platform@0.34.10\"\n"},
-                        {"build.mcpp", "import mcpp;\nint main() { mcpp::define(\"BUILT_BY_AN_IMAGE=1\"); }\n"},
-                        {"src/main.cpp", "#include <cstdio>\nint main() { std::printf(\"levels: %d\\n\", BUILT_BY_AN_IMAGE); return 0; }\n"}});
+        s::project app({{"mcpp.toml", "[package]\nname    = \"levels\"\nversion = \"0.1.0\"\n\n[host]\nplatform = \"openkal-platform@0.34.10\"\n\n[target.'cfg(os = \"openkal\")']\nplatform = \"openkal-platform@0.34.10\"\n\n[build-dependencies]\nhelper = { path = \"helper\" }\n"},
+                        {"helper/mcpp.toml", "[package]\nname = \"helper\"\nversion = \"0.1.0\"\n\n[targets.helper]\nkind = \"lib\"\n"},
+                        {"helper/build.mcpp", "import mcpp;\nint main() { mcpp::define(\"BELOW_THE_FIRST=2\"); }\n"},
+                        {"helper/src/helper.cppm", "export module helper;\nexport namespace helper { int below() { return BELOW_THE_FIRST; } }\n"},
+                        {"build.mcpp", "import mcpp;\nimport std;\nimport helper;\nint main() { mcpp::define(std::format(\"LEVELS={}\", helper::below()).c_str()); }\n"},
+                        {"src/main.cpp", "#include <cstdio>\nint main() { std::printf(\"levels: %d\\n\", LEVELS); return 0; }\n"}});
         auto r = app.mcpp({"run", "--target", std::format("{}-openkal", host_arch)});
         expect(fatal(e2e::succeeded(r))) << "the project did not build or run: " << s::text(r);
-        expect(fatal(e2e::contains(s::text(r), "levels: 1"))) << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "levels: 2"))) << s::text(r);
 
         const auto records = s::glob(app.at("target"), ".build-mcpp/host/*/programs.json");
         std::size_t nested = 0;
