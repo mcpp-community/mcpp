@@ -590,12 +590,13 @@ static bool step1_stated_toolchain_decides(const PrepareState& state, const std:
 // `--target`, the manifest, the machine's configuration or a toolchain that decides one. A host tool is this
 // machine's.
 static void step1_environment_target(PrepareState& state) {
-    if (!state.overrides.target_triple.empty() || state.overrides.host_target || !state.m->buildConfig.target.empty())
-        return;
-    if (auto cfg = state.get_cfg(true); cfg && !(*cfg)->defaultTarget.empty()) return;
+    if (state.overrides.host_target) return;
     const auto order = mcpp::provider::environment_platforms(
         state.runtimeWorkspaceRoot.empty() ? *state.root : state.runtimeWorkspaceRoot);
     if (order.empty()) return;
+    state.environmentFirst = order.front();
+    if (!state.overrides.target_triple.empty() || !state.m->buildConfig.target.empty()) return;
+    if (auto cfg = state.get_cfg(true); cfg && !(*cfg)->defaultTarget.empty()) return;
     auto target = mcpp::toolchain::triple::pins::environment_target(order.front());
     if (target.empty() || step1_stated_toolchain_decides(state, target)) return;
     state.environmentTarget = std::move(target);

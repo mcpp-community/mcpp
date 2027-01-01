@@ -154,6 +154,15 @@ openkal 排在首位时，未陈述目标的构建以 `<arch>-openkal` 为目标
 （`the environment's order: openkal, linux`）。`--target`、`[build] target`、配置的缺省目标，以及决定目标的工具链
 （自带目标的，或像 GCC 那样不能构建 ok 映像的）仍按它们所指的目标构建。宿主工具与构建程序按宿主构建。
 
+### 映像旁的启动器
+
+构建目标为 `<arch>-openkal` 且环境把 openkal 排在首位时，产物目录中每个程序的映像（`hello.oke`）旁有一个以程序名
+命名的启动器（`hello`）：即 `mcpp pack` 写出的 POSIX 启动器，经 `PATH` 上找到的平台运行器启动映像，不含本次构建的
+任何路径（2026.12.31.2 之后的发布）。产物仍是映像。启动器列入产物记录，`mcpp clean` 删除它，构建不再生成它时它被
+移除；`mcpp run` 与 `mcpp test` 不使用它。自行启动映像的宿主不写启动器，Windows 上也不写：不生成 `.cmd`
+（SPEC-014 §4.2），而 Windows 启动器是需要另行构建的程序，那里由 `mcpp run` 启动映像。运行器以路径陈述时不写
+启动器，构建会说明。
+
 ## 宿主上的安排
 
 宿主三元组选用一个平台时,只适用平台的 `[platform.hosted]` 部分:它的工具链与它的层。对 openkal-platform 而言,

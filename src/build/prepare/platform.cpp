@@ -398,6 +398,29 @@ void warn_platform_selected_by_a_layer(const mcpp::manifest::Manifest& m) {
     }
 }
 
+// THE STARTER BESIDE AN IMAGE (design 2027-01-01 §6.4): where the environment's order begins with the platform the
+// build is for, its runner is how this system starts the program, and this system reads the launcher's language -- a
+// system that names itself to `uname`. One that starts images itself needs none. A starter is started from an
+// environment and holds no path of the build, so a runner whose program is stated as a path gets none.
+bool starts_through_starters(const PrepareState& state, const BuildPlan& plan) {
+    const auto host = mcpp::toolchain::triple::host_triple();
+    if (mcpp::toolchain::triple::starts_images_itself(host) || state.environmentFirst.empty()) return false;
+    auto const* system = mcpp::toolchain::target::find_system(host.os);
+    if (!system || system->uname.empty()) return false;
+    if (mcpp::toolchain::triple::pins::environment_target(state.environmentFirst) != target_of(state).str())
+        return false;
+    auto const& runner = plan.platform.fields.runner;
+    if (!runner.set || runner.cmd.empty()) return false;
+    if (fs::path(runner.cmd.front()).has_parent_path()) {
+        mcpp::diag::degraded("platform/starter",
+            std::format("no starter is written beside the images: the runner is stated as a path ({})",
+                        runner.cmd.front()),
+            "the images are started by `mcpp run`, or by that runner");
+        return false;
+    }
+    return true;
+}
+
 void define_early_platform(PrepareState& state) {
     const auto raw = state.overrides.target_triple;
     if (state.m) warn_platform_selected_by_a_layer(*state.m);
@@ -1939,6 +1962,7 @@ std::expected<void, std::string> step13_finish_platform(PrepareState& state, Bui
                 mcpp::ui::info("", std::format("{:<17} {}", label, value));
     }
     ctx.plan.platform = std::move(P);
+    ctx.plan.startersBeside = starts_through_starters(state, ctx.plan);
     if (auto r = check_named_libraries(state, ctx, linksSomething); !r) return r;
     // THE HOST GRAPH'S, when the build programs were built under it (§6.1).
     ctx.hostPlatform = state.hostPlatform;

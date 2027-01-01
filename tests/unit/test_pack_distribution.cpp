@@ -317,6 +317,35 @@ UTest a_posix_launcher_runs_through_a_link{"PackDistribution/APosixLauncherRunsT
                                       (fs::canonical(pkg) / "lib" / arch / "hello.oke").string())));
 }};
 
+// The launcher beside an image (SPEC-013 §4.3): the image is the one of its own directory, and no system of the
+// Windows family is handed to a program of another name.
+UTest a_launcher_beside_its_image_runs_it{"PackDistribution/ALauncherBesideItsImageRunsIt", [] {
+    d::Launch l;
+    l.name = "hello";
+    l.runner = { "fakerun", "{}" };
+    l.entry = { { "x86_64", "hello.oke" }, { "aarch64", "hello.oke" } };
+    l.beside = true;
+    const auto sh = d::posix_launcher(l);
+    expect(ne(sh.find("image=\"$top/$entry\""), std::string::npos)) << sh;
+    expect(ne(sh.find("cd -P -- \"$(dirname -- \"$self\")\""), std::string::npos)) << sh;
+    expect(eq(sh.find("MINGW"), std::string::npos)) << sh;
+    expect(eq(sh.find("$top/lib/"), std::string::npos)) << sh;
+    if (!fs::exists("/bin/sh")) skip("no /bin/sh");
+    Tmp t;
+    const auto dir = t.path / "my bin";
+    write(dir / "hello", sh);
+    write(dir / "hello.oke", "image");
+    write(t.path / "path/fakerun", "#!/bin/sh\nprintf '%s|' \"$@\"\n");
+    for (auto f : { dir / "hello", t.path / "path/fakerun" })
+        fs::permissions(f, fs::perms::owner_all, fs::perm_options::add);
+    const auto out = t.path / "out";
+    const auto rc = std::system(std::format("PATH='{}':\"$PATH\" '{}' c > '{}' 2>&1",
+                                            (t.path / "path").string(), (dir / "hello").string(), out.string()).c_str());
+    if (rc != 0 && slurp(out).contains("holds")) skip("no launcher row for this machine");
+    expect(eq(rc, 0)) << slurp(out);
+    expect(eq(slurp(out), std::format("{}|c|", (fs::canonical(dir) / "hello.oke").string())));
+}};
+
 // The Windows launcher states the runner's `argv0` words and tells them its
 // own argv[0] (mcpp#1090); without them it passes no name.
 UTest the_windows_launcher_passes_the_name_it_was_started_under{"PackDistribution/TheWindowsLauncherPassesTheNameItWasStartedUnder", [] {

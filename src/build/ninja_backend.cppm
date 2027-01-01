@@ -410,6 +410,8 @@ import mcpp.build.command_line;
 import mcpp.run;
 import mcpp.build.action_progress;
 import mcpp.libs.contents;
+import mcpp.libs.copy;
+import mcpp.pack.distribution;   // the launcher a starter beside an image is
 import mcpp.build.schedule.detach_codegen;
 
 namespace mcpp::build {
@@ -422,6 +424,26 @@ namespace {
 
 // Whether this machine starts the graph's commands with no shell between (SPEC-013 §4.3): the rules then use the
 // forms that need none, which are the ones Windows takes.
+// The starter of a program's image (`BuildPlan::startersBeside`): the image's name without its suffix, beside it.
+std::optional<std::filesystem::path> starter_of(const BuildPlan& plan, const LinkUnit& lu) {
+    if (!plan.startersBeside || lu.kind != LinkUnit::Binary || !lu.output.has_extension()) return std::nullopt;
+    return lu.output.parent_path() / lu.output.stem();
+}
+
+// What it holds: the launcher of a package (`mcpp.pack.distribution`) over the platform's runner, the image beside it.
+std::string starter_text(const BuildPlan& plan, const LinkUnit& lu) {
+    auto const& runner = plan.platform.fields.runner;
+    mcpp::pack::distribution::Launch launch;
+    launch.name   = lu.output.stem().string();
+    launch.runner = runner.cmd;
+    launch.argv0  = runner.argv0;
+    const auto target = mcpp::toolchain::triple::parse(plan.toolchain.targetTriple);
+    launch.entry[target ? target->arch : std::string(mcpp::toolchain::triple::host_triple().arch)] =
+        lu.output.filename().string();
+    launch.beside = true;
+    return mcpp::pack::distribution::posix_launcher(launch);
+}
+
 bool no_shell() {
     return mcpplibs::os::host() == mcpplibs::os::platform::windows || mcpp::run::starts_without_a_shell();
 }
@@ -4063,6 +4085,8 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // Each link unit's explicit inputs as its edge spells them, by its
     // build-dir-relative output: the object lists of design 2026-11-19 §8.2.
     std::map<std::string, std::vector<std::filesystem::path>> linkInsByOutput;
+    // The starters beside the images (`starter_of`), which the graph builds by default.
+    std::vector<std::filesystem::path> starters;
     // Link units
     for (auto& lu : plan.linkUnits) {
         attribute(lu.package);
@@ -4490,6 +4514,16 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                 escape_ninja_path(alias),
                 escape_ninja_path(lu.output)));
         }
+
+        // The starter beside the image: written with the graph, placed by it, a product of its own.
+        if (auto starter = starter_of(plan, lu)) {
+            const auto source = std::filesystem::path("starters") / *starter;
+            write_file(plan.outputDir / source, starter_text(plan, lu));
+            (void)mcpp::libs::copy::mark_executable(plan.outputDir / source);
+            append(std::format("build {} : stage_file {} | {}\n", escape_ninja_path(*starter),
+                               escape_ninja_path(source), escape_ninja_path(lu.output)));
+            starters.push_back(*starter);
+        }
     }
     append("\n");
 
@@ -4808,6 +4842,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         for (auto const& d : placedFiles) {
             defaults += " " + escape_ninja_path(d.dest);
         }
+        for (auto const& starter : starters) defaults += " " + escape_ninja_path(starter);
         defaults += actionDefaults;
         append("default" + defaults + "\n");
     }

@@ -2,7 +2,7 @@
 // the default platform release, a target a platform defines, the platform skeleton, and a row a
 // platform defines taking nothing of the payload's host (formerly tests/e2e/952, 1020, 1021,
 // 1025, 1040, 1049, 1057), a bare-metal row a platform defines compiled for its clang triple
-// (1157), the package index naming a row's platform (1106), and a platform's
+// (1157), the package index naming a row's platform (1106), the starter beside an image (1235), and a platform's
 // plugin resolving apart from the project's build program and a series skipping a release the
 // build cannot use (972), a seal step that takes a program of the toolchain by its role (1226)
 // and the phases a platform's program runs in (1227).
@@ -1387,6 +1387,70 @@ int main() {
         expect(fatal(failed(r))) << "C: a value that is no payload was taken\n" << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "must be an ecosystem payload"))) << "C: " << s::text(r);
     };
+    "1235 a starter beside the image starts it where the environment takes openkal first"_test[s::elf][s::llvm] = [] {
+        // SPEC-013 §4.3: where the environment's order begins with openkal and the host does not start images itself,
+        // each program's image has the POSIX launcher of `mcpp pack` beside it. A the starter is a product, may be
+        // executed, holds no path of the project and starts the image by `okrun` on PATH, also through a link; B a
+        // build that states the image's target has it too; C without the declaration none is made, and the one
+        // placed before goes; D a runner stated as a path gets none, and the build says so.
+        auto app = s::project::scaffold("app");
+        const fs::path home = s::case_dir() / "xlings-home", bin = s::case_dir() / "path";
+        fs::create_directories(home);
+        fs::create_directories(bin);
+        const s::options here{.env = {{"XLINGS_HOME", home.string()}, {"XLINGS_ACTIVE_SUBOS", std::nullopt}}};
+        const std::string order = "[subos]\nplatforms = [\"openkal\", \"host\"]\n";
+        const std::string arch{host_arch}, target = arch + "-openkal";
+        app.write("xlings.toml", order);
+        // A
+        auto r = app.mcpp({"build"}, here);
+        expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r);
+        const auto placed = s::glob(app.at("target"), target + "/*/bin/app");
+        expect(fatal(placed.size() == 1)) << "A: no starter beside the image: " << s::text(r);
+        const auto starter = placed.front();
+        const auto image = starter.parent_path() / "app.oke";
+        expect(fatal(fs::is_regular_file(image))) << "A: no image: " << s::text(r);
+        expect(fatal((fs::status(starter).permissions() & fs::perms::owner_exec) != fs::perms::none)) << "A: not executable";
+        const auto words = s::read_file(starter);
+        expect(words.starts_with("#!/bin/sh\n")) << "A: " << words;
+        expect(s::lacks(words, app.dir().string())) << "A: a path of the project: " << words;
+        expect(s::lacks(words, ".build")) << "A: a path of the build: " << words;
+        const auto records = s::glob(app.at("target"), ".build/*/products.json");
+        expect(fatal(!records.empty())) << "A: no record of products";
+        // The record names what a product directory holds: `dirs.bin.made`.
+        expect(std::ranges::any_of(records, [](const fs::path& f) {
+            const auto made = s::json(s::read_file(f))["dirs"]["bin"]["made"];
+            return std::ranges::find(made, "app") != made.end();
+        })) << "A: the starter is no product";
+        s::write_executable(bin / "okrun", "#!/bin/sh\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done\n");
+        const auto link = s::case_dir() / "linked";
+        fs::create_symlink(starter, link);
+        auto ran = s::run(link, {"x y"}, s::case_dir(), {{"PATH", bin.string() + ":" + s::env("PATH").value_or("/usr/bin:/bin")}});
+        expect(fatal(e2e::succeeded(ran))) << "A: the starter: " << s::text(ran);
+        expect(e2e::contains(ran.out, "[--argv0=" + link.string() + "][" + fs::canonical(image).string() + "][x y]"))
+            << "A: " << ran.out;
+        // B
+        r = app.mcpp({"build", "--target", target}, here);
+        expect(fatal(e2e::succeeded(r))) << "B: " << s::text(r);
+        expect(fs::is_regular_file(starter)) << "B: the stated target has no starter: " << s::text(r);
+        // C
+        app.remove("xlings.toml");
+        r = app.mcpp({"build", "--target", target}, here);
+        expect(fatal(e2e::succeeded(r))) << "C: " << s::text(r);
+        expect(fs::is_regular_file(image)) << "C: no image: " << s::text(r);
+        expect(!fs::exists(starter)) << "C: a starter without the declaration: " << s::text(r);
+        // D
+        app.write("xlings.toml", order);
+        std::string upper = arch;
+        for (auto& c : upper) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        auto stated = here;
+        stated.env.emplace_back("MCPP_TARGET_" + upper + "_OPENKAL_RUNNER", "/usr/bin/env {}");
+        e2e::expect_diagnostic("no starter is written beside the images");
+        r = app.mcpp({"build"}, stated);
+        expect(fatal(e2e::succeeded(r))) << "D: " << s::text(r);
+        expect(!fs::exists(starter)) << "D: a starter holds a path: " << s::text(r);
+        expect(e2e::contains(s::text(r), "the runner is stated as a path (/usr/bin/env)")) << "D: " << s::text(r);
+    };
+
 }};
 
 }  // namespace

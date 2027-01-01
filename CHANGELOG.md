@@ -18,6 +18,10 @@
   `XLINGS_HOME`, or a Luban system), a build that states no target is for `<arch>-openkal`, and the `Target` line says
   why. `--target`, `[build] target`, the configured default target and a stated toolchain that decides one keep the
   target they name (SPEC-013 §4.3).
+- Where a build is for `<arch>-openkal`, the environment takes openkal first and the host does not start images itself,
+  each program's image has a starter beside it in the products' directory (`hello` beside `hello.oke`): the POSIX
+  launcher of `mcpp pack` over the platform's runner found on `PATH`, with no path of the build. Windows gets none, and
+  `mcpp run` starts the image there; a runner stated as a path gets none, and the build says so (SPEC-013 §4.3).
 - A tool of a platform states its finished program, `published = "xim:<name>@<version>"`, beside the package it is
   built from. A host that starts images itself acquires that payload as it acquires one declared by `[xlings]` and
   takes the program from it; every other host builds the tool and does not read the key (SPEC-013 §4.3).

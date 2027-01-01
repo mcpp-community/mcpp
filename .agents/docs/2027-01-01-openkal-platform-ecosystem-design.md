@@ -229,12 +229,12 @@ error: foo 没有能在这里启动的版本：它有 linux、macosx、windows
 help:  xlings install foo --platform linux   经 xim:okbc 翻译后运行
 
 $ xlings info llvm
-  available   23.1.6 (linux), 23.1.3 (linux, openkal)
+  available   23.1.6 (linux), 23.1.3
   platform    openkal   the first of openkal, linux, as declared here
 ```
 
 平台只在它不是本机的平台、或同一个包有多于一个平台时显示；没有安装过其他平台的包时输出不变。`list`、`info` 与 `--json` 给出平台，
-`info` 写出它由哪一项决定：命令、声明的顺序或缺省的顺序。
+`info` 写出它由哪一项决定：命令、声明的顺序或缺省的顺序；一个版本并非每个平台都有时，写出哪些平台有它。
 
 ### 5.7 索引
 
@@ -276,8 +276,9 @@ Linux 配方，其中 106 个写有 aarch64 的 musl 归档，而这些归档多
 ### 6.4 启动
 
 - 直接启动映像的系统上，`mcpp run`、`mcpp test` 与构建图中的引擎都直接启动映像，不经运行器。
-- 其他系统上，有效顺序以 openkal 开头时，产物目录在 `hello.oke` 旁有一个启动它的 `hello`（Windows 为 `hello.cmd`）。它与 `mcpp pack`
-  写出的启动器是同一实现，启动时从所在环境的 `runners` 取得装载器，不写入构建时的路径。映像保持为独立的文件，也是发布的内容。
+- 其他系统上，有效顺序以 openkal 开头时，产物目录在 `hello.oke` 旁有一个启动它的 `hello`。它与 `mcpp pack` 写出的启动器是同一实现，启动时从
+  所在环境取得装载器，不写入构建时的路径。映像保持为独立的文件，也是发布的内容。Windows 宿主上没有这个文件：那里的启动器是一个需要构建的
+  程序（SPEC-014 §4.2 不生成 `.cmd`），构建目录中以 `mcpp run` 启动。
 - 构建图的命令在 openkal 宿主上不经 shell 启动，与 Windows 上的规则相同。
 
 ### 6.5 打包
@@ -466,7 +467,7 @@ xlings#825 的第二阶段（移除旧的环境实现）在 luban 发布使用�
 | 新的 xlings，较早的索引 | 没有 `xpm.openkal`，行为不变 |
 | 新的 xlings，已有的家目录 | 记录没有平台，读作本机的；不搬动、不重新安装 |
 | 较早与新的 xlings 共用一个家目录，没有其他平台的包 | 文件的形式不变，两者照常使用 |
-| 同上，装有其他平台的包 | 较早的客户端把它读作版本 `23.1.3+openkal`，可以列出、切换与移除；内容不损坏 |
+| 同上，装有其他平台的包 | 较早的客户端把它读作版本 `23.1.3+openkal`，可以列出与切换；内容不损坏。本机的同一版本也在配方中时，它的 `remove` 指的是本机的那一份，提示中写出的版本即是将移除的版本 |
 | 较早的 xlings，写有 `platforms` 或 `platform` 的文件 | 停下并写出字段名，不忽略 |
 | 较早的 mcpp，新的 xlings 家目录 | 只使用本机版，位置不变 |
 | 新的 mcpp，没有声明的环境 | 目标、工具链与构建程序的形式不变 |

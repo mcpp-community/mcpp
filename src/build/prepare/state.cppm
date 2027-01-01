@@ -674,6 +674,8 @@ struct PrepareState {
     // was read from; empty where the build states a target or a toolchain that decides one, or none is declared.
     std::string environmentTarget;
     std::string environmentOrder;
+    // The platform that order begins with, whatever the build states; empty for a host tool and where none is declared.
+    std::string environmentFirst;
     mcpp::provider::runtime::RuntimeSelection runtimeSelection;
     std::filesystem::path workRoot;
     // The project whose `.mcpp/` the custom indices are registered in and their
@@ -2028,6 +2030,8 @@ void step13_platform_statement(PrepareState& state);
 // the build is refused before it links (SPEC-013 §9.2, link_names.cpp).
 std::expected<void, std::string>
 check_named_libraries(PrepareState& state, BuildContext& ctx, bool linksSomething);
+// Whether the programs of `plan` get a starter beside their image (SPEC-013 §4.3).
+bool starts_through_starters(const PrepareState& state, const BuildPlan& plan);
 // The platform's statement and the compile words it states for a unit of C++,
 // as they stand now (the std module's are asked for before step 13).
 mcpp::manifest::platform::Statement platform_statement(const PrepareState& state,

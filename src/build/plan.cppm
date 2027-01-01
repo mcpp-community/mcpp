@@ -790,6 +790,8 @@ struct BuildPlan {
     // of their own (the C library's, and the graph's library targets): a
     // direct link is given no word for one (SPEC-013 §9.2).
     std::set<std::string>                           answeredLibraries;
+    // Each program's image has a starter beside it (SPEC-013 §4.3): the launcher `mcpp pack` writes, as a product.
+    bool                                            startersBeside = false;
     // The complete run-time search closure of the artifacts this plan will
     // produce, in loader order and tagged with where each directory came from
     // (`mcpp.runtime.search`).

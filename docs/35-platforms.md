@@ -192,6 +192,20 @@ configured default target and a stated toolchain that decides one -- one that
 names a target of its own, or that builds no ok image, such as GCC -- keep the
 target they name. Host tools and build programs are built for the host.
 
+### The starter beside an image
+
+Where the build is for `<arch>-openkal` and the environment takes openkal first,
+the products' directory holds, beside each program's image (`hello.oke`), a
+starter named as the program (`hello`): the POSIX launcher `mcpp pack` writes,
+which starts the image through the platform's runner found on `PATH`, and holds
+no path of the build (releases after 2026.12.31.2). The image remains the
+product. The starter is listed among the products, so `mcpp clean` removes it,
+and it goes when a build no longer makes it; `mcpp run` and `mcpp test` do not
+use it. No starter is written on a host that starts images itself, nor on
+Windows: a `.cmd` is not generated (SPEC-014 §4.2), and the Windows launcher is
+a program that would have to be built, so `mcpp run` starts the image there. A
+runner stated as a path gets no starter, and the build says so.
+
 ## The hosted arrangement
 
 A host triple that selects a platform takes only the platform's
