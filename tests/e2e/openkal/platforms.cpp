@@ -320,7 +320,9 @@ int main() {
         // program's first (nothing is merged or replaced, and the lock has one version); C a
         // package only a build program uses is not bound; D the program asks twice, from two
         // of its libraries, and keeps the target's version (each request alone admits the
-        // index's newest, which a merge of the program's own ranges took).
+        // index's newest, which a merge of the program's own ranges took); E the build programs
+        // are built under the platform too (`[host]`), whose group then stands over the version
+        // the project's graph took for them: the two were refused as a package's own request.
         const auto tmp = s::case_dir();
         s::project(tmp / "plat", {{"mcpp.toml", "[package]\nname    = \"group-platform\"\nversion = \"0.1.0\"\n\n[platform]\ntargets = [\"x86_64-linux-gnu\", \"aarch64-linux-gnu\", \"aarch64-macos\", \"x86_64-macos\"]\n\n[platform.versions]\nfam = \"1.1.0\"\n"}});
         const auto library = [&](std::string_view name, std::string_view dependencies) {
@@ -348,8 +350,8 @@ int main() {
                                        {".mcpp/.xlings/data/xpkgs/acme.fam/1.2.0/src/fam.cppm", std::string(unit)},
                                        {"build.mcpp", "import std;\nimport mcpp;\nint main() { return 0; }\n"},
                                        {"src/main.cpp", "int main() { return 0; }\n"}});
-        const auto use = [&](std::string_view dependencies, std::string_view tools = "tool = { path = \"../tool\" }\n") {
-            proj.write("mcpp.toml", std::format("[package]\nname    = \"proj\"\nversion = \"0.1.0\"\n\n[indices]\nacme = {{ path = \"local-index\" }}\n\n[target.'cfg(any(linux, macos))']\nplatform = {{ path = \"../plat\" }}\n\n{}\n[build-dependencies]\n{}\n[targets.proj]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n", dependencies, tools));
+        const auto use = [&](std::string_view dependencies, std::string_view tools = "tool = { path = \"../tool\" }\n", std::string_view host = "") {
+            proj.write("mcpp.toml", std::format("[package]\nname    = \"proj\"\nversion = \"0.1.0\"\n\n{}[indices]\nacme = {{ path = \"local-index\" }}\n\n[target.'cfg(any(linux, macos))']\nplatform = {{ path = \"../plat\" }}\n\n{}\n[build-dependencies]\n{}\n[targets.proj]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n", host, dependencies, tools));
             fs::remove(proj.at("mcpp.lock"));
             return proj.mcpp({"build", "--configure-only"}, inherited);
         };
@@ -373,6 +375,10 @@ int main() {
         expect(fatal(e2e::succeeded(r))) << "D: " << s::text(r);
         expect(fatal(!e2e::contains(proj.read("mcpp.lock"), "version = \"1.2.0\""))) << "D: the program's second request moved it off the target's version: " << proj.read("mcpp.lock");
         expect(fatal(s::no_line(proj.read("mcpp.lock"), R"(fam\+b[0-9a-f]{12})"))) << "D: the lock records a second version for the program: " << proj.read("mcpp.lock");
+        // E: as C, with the build programs under the platform.
+        s::project(tmp / "under", {{"mcpp.toml", "[package]\nname    = \"under-platform\"\nversion = \"0.1.0\"\n\n[platform]\ntargets = [\"x86_64-linux-gnu\", \"aarch64-linux-gnu\", \"aarch64-macos\", \"x86_64-macos\"]\nrunner = [\"/usr/bin/env\", \"{}\"]\n\n[platform.versions]\nfam = \"1.1.0\"\n"}});
+        r = use("", "tool = { path = \"../tool\" }\n", "[host]\nplatform = { path = \"../under\" }\n\n");
+        expect(fatal(e2e::succeeded(r))) << "E: the group refused a version no package asked for: " << s::text(r);
     };
 
     "972 a project's program and its platform's plugin take two versions of one library"_test[s::unix_shell][s::gcc][s::fresh_sandbox] = [] {

@@ -76,6 +76,9 @@
 - Where a store held a version's release for the machine and another platform's (`1.0.0` and
   `1.0.0+openkal`) and mcpp had no record of what xlings resolved the request to, `mcpp::xpkg_dir` answered
   whichever the directory listed first; it answers the machine's own.
+- Build programs built under a host platform (`[host] platform`) were refused once the index held a newer release of a
+  package the platform's version group names (`openkal is requested as '=0.27.10'`): the version the project's graph had
+  taken for them was read as a package's request. The group's version is taken (SPEC-013 §7.5).
 - `mcpp fetch` resolved a project as `mcpp test` does and not as `mcpp build` does. Where a dev-dependency constrains a
   package both use, the build took another version than the one fetched, and was refused offline.
 - `mcpp fetch --to` left out what a host tool is built from when this home already held the tool, and the tools a home is

@@ -1368,6 +1368,20 @@ std::expected<bool, std::string> step4b_capability_defaults(PrepareState& state)
     return pushed;
 }
 
+// The version the platform's group names for a request of one of its members;
+// none for a request the group does not bind: a package built for this machine
+// only, a path, a repository, or another namespace's.
+std::optional<std::string> step4b_group_version(const PrepareState& state, const WorkItem& item,
+                                                const std::string& name,
+                                                const mcpp::manifest::DependencySpec& spec) {
+    if (spec.isPath() || spec.isGit() || item.buildOnly) return std::nullopt;
+    const auto& platformNs = state.overrides.version_group.empty() ? state.platform.selection.ref.spec.namespace_
+                                                                   : state.overrides.version_group_ns;
+    if (!spec.namespace_.empty() && !platformNs.empty() && spec.namespace_ != platformNs) return std::nullopt;
+    const auto g = state.platformGroup.find(spec.shortName.empty() ? name : spec.shortName);
+    return g == state.platformGroup.end() ? std::nullopt : std::optional(g->second);
+}
+
 // THE PLATFORM'S VERSION GROUP IS A CONSTRAINT (SPEC-013 §7.5): a request of
 // one of its members, by version, resolves to the group's version when the
 // request admits it, and is refused naming both when it does not. A package
@@ -1386,40 +1400,32 @@ std::expected<bool, std::string> step4b_capability_defaults(PrepareState& state)
 std::expected<void, std::string> step4b_pin_to_platform_group(PrepareState& state, WorkItem& item,
                                                               const std::string& name,
                                                               mcpp::manifest::DependencySpec& spec) {
-    if (!state.platformGroup.empty() && !spec.isPath() && !spec.isGit() && !item.buildOnly) {
-        const auto shortName = spec.shortName.empty() ? name : spec.shortName;
-        const auto platformNs = state.overrides.version_group.empty() ? state.platform.selection.ref.spec.namespace_
-                                                                      : state.overrides.version_group_ns;
-        const bool sameNs = spec.namespace_.empty() || platformNs.empty()
-                         || spec.namespace_ == platformNs;
-        if (auto g = state.platformGroup.find(shortName); sameNs && g != state.platformGroup.end()) {
-            if (step4b_root_overrides_group(state, item, shortName, g->second)) return {};
-            const auto group = mcpp::version_req::parse_version(g->second);
-            const auto asked = spec.version.empty() ? std::string("*") : spec.version;
-            if (auto req = mcpp::version_req::parse_req(asked);
-                req && group && !mcpp::version_req::matches(*req, *group)) {
-                refusal::record(refusal::Code::PlatformVersionGroup);
-                refuse_series_release(state, std::format("its version group names {} {}, and {} requests '{}'",
-                                                         shortName, g->second, item.requestedBy, asked));
-                return std::unexpected(std::format(
-                    "{} is requested as '{}' by {}, and the platform {} is a version group\n"
-                    "       that names {} {}.\n"
-                    "       The group chooses one version of each package of the family for a\n"
-                    "       build. Either select the platform release of the version you need\n"
-                    "       ([target.<selector>] platform = \"{}@<version>\"), or admit {} where\n"
-                    "       it is requested ({} = \"^{}\").",
-                    shortName, asked, item.requestedBy, state.platformGroupFrom, shortName,
-                    g->second, state.platformPackageShortName, g->second, shortName, g->second));
-            }
-            if (group) {
-                spec.version = "=" + g->second;
-                // The group's choice is this request's constraint from here on:
-                // the record of the package keeps it, and a later request the
-                // group does not bind is merged with it.
-                item.groupConstraint = spec.version;
-            }
-        }
+    const auto named = step4b_group_version(state, item, name, spec);
+    if (!named) return {};
+    const auto shortName = spec.shortName.empty() ? name : spec.shortName;
+    if (step4b_root_overrides_group(state, item, shortName, *named)) return {};
+    const auto group = mcpp::version_req::parse_version(*named);
+    if (!group) return {};
+    const auto asked = spec.version.empty() ? std::string("*") : spec.version;
+    if (auto req = mcpp::version_req::parse_req(asked); req && !mcpp::version_req::matches(*req, *group)) {
+        refusal::record(refusal::Code::PlatformVersionGroup);
+        refuse_series_release(state, std::format("its version group names {} {}, and {} requests '{}'",
+                                                 shortName, *named, item.requestedBy, asked));
+        return std::unexpected(std::format(
+            "{} is requested as '{}' by {}, and the platform {} is a version group\n"
+            "       that names {} {}.\n"
+            "       The group chooses one version of each package of the family for a\n"
+            "       build. Either select the platform release of the version you need\n"
+            "       ([target.<selector>] platform = \"{}@<version>\"), or admit {} where\n"
+            "       it is requested ({} = \"^{}\").",
+            shortName, asked, item.requestedBy, state.platformGroupFrom, shortName,
+            *named, state.platformPackageShortName, *named, shortName, *named));
     }
+    spec.version = "=" + *named;
+    // The group's choice is this request's constraint from here on: the record
+    // of the package keeps it, and a later request the group does not bind is
+    // merged with it.
+    item.groupConstraint = spec.version;
     return {};
 }
 

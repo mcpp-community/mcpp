@@ -2020,6 +2020,9 @@ std::expected<std::vector<std::string>, std::string> declared_modules_for(
 // graph_provisioning.cpp: the closures a build program's environment is filled
 // by, and the root package.
 std::expected<void, std::string> step4b_define_provisioning_closures(PrepareState& state);
+std::optional<std::string> step4b_group_version(const PrepareState& state, const WorkItem& item,
+                                                const std::string& name,
+                                                const mcpp::manifest::DependencySpec& spec);
 std::expected<void, std::string> step4b_pin_to_platform_group(PrepareState& state, WorkItem& item,
                                                               const std::string& name,
                                                               mcpp::manifest::DependencySpec& spec);
