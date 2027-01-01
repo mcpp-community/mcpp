@@ -1913,12 +1913,13 @@ int install_from(const Env& env, const std::filesystem::path& dir, std::span<con
                                                {"yes", true}, {"bundle", dir.string()}, {"keepSelection", true}});
 }
 
+// patchelf is of ELF alone; macOS uses Mach-O and Windows uses PE.
+static bool takes_patchelf_() { return mcpplibs::os::host() == mcpplibs::os::platform::linux; }
+
 std::vector<std::string> home_tools() {
     std::vector<std::string> out{std::format("xim:ninja@{}", pinned::kNinjaVersion)};
     if (!pinned::kOkrunVersion.empty()) out.push_back(std::format("xim:okrun@{}", pinned::kOkrunVersion));
-    // Of ELF alone, and installed on Linux alone.
-    if (mcpplibs::os::host() == mcpplibs::os::platform::linux)
-        out.push_back(std::format("xim:patchelf@{}", pinned::kPatchelfVersion));
+    if (takes_patchelf_()) out.push_back(std::format("xim:patchelf@{}", pinned::kPatchelfVersion));
     return out;
 }
 
@@ -2320,6 +2321,7 @@ void ensure_init(const Env& env, bool quiet) {
 void ensure_patchelf(const Env& env, bool quiet,
                      const BootstrapProgressCallback& cb)
 {
+    if (!takes_patchelf_()) return;
     auto toolDir = paths::xim_tool(env, "patchelf", pinned::kPatchelfVersion);
     auto binary  = toolDir / "bin" / "patchelf";
     if (std::filesystem::exists(binary)) return;
