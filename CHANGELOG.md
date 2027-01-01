@@ -63,6 +63,10 @@
 
 ### Fixed
 
+- A platform named by its place (`platform = { path = "..." }`, `{ git = ... }`) whose manifest states a namespace other
+  than `mcpplibs` was reported as a deprecated bare dependency key, which nobody had written.
+- A row a platform defines with Linux's ABI for another system (`execution`), on a machine of the same architecture, was
+  refused where its base carries no dynamic loader, as if this machine's loader started its programs (SPEC-016 §6).
 - Where a store held a version's release for the machine and another platform's (`1.0.0` and
   `1.0.0+openkal`) and mcpp had no record of what xlings resolved the request to, `mcpp::xpkg_dir` answered
   whichever the directory listed first; it answers the machine's own.

@@ -326,6 +326,7 @@ std::expected<void, std::string> validateForwards(
 // (D14): recorded once per consumer and key, and judged after the walk.
 static void note_key_adoption(PrepareState& state, const WorkItem& item, const ResolvedKey& written,
                               const ResolvedKey& declared) {
+    if (item.byPlace) return;   // nobody wrote a key
     const auto consumer = packageIndexForConsumer(item.consumerDepIndex);
     for (auto const& a : state.keyAdoptions)
         if (a.consumerPackage == consumer && a.key == item.name) return;

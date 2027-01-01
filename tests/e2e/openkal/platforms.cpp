@@ -5,7 +5,7 @@
 // (1157), the package index naming a row's platform (1106), the starter beside an image (1235), and a platform's
 // plugin resolving apart from the project's build program and a series skipping a release the
 // build cannot use (972), a seal step that takes a program of the toolchain by its role (1226)
-// and the phases a platform's program runs in (1227).
+// and the phases a platform's program runs in (1227), a row with Linux's ABI whose programs run on another system (1237).
 import std;
 import mcpplibs.mtest;
 import mcpp.test.support;
@@ -867,6 +867,63 @@ cflags = ["-DTOY_SYSTEM=1"]
         app.write("mcpp.toml", replaced(app.read("mcpp.toml"), "[target.x86_64-toyos]\nplatform = { path = \"../toy\" }\n", ""));
         r = app.mcpp({"build", "--target", "x86_64-toyos"});
         expect(fatal(e2e::contains(s::text(r), "unknown target 'x86_64-toyos'"))) << "without the platform the request was not an unknown target: " << s::text(r);
+    };
+
+    "1237 a linux abi row of another system is built over a base without a loader"_test[s::elf][s::llvm] = [] {
+        // SPEC-016 §6: a row with Linux's ABI whose programs run on another system (`execution`) is not started by
+        // this machine's loader, whatever its processor: its base need not carry one. And a platform named by its
+        // place alone is no dependency key: its namespace is the one its manifest states, and no spelling is asked for.
+        const auto t = s::case_dir();
+        s::project toy(t / "toy", {{"mcpp.toml", std::format(R"([package]
+namespace = "toys"
+name      = "toy-platform"
+version   = "0.1.0"
+
+[platform]
+toolchain = "llvm@{}"
+
+[[platform.define]]
+triple        = "{}-linux-toyc"
+clang-triple  = "{}-unknown-linux-gnu"
+object-format = "elf"
+family        = "unix"
+execution     = "toyos"
+
+[[platform.provider]]
+serves  = ["{}-linux-toyc"]
+sysroot = {{ path = "base", provides = ["mcpp:c-abi=musl"] }}
+hosted  = true
+
+[platform.link]
+driver = "compiler"
+
+[platform.layers]
+"compiler-runtime" = false
+"c++-abi" = false
+)", s::llvm_version(), host_arch, host_arch, host_arch)},
+                                   {"base/usr/include/toy.h", "#define TOY_BASE 1\n"},
+                                   {"base/usr/lib/crt1.o", ""}, {"base/usr/lib/crti.o", ""}, {"base/usr/lib/crtn.o", ""}});
+        const auto row = std::format("{}-linux-toyc", host_arch);
+        s::project app(t / "app", {{"mcpp.toml", std::format(R"([package]
+name    = "toyapp"
+version = "0.1.0"
+
+[build]
+sources = ["src/*.c"]
+ldflags = ["-nostdlib", "-shared"]
+
+[targets.toyapp]
+kind = "bin"
+main = "src/main.c"
+
+[target.{}]
+platform = {{ path = "../toy" }}
+)", row)},
+                                   {"src/main.c", "#include <toy.h>\nint start(void) { return TOY_BASE; }\n"}});
+        const auto r = app.mcpp({"build", "--target", row});
+        expect(fatal(e2e::succeeded(r))) << "a base without a loader was refused for a row of another system: " << s::text(r);
+        expect(e2e::contains(s::text(r), "the artifacts are for toyos, not this machine")) << "the build judged a foreign artifact by this machine: " << s::text(r);
+        expect(!e2e::contains(s::text(r), "deprecated")) << "a platform named by its place is reported as a dependency key: " << s::text(r);
     };
 
     "1225 the words of a defined row reach every unit and the key of a cached package"_test[s::elf][s::llvm] = [] {

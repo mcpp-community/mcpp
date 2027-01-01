@@ -263,6 +263,7 @@ WorkItem work_item_of(const mp::PackageRef& ref) {
     if (item.spec.namespace_.empty()) {
         item.spec.namespace_ = std::string(mcpp::pm::kDefaultNamespace);
         item.spec.namespaceOmitted = true;
+        item.byPlace = item.spec.isPath() || item.spec.isGit();
     }
     if (item.spec.candidates.empty())
         item.spec.candidates = {{ .namespace_ = item.spec.namespace_, .shortName = item.spec.shortName }};

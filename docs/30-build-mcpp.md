@@ -182,7 +182,7 @@ int main() {
 | `mcpp::rerun_if_changed(p)` / `mcpp::rerun_if_env_changed(v)` | the matching `rerun-*` directives |
 | `mcpp::rerun_if_changed_glob(pat)` *(2026.8.6.2+)* | `mcpp:rerun-if-changed-glob=` — re-run when the **set** of files matching `pat` changes (see below) |
 | `mcpp::dep_bin(pkg, tool)` *(2026.8.5.1+)* | reads `MCPP_DEP_<PKG>_BIN_<TOOL>` — the absolute path of a **host tool** built by a dependency (see below) |
-| `mcpp::tool_command(pkg, tool)` *(protocol 25)* | the words that start that tool: its path, or the runner's words and its path; see [A build program that runs as an image](#a-build-program-that-runs-as-an-image-releases-after-202612312) |
+| `mcpp::tool_command(pkg, tool)` *(protocol 25)* | the words that start that tool: its path, or the runner's words and its path; see [A build program that runs as an image](#a-build-program-that-runs-as-an-image-2027121) |
 | `mcpp::link_flag(s)` *(2026.9.6.5+)* | `mcpp:link-flag=` |
 | `mcpp::windows_subsystem(target, value)` / `mcpp::windows_entry(target, value)` *(2026.9.12.2+)* | `mcpp:windows-subsystem=` / `mcpp:windows-entry=` |
 | `mcpp::deploy(from, to)` *(2026.9.12.3+, protocol 11)* | `mcpp:deploy=<from>\t<to>` — see below |

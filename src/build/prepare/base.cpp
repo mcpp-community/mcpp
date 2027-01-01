@@ -579,8 +579,9 @@ std::expected<void, std::string> step2_resolve_base(PrepareState& state) {
         return std::unexpected(std::format("[target.{}].sysroot = \"{}\": {}", tt->str(), stmt->text,
                                            basePackage.error()));
     }
-    const bool native = tt->os == "linux" && tt->arch == mcpp::toolchain::platform::host_arch
-                        && (mcpplibs::os::host() == mcpplibs::os::platform::linux);
+    // What this machine's own loader starts: a Linux ABI whose programs run on another system
+    // (`execution`, as Android's and OpenHarmony's do) is no such row, whatever the processor.
+    const bool native = tt->os == "linux" && tt->loads_on_host();
     const bool staticLink = state.m->buildConfig.linkage == "static";
     const auto probeDir = state.workRoot / "target" / ".mcpp-base";
 

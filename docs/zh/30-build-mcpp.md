@@ -163,7 +163,7 @@ int main() {
 | `mcpp::rerun_if_changed(p)` / `mcpp::rerun_if_env_changed(v)` | 对应的 `rerun-*` 指令 |
 | `mcpp::rerun_if_changed_glob(pat)` *(2026.8.6.2+)* | `mcpp:rerun-if-changed-glob=` —— 匹配 `pat` 的文件**集合**发生变化时重跑（见下） |
 | `mcpp::dep_bin(pkg, tool)` *(2026.8.5.1+)* | 读 `MCPP_DEP_<PKG>_BIN_<TOOL>` —— 依赖构建出的 **host 工具**的绝对路径（见下） |
-| `mcpp::tool_command(pkg, tool)` *(协议 25)* | 启动该工具的若干个词：它的路径，或运行器的词与它的路径；见[以映像运行的构建程序](#以映像运行的构建程序202612312-之后的发布) |
+| `mcpp::tool_command(pkg, tool)` *(协议 25)* | 启动该工具的若干个词：它的路径，或运行器的词与它的路径；见[以映像运行的构建程序](#以映像运行的构建程序2027121) |
 | `mcpp::link_flag(s)` *(2026.9.6.5+)* | `mcpp:link-flag=` |
 | `mcpp::windows_subsystem(target, value)` / `mcpp::windows_entry(target, value)` *(2026.9.12.2+)* | `mcpp:windows-subsystem=` / `mcpp:windows-entry=` |
 | `mcpp::deploy(from, to)` *(2026.9.12.3+,protocol 11)* | `mcpp:deploy=<from>\t<to>` —— 见下 |

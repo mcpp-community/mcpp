@@ -323,6 +323,9 @@ constexpr std::size_t kMainConsumer = static_cast<std::size_t>(-1);
         // program's) is then resolved with it, in whichever order the two
         // arrive (mcpp#956).
         std::string                          groupConstraint;
+        // The package is named by its place alone (`platform = { path = "..." }`): no table holds a key for it, and
+        // its identity is the one its manifest declares.
+        bool                                 byPlace = false;
         // The request is of the target's reading of its consumer's table
         // alone: a `[target.<selector>.dependencies]` entry the row of this
         // machine does not match (SPEC-004 §4.8). Its edge does not make the
