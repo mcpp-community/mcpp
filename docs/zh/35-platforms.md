@@ -135,7 +135,7 @@ platform = "openkal-platform@0.24.0"
 
 **在自己启动映像的系统上**(2026.12.31.2 之后的发布)——此时 mcpp 是系统启动的映像,不经装载器——本机是
 `<arch>-openkal`:缺省工具链是 ok 映像平台的工具链,平台的工具取发布的成品而不构建(工具在源码旁写明它的成品,
-`okld = { name = "openkal-tools", version = "0.10.5", published = "xim:okld@0.10.9" }`;这样的系统按取得
+`okld = { name = "openkal-tools", version = "0.10.8", published = "xim:okld@0.10.9" }`;这样的系统按取得
 `[xlings]` 载荷的方式取得它,其他机器构建源码、不读这个键),本机架构的映像直接启动,
 不经平台的运行器。mcpp 为构建写出的命令按引号规则分成单词,不经 shell 启动;含 shell 运算符的命令按失败报告并指出
 该命令。工程的钩子与环境脚本仍由 shell 解释。这样的系统尚未发布。
