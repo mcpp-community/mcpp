@@ -74,8 +74,10 @@ E2E layout{"layout", s::home_fixture, [] {
             const auto report = shown(p.dir(), {"clean", "--report"}, columns);
             expect(report.size() == wide.size()) << columns << " columns" << report;
             expect(naming(report, ".build-mcpp/host") == 1) << columns << " columns" << report;
+            // The sentence after the table is not of it: in a window of a phone's size its command has a row of its own.
             const auto status = shown(p.dir(), {"index", "status"}, columns);
-            expect(status.size() == indices.size()) << columns << " columns" << status;
+            for (const auto* index : {"    xim ", "    mcpplibs "})
+                expect(std::ranges::count_if(status, [&](const std::string& row) { return row.starts_with(index); }) == 1) << columns << " columns" << status;
         }
         // The narrow window is without what identifies nothing; the wide one has it.
         const auto narrow = shown(p.dir(), {"clean", "--report"}, 40);
