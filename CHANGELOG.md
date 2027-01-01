@@ -14,6 +14,12 @@
 - `[platform] plugin-phases` names the preparations the platform's program runs in, `build` or `pack`; with `["pack"]` an
   ordinary build neither compiles nor runs it. Without the key it runs in every build, as before (SPEC-013 §12.1).
 
+### Changed
+
+- Every level of a host graph under a platform uses that platform where it states its C library and C++ run-time in a
+  prebuilt form (`sysroot`): the build programs of a build program's dependencies are images too, the platform package's
+  program does not run in that graph, and neither the C library nor the run-time is built from sources (SPEC-013 §4.2).
+
 ## [2026.12.31.2] - 2027-01-01
 
 ### Fixed

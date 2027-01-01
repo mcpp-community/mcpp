@@ -264,6 +264,9 @@ struct HostToolchain {
     // Empty: the build programs are this machine's programs.
     std::string platform;
     std::string platformTarget;
+    // It states its C library and C++ run-time in a prebuilt form
+    // (`programs_under_platform`).
+    bool platformPrebuilt = false;
 };
 
 std::expected<HostToolchain, std::string> host_toolchain(PrepareState& state) {
@@ -277,6 +280,8 @@ std::expected<HostToolchain, std::string> host_toolchain(PrepareState& state) {
         t.platform = host_platform_choice(state);
         t.platformTarget = state.hostPlatformTarget;
         t.spec = state.hostPlatform.fields.toolchain.value;
+        t.platformPrebuilt =
+            mcpp::platform::provider_view(state.hostPlatform.fields, t.platformTarget).sysroot.set;
         t.identity = std::format("platform {}|{}|{}", state.hostPlatform.identity(),
                                  t.platformTarget, t.spec);
         return t;
@@ -811,8 +816,9 @@ void write_group(PrepareState& state, const fs::path& dir, const std::vector<Pro
         // The host graph's platform, when it has one: what `mcpp build` in this
         // directory compiles the programs for.
         if (!state.hostPlatformSel.none)
-            marker += std::format("platform={}\ntarget={}\n", host_platform_choice(state),
-                                  state.hostPlatformTarget);
+            marker += std::format("platform={}\ntarget={}\n{}", host_platform_choice(state),
+                                  state.hostPlatformTarget,
+                                  tc.platformPrebuilt ? "programs=platform\n" : "");
         for (auto const& [k, v] : pins) marker += std::format("pin={}={}\n", k, v);
         write_if_changed(dir / ".mcpp-build-programs", marker);
     }
@@ -960,6 +966,7 @@ build_group(PrepareState& state, const fs::path& dir, const std::vector<Program>
         sub.host_target     = false;
         sub.toolchain       = "";
         sub.platform_choice = tc.platform;
+        sub.programs_under_platform = tc.platformPrebuilt;
     }
     sub.profile      = "build-program";
     sub.cache_mode   = state.overrides.cache_mode;

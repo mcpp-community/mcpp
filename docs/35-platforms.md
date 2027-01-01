@@ -148,6 +148,15 @@ platform = "openkal-platform@0.24.0"
 Every build program then compiles as an ok image of this machine's
 architecture, with one toolchain on Linux, macOS and Windows, and runs through
 the platform's runner. The platform's own tools are still built natively.
+
+A build program's dependencies may have build programs of their own. Under a
+platform that states its C library and C++ run-time in a prebuilt form
+(`sysroot`), these are images as well, at every level: in the graph of a build
+program the platform is its data -- its `plugin` does not run there -- and the C
+library and the run-time are the prebuilt ones. A platform without a prebuilt
+form builds the nested programs for the machine. A platform that serves as the
+host graph's therefore states in its manifest everything its images need, its
+seal steps included.
 `--host-platform` and `MCPP_HOST_PLATFORM` select it for one run, and
 `[host]` in `~/.mcpp/config.toml` for one machine.
 

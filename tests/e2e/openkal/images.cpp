@@ -1,5 +1,5 @@
 // Ok images: built once and run by okrun, entered at one stated symbol, the host graph's build
-// programs as images, an image of another architecture through its execution host, an image
+// programs as images at every level (1228), an image of another architecture through its execution host, an image
 // that waits for a prepare action, an image on the system that built it, and `cache gc` asking
 // the runner (formerly tests/e2e/942, 947, 953, 960, 996, 1009, 1033).
 import std;
@@ -345,6 +345,37 @@ asm(".section .text.entry,\"ax\",@progbits\n"
         expect(fatal(e2e::succeeded(r))) << "D: --host-platform none: " << s::text(r);
         expect(fatal(s::lacks(s::text(r), "Host platform"))) << "D: a host platform is reported under --host-platform none: " << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "host graph: 1, answer 42"))) << "D: the answer differs without the host platform: " << s::text(r);
+    };
+
+    "1228 every level of the host graph builds its programs as images"_test[s::llvm] = [] {
+        // SPEC-013 §4.2 v1.24 (design 2027-01-01 §7.3, V5). Under a host platform that states its C library and C++
+        // run-time in a prebuilt form, the build programs of a build program's graph are images too (B1), the platform
+        // package's program is not run in that graph (B2), and neither the C library nor the run-time is built from
+        // sources (B3): every record of every level names a runner.
+        needs_image_row();
+        s::project app({{"mcpp.toml", "[package]\nname    = \"levels\"\nversion = \"0.1.0\"\n\n[host]\nplatform = \"openkal-platform@0.34.8\"\n\n[target.'cfg(os = \"openkal\")']\nplatform = \"openkal-platform@0.34.8\"\n"},
+                        {"build.mcpp", "import mcpp;\nint main() { mcpp::define(\"BUILT_BY_AN_IMAGE=1\"); }\n"},
+                        {"src/main.cpp", "#include <cstdio>\nint main() { std::printf(\"levels: %d\\n\", BUILT_BY_AN_IMAGE); return 0; }\n"}});
+        auto r = app.mcpp({"run", "--target", std::format("{}-openkal", host_arch)});
+        expect(fatal(e2e::succeeded(r))) << "the project did not build or run: " << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "levels: 1"))) << s::text(r);
+
+        const auto records = s::glob(app.at("target"), ".build-mcpp/host/*/programs.json");
+        std::size_t nested = 0;
+        for (auto const& record : records) {
+            const bool below = record.parent_path().filename().string().contains('.');
+            nested += below;
+            const auto rows = s::json(s::read_file(record));
+            expect(fatal(rows.is_object() && !rows.empty())) << record.string();
+            for (auto const& item : rows.items()) {
+                const auto& row = item.value();
+                const auto package = row["package"].get<std::string>();
+                expect(row.contains("runner")) << "a build program compiled for this machine: " << package << " in " << record.string();
+                expect(!package.ends_with("openkal-musl")) << "the C library was built from sources: " << record.string();
+                expect(!below || !package.ends_with("openkal-platform")) << "the platform's program ran in a build program's graph: " << record.string();
+            }
+        }
+        expect(fatal(nested > 0)) << "no nested level was recorded, so nothing below the first is measured: " << records.size();
     };
 
     "960 an image of another architecture runs through its execution host"_test[s::llvm][s::python3] = [] {

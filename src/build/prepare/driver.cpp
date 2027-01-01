@@ -182,6 +182,7 @@ void read_build_programs_marker(BuildOverrides& ov) {
             ov.target_triple = value;
             ov.host_target = false;
         }
+        else if (key == "programs" && value == "platform") ov.programs_under_platform = true;
         else if (key == "profile" && ov.profile.empty()) ov.profile = value;
         else if (key == "index-store" && ov.project_index_root.empty()) ov.project_index_root = value;
         else if (key == "pin")

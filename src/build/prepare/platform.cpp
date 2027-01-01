@@ -814,7 +814,8 @@ std::expected<void, std::string> step1_select_platform(PrepareState& state) {
     // A host sub-build (build programs, tools) is the host graph: its platform
     // is the one its caller states (the build programs' graph under a host
     // platform), or the host conventions -- and a platform's own tools are
-    // always built so (the bootstrap boundary, §6.2).
+    // always built so (the bootstrap boundary, §6.2). The host platform of a
+    // build program's graph under one is that platform again (B1, below).
     const bool nested = state.overrides.host_target || state.overrides.tool_depth > 0
         || state.overrides.build_program_graph;
     if (nested && state.overrides.platform_choice.empty()) return {};
@@ -863,6 +864,9 @@ std::expected<void, std::string> step1_select_platform(PrepareState& state) {
     if (!sel) return std::unexpected(sel.error());
     state.platform = mcpp::platform::Resolved{};
     state.platform.selection = std::move(*sel);
+    // The graph of a build program under a host platform is itself built for
+    // that platform, and its own build programs are too (B1).
+    if (state.overrides.programs_under_platform) state.hostPlatformSel = state.platform.selection;
     if (state.platform.selection.none && !state.plannedRow.empty()) {
         const auto column = index_platform_miss_note(t.str());
         refusal::record(refusal::Code::TierPlanned);
@@ -1782,12 +1786,16 @@ bool is_platform_plugin(const PrepareState& state, const fs::path& root) {
         && mcpp::libs::path_identity::same(root, state.platform.root);
 }
 
-// THE PHASES A PLATFORM'S PROGRAM RUNS IN (SPEC-013 §12.1). A platform whose
+// THE PHASES A PLATFORM'S PROGRAM RUNS IN (SPEC-013 §12.1), and never in the
+// graph of a build program, whose own program would need itself. A platform whose
 // program states only what a package needs says so, and an ordinary build
 // neither compiles nor runs it. A preparation of `mcpp pack` is one that
 // distributes, that builds a leg of a library's package, or that plans a
 // provided format.
 bool platform_plugin_runs(const PrepareState& state) {
+    // In the graph of a build program the platform is data (B2): its compile,
+    // link, seal and layers are read from its manifest.
+    if (state.overrides.build_program_graph) return false;
     auto const& phases = state.platformData.pluginPhases;
     if (!phases.set) return true;
     const auto& ov = state.overrides;
