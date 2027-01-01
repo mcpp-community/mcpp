@@ -260,11 +260,21 @@ Reader::ref(const toml::Value& v, std::string_view where, bool allowOff, bool al
                 return std::unexpected(std::format("{} must be true or false", key));
             r.spec.defaultFeatures = val.as_bool();
             r.spec.defaultFeaturesDeclared = true;
+        } else if (k == "published") {
+            if (!allowProgram)
+                return std::unexpected(std::format(
+                    "{}: `published` names the finished program of a tool and is accepted in `tools` only", key));
+            auto s = str(); if (!s) return std::unexpected(s.error());
+            auto parsed = parse_ref_text(*s);
+            if (!parsed || parsed->payload.empty())
+                return std::unexpected(std::format(
+                    "{} must be an ecosystem payload, \"xim:<name>@<version>\", not '{}'", key, *s));
+            r.published = parsed->payload;
         } else {
             warn(std::format(
                 "{}: '{}' is not a key of a package reference (ignored); the keys are name, version, "
                 "path, git, rev, tag, branch, features, default-features{}",
-                where, k, allowProgram ? ", or program alone" : ""));
+                where, k, allowProgram ? ", published, or program alone" : ""));
         }
     }
     const int sources = int(!r.spec.version.empty()) + int(!r.spec.path.empty())

@@ -76,6 +76,10 @@ struct PackageRef {
     // `tools.<name> = { program = "<program>" }`: a program found in a
     // declared payload or on PATH, not built.
     std::string               program;
+    // `tools.<name> = { ..., published = "xim:<name>@<version>" }`: the finished
+    // program as an ecosystem payload, taken where the host starts images
+    // itself and builds none (SPEC-013 §4.3). Read for `tools` alone.
+    std::string               published;
     // `layers.<layer> = false`: the platform provides no package for the layer.
     bool                      off = false;
     // `layers.<layer> = "xim:<name>@<version>"`: an ecosystem payload, a

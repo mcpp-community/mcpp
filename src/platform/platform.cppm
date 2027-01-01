@@ -109,6 +109,10 @@ mcpp::manifest::platform::Statement view_of(const mcpp::manifest::platform::Stat
 // The program `interface` names is no tool of the statement, unless the link, the seal
 // or a runner names it as well.
 void drop_interface_program(mcpp::manifest::platform::Statement& statement);
+// How the program of a `[platform.tools]` entry is had on a host (SPEC-013 §4.3): found by its name, built from its
+// package, or taken from its published payload, which a host that starts images itself does and builds none.
+enum class ToolRoute { found, built, published, absent };
+ToolRoute tool_route(const mcpp::manifest::platform::PackageRef& ref, const mcpp::toolchain::triple::Triple& host);
 // The `[[platform.provider]]` of a platform that serves `identity`; null when none.
 const mcpp::manifest::platform::ProviderSpec* provider_of(const mcpp::manifest::platform::Statement& platform,
                                                           std::string_view identity);
@@ -512,6 +516,12 @@ void select_tools(mp::Statement& s, const mp::Statement& p, const mp::ProviderSp
         if (!named.contains(n)) s.tools.erase(n);
 }
 } // namespace
+
+ToolRoute tool_route(const mp::PackageRef& ref, const mcpp::toolchain::triple::Triple& host) {
+    if (!ref.program.empty()) return ToolRoute::found;
+    if (!mcpp::toolchain::triple::starts_images_itself(host)) return ToolRoute::built;
+    return ref.published.empty() ? ToolRoute::absent : ToolRoute::published;
+}
 
 void drop_interface_program(mp::Statement& s) {
     if (!s.interfaceProgram.set) return;

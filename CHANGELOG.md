@@ -14,6 +14,9 @@
 - An mcpp that is an image the system started answers `<arch>-openkal` as its host: the default toolchain of
   `openkal-*` hosts is data, a platform's tools are taken as published programs, and images of the machine's
   architecture are started without the platform's runner (SPEC-013 §4.3). No such system is released yet.
+- A tool of a platform states its finished program, `published = "xim:<name>@<version>"`, beside the package it is
+  built from. A host that starts images itself acquires that payload as it acquires one declared by `[xlings]` and
+  takes the program from it; every other host builds the tool and does not read the key (SPEC-013 §4.3).
 - `mcpp::tool_command(pkg, tool)` in the build-program interface answers the words that start a dependency's tool
   (protocol 25), and a build program that runs as an image and branches on a system macro in its own source is warned
   (`build-program/system-macro`) (SPEC-007 R6.8 to R6.11).

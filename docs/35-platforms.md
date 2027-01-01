@@ -163,7 +163,11 @@ seal steps included.
 **On a system that starts images itself** (releases after 2026.12.31.2) -- mcpp
 is then an image the system started, without a loader -- the machine is
 `<arch>-openkal`: the default toolchain is the one of the platform of ok images,
-a platform's tools are taken as published programs and not built, and images of
+a platform's tools are taken as published programs and not built (a tool states
+its program beside its source, `okld = { name = "openkal-tools", version =
+"0.10.5", published = "xim:okld@0.10.9" }`; such a system acquires that package
+as it acquires one of `[xlings]`, and every other machine builds the source and
+does not read the key), and images of
 the machine's architecture are started directly, not through the platform's
 runner. No such system is released yet.
 

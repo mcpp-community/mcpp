@@ -2030,6 +2030,9 @@ mcpp::manifest::platform::Statement platform_statement(const PrepareState& state
                                                        std::vector<std::string>* conflicts = nullptr);
 std::vector<std::string> platform_unit_cxxflags(const PrepareState& state);
 std::expected<void, std::string> step13_finish_platform(PrepareState& state, BuildContext& ctx);
+// The published programs of the platform's tools on a host that starts images itself, as (address, who states it)
+// claims of the graph's tool payloads (SPEC-013 §4.3); empty on every other host.
+std::vector<std::pair<std::string, std::string>> published_tool_claims(const PrepareState& state);
 // The run-time a package of the graph supplies built, and the form of it each
 // role of this plan takes (runtime_form.cpp, SPEC-002 §2.5).
 std::expected<void, std::string> step13_built_runtime(PrepareState& state, BuildContext& ctx);

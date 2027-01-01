@@ -1253,7 +1253,10 @@ std::expected<bool, std::string> step4b_apply_platform(PrepareState& state) {
     std::map<std::string, std::vector<std::string>> toolsByKey;
     std::map<std::string, const mp::ToolEntry*> toolEntryOf;
     for (auto const& [name, e] : P.fields.tools) {
-        if (!e.ref.program.empty()) continue;            // found, not built
+        // Only a tool built from its package is asked of the graph: one named by its program is found, and a system
+        // that starts images itself takes the published one and builds none (SPEC-013 §4.3).
+        if (mcpp::platform::tool_route(e.ref, mcpp::toolchain::triple::host_triple()) != mcpp::platform::ToolRoute::built)
+            continue;
         if (requested.contains(name)) continue;          // the graph builds it already
         const auto key = item_key(e.ref);
         if (key.empty())
@@ -1261,9 +1264,6 @@ std::expected<bool, std::string> step4b_apply_platform(PrepareState& state) {
                 "{}: the package for the tool {} names no package; write {{ name = \"<package>\", ... }}",
                 mcpp::platform::origin_text(e.origin), name));
         if (state.platformInjected.contains("tool:" + name)) continue;
-        // A system that starts images itself takes a platform's tools as published programs (SPEC-013 §4.3): an
-        // image that builds an image needs the tool first.
-        if (mcpp::toolchain::triple::starts_images_itself(mcpp::toolchain::triple::host_triple())) continue;
         toolsByKey[key].push_back(name);
         toolEntryOf[key] = &e;
     }
@@ -1773,6 +1773,17 @@ mp::Statement platform_statement(const PrepareState& state, std::vector<std::str
     return s;
 }
 
+std::vector<std::pair<std::string, std::string>> published_tool_claims(const PrepareState& state) {
+    const auto host = mcpp::toolchain::triple::host_triple();
+    if (!mcpp::toolchain::triple::starts_images_itself(host)) return {};
+    std::vector<std::pair<std::string, std::string>> claims;
+    for (auto const& [name, e] : platform_statement(state).tools)
+        if (mcpp::platform::tool_route(e.ref, host) == mcpp::platform::ToolRoute::published)
+            claims.emplace_back(e.ref.published, std::format("the tool {} ({})", name,
+                                                             mcpp::platform::origin_text(e.origin)));
+    return claims;
+}
+
 void step13_platform_statement(PrepareState& state) {
     auto& P = state.platform;
     std::vector<std::string> conflicts;
@@ -1859,13 +1870,22 @@ std::expected<void, std::string> step13_finish_platform(PrepareState& state, Bui
             const auto selector = P.active ? std::format("'cfg(platform = \"{}\")'",
                                                          mp::platform_name(state.platformPackageShortName))
                                            : t.str();
-            if (mcpp::toolchain::triple::starts_images_itself(mcpp::toolchain::triple::host_triple()))
+            auto it = P.fields.tools.find(name);
+            if (mcpp::toolchain::triple::starts_images_itself(mcpp::toolchain::triple::host_triple())) {
+                const auto published = it == P.fields.tools.end() ? std::string() : it->second.ref.published;
                 return std::unexpected(std::format(
                     "{} links {} with `{}`, and it is not on this machine: a system that starts images itself takes "
-                    "a platform's tools as published programs and builds none.\n"
-                    "       Install the program, or name it under [target.{}.tools]: {} = {{ program = \"<name>\" }}",
-                    stater, t.str(), name, selector, name));
-            auto it = P.fields.tools.find(name);
+                    "a platform's tools as published programs and builds none{}.\n"
+                    "       Name the published program of the tool:\n"
+                    "\n"
+                    "           [target.{}.tools]\n"
+                    "           {} = {{ name = \"<package>\", version = \"<version>\", published = \"xim:<name>@<version>\" }}\n"
+                    "\n"
+                    "       or install the program and name it: {} = {{ program = \"<name>\" }}",
+                    stater, t.str(), name,
+                    published.empty() ? std::string() : std::format("; {} holds no program of that name", published),
+                    selector, name, name));
+            }
             const std::string from = it == P.fields.tools.end()
                 ? std::string("no package that builds it is named")
                 : std::format("{} builds it ({})", mp::display(it->second.ref),

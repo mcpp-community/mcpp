@@ -1265,6 +1265,52 @@ int main() {
         expect(fatal(failed(r))) << "C: the key without `plugin` was taken\n" << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "states no `plugin`"))) << "C: " << s::text(r);
     };
+
+    "1231 a tool's published program is not taken on a host that builds its tools"_test[s::elf][s::gcc] = [] {
+        // SPEC-013 §4.3 v1.24. `published` names the finished program of a tool for a host that starts images itself;
+        // no such host is here, so A the tool is built from its package, from the platform's statement and from the
+        // project's, and the published payload, which no index has, is never asked for; B the key outside `tools` and
+        // C a value that is no payload are refused.
+        const auto t = s::case_dir();
+        const auto triple = std::format("{}-linux-gnu", host_arch);
+        const std::string published = "published = \"xim:published-probe-of-no-index@0.0.1\"";
+        s::project(t / "tool", {{"mcpp.toml", "[package]\nname = \"probe\"\nversion = \"0.1.0\"\n\n"
+                                              "[targets.probe]\nkind = \"bin\"\nmain = \"src/main.cpp\"\n"},
+                                {"src/main.cpp", "int main(int argc, char**) { return argc == 2 ? 0 : 1; }\n"}});
+        const auto platform = [&](std::string_view rest) {
+            s::project(t / "plat", {{"mcpp.toml", std::format("[package]\nname = \"published-platform\"\nversion = \"0.1.0\"\n\n"
+                                                              "[platform]\ntargets = [\"{}\"]\n{}", triple, rest)}});
+        };
+        const auto app = [&](std::string_view rest) {
+            return s::project(t / "app", {{"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n"
+                                                                    "[target.{}]\nplatform = {{ path = \"../plat\" }}\n{}", triple, rest)},
+                                          {"src/main.cpp", "int main() { return 0; }\n"}});
+        };
+        const auto seal = std::string("[platform.link]\nseal = [[\"probe\", \"{}\"]]\n");
+
+        // A
+        platform(std::format("[platform.tools]\nprobe = {{ path = \"../tool\", {} }}\n", published) + seal);
+        auto r = app("").mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "A: the platform's tool: " << s::text(r);
+        expect(fatal(s::lacks(s::text(r), "published-probe-of-no-index"))) << "A: the published payload was asked for: " << s::text(r);
+        platform(seal);
+        app("").remove("target");
+        r = app(std::format("\n[target.{}.tools]\nprobe = {{ path = \"../tool\", {} }}\n", triple, published)).mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "A: the project's tool: " << s::text(r);
+        expect(fatal(s::lacks(s::text(r), "published-probe-of-no-index"))) << "A: " << s::text(r);
+
+        // B
+        platform(std::format("[platform.layers]\nc-abi = {{ path = \"../tool\", {} }}\n", published));
+        r = app("").mcpp({"build"});
+        expect(fatal(failed(r))) << "B: `published` was taken in layers\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "is accepted in `tools` only"))) << "B: " << s::text(r);
+
+        // C
+        platform("[platform.tools]\nprobe = { path = \"../tool\", published = \"probe\" }\n");
+        r = app("").mcpp({"build"});
+        expect(fatal(failed(r))) << "C: a value that is no payload was taken\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "must be an ecosystem payload"))) << "C: " << s::text(r);
+    };
 }};
 
 }  // namespace

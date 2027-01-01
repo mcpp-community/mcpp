@@ -55,7 +55,7 @@ descriptor_keys = ["<key>", ...]
 plugin    = "build.mcpp"
 
 [platform.layers]   <layer> = <package> | false
-[platform.tools]    <name>  = <package> | { program = "<name>" }
+[platform.tools]    <name>  = <package> [, published = "xim:<name>@<version>"] | { program = "<name>" }
 [platform.build]    cflags / cxxflags / asmflags / ldflags = [...]
 [platform.build.'cfg(<predicate>)']   同上
 [platform.link]     driver, flags, start, script, inputs, exe, shared, seal
@@ -94,7 +94,8 @@ plugin    = "build.mcpp"
 `rev` / `tag` / `branch` 之一、`features`、`default-features`;**必须**恰好给出 `version`、`path`、
 `git` 之一;`version` 与 `name` 同时出现;`path` 相对于写它的文件;`git` 的引用同时给出 `name`;`path` 的引用**可以**
 省略 `name`,此时由该目录中包自己的清单命名。`false` 只在 `layers` 中有效;`{ program = "<name>" }` 只在
-`tools` 中有效,且不带其他键。**已实现**
+`tools` 中有效,且不带其他键。`tools` 中的表另可带 `published = "xim:<name>@<version>"`:该工具发布的成品(§4.3);
+它的值**必须**是生态载荷的写法,`tools` 以外的 `published` **必须**拒绝(mcpp 2026.12.31.2 之后的发布)。**已实现**
 
 **argv 约定。** argv 中的 `{}` 为产物;程序以名字书写,按"图中为本机构建的程序 → 声明的载荷 →
 `PATH`"查找。**已实现**
@@ -217,7 +218,10 @@ mcpp **必须**给出警告(`manifest/platform-selector`),并指出按三元组�
 **自己启动映像的系统**(mcpp 2026.12.31.2 之后)。mcpp 本身是系统启动的映像(不经装载器)时,本机是
 `<arch>-openkal`;这一判断只在一处(`host_triple()`),其余按它读。在这样的系统上:缺省工具链是数据(`openkal-*`
 宿主的 `[[default]]`);平台的 `tools` 取发布的成品,**禁止**在本机构建(生成映像的工具是映像时,构建它需要先有
-它),缺少时以 `platform-tool-absent` 拒绝,指名 `{ program = "<名字>" }`;本机架构的 openkal 产物、测试程序与构建
+它):工具的条目带 `published` 时,该 xim 包是本次构建声明的载荷,与 `[xlings]` 声明的载荷同一身份、同一锁与离线
+行为,程序在其中按声明载荷的程序查找;没有成品也未在本机找到时以 `platform-tool-absent` 拒绝,指名 `published`
+与 `{ program = "<名字>" }`。其他宿主按其约定构建工具,不读 `published`(单元测试
+`PlatformSelect/AToolsPublishedProgramIsChosenByTheHost`,e2e 1231)。本机架构的 openkal 产物、测试程序与构建
 程序由系统直接启动,平台与行陈述的运行器不使用,工程、本机与环境陈述的运行器仍然使用。**部分实现**:判断以单元
 测试验证,尚无这样的系统可运行;构建图的命令按不经 shell 的形式写出(与 Windows 相同),执行器启动它们的方式由
 libninja 决定,它目前经 `/bin/sh`。
@@ -776,5 +780,5 @@ openkal-platform 的 `targets` 因此不含 WebAssembly。Web 经 `wasm32-emscri
 | 1.21 | 2026-12-23 | mcpp 2026.12.24.1:§10 运行器的 `package` 与 `floor`:产物需要的运行器版本由平台的工具回答。 |
 | 1.22 | 2026-12-25 | mcpp 2026.12.26.1:§7.2 库包不写平台加入的层;§9.2 `driver = "lld"` 时依赖的链接陈述进入命令行,ELF 形式的 `soname` 在其他后缀的平台上给出警告,隐藏可见性的平台由目标文件生成导出表;§9.3 `{needed}` 含携带的共享镜像,打包时先剥离后封装;§10 `floor` 的回答以 `provides` 行陈述映像提供的接口;§14 有自己的块的平台不再读借用的块,漏写的键由 `mcpp xpkg parse` 指明。 |
 | 1.23 | 2026-12-27 | mcpp 2026.12.27.2:§9.3 剥离后封装的产物与分离出的调试文件保留构建所发布产物的 build-id(e2e `openkal/1203`、`openkal/1206`)。 |
-| 1.24 | 2027-01-01 | §1.1 `plugin_phases` 与 §12.1:平台插件运行的阶段;§9.3 封装步骤中的 `{tool:<role>}`(e2e 1226、1227);§4.2 宿主图的每一层用同一个平台,平台在构建程序的图中只是数据,C 库与运行时取预制形式(e2e 1228);§9.2 直接链接按名陈述的库必须有来源,C 库包含的名称由数据回应,否则链接前拒绝(e2e 1229、1200);§4.3 改为"按宿主约定得到",并写明自己启动映像的系统(`toolchain-model/tests/test_host_system.cpp`)。 |
+| 1.24 | 2027-01-01 | §1.1 `plugin_phases` 与 §12.1:平台插件运行的阶段;§9.3 封装步骤中的 `{tool:<role>}`(e2e 1226、1227);§4.2 宿主图的每一层用同一个平台,平台在构建程序的图中只是数据,C 库与运行时取预制形式(e2e 1228);§9.2 直接链接按名陈述的库必须有来源,C 库包含的名称由数据回应,否则链接前拒绝(e2e 1229、1200);§4.3 改为"按宿主约定得到",并写明自己启动映像的系统(`toolchain-model/tests/test_host_system.cpp`);§1.1、§4.3 工具发布的成品 `published`(e2e 1231)。 |
 | 1.19 | 2026-12-12 | mcpp 2026.12.12.1 之后的发布:§7.5 版本组成员的工具以版本组构建,版本组进入工具的存储键(e2e `a tool of a version group's member is built with the group`)。 |

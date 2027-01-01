@@ -133,6 +133,12 @@ static void step4a_define_split_and_identity_closures(PrepareState& state) {
                 onRequest.push_back(man.xlings.on_request(spec));
             }
         }
+        // A platform's tools on a system that starts images itself are published programs (SPEC-013 §4.3):
+        // payloads of this build, provisioned with the graph's.
+        for (auto& [address, by] : published_tool_claims(state)) {
+            claims.push_back({std::move(address), std::move(by), 1});
+            onRequest.push_back(0);
+        }
         auto unified = addrset::unify(claims);
         if (!unified) return std::unexpected(unified.error());
         for (auto const& w : unified->winners)
