@@ -395,6 +395,12 @@ E2E trees{"trees", s::home_fixture, timeout{std::chrono::minutes{50}}, [] {
             expect(fatal(e2e::succeeded(emitted))) << "C: " << emitted.err;
             const auto& text = emitted.out;
             const auto sha = s::sha256(s::read_file(zip));
+            // One `openkal` table holds the archive, with what starts its programs as `deps.runner` (xpkg §4.10).
+            std::smatch openkal;
+            expect(fatal(std::regex_search(text, openkal, std::regex{R"(openkal = \{([\s\S]*?)\n        \},)"}))) << "C: no openkal table: " << text;
+            const auto one = openkal[1].str();
+            expect(fatal(e2e::contains(one, "https://example.org/v0.1.0/mrg-0.1.0-openkal.zip") && e2e::contains(one, sha))) << "C: openkal: " << one;
+            expect(fatal(e2e::contains(one, std::format("deps = {{ runner = \"{}\"", needs)))) << "C: openkal: " << one;
             for (const auto& [system, key] : {std::pair{"linux", "linux"}, std::pair{"macos", "macosx"}, std::pair{"windows", "windows"}}) {
                 std::vector<std::string> archs;
                 for (const auto& x : pairs)
@@ -407,10 +413,10 @@ E2E trees{"trees", s::home_fixture, timeout{std::chrono::minutes{50}}, [] {
                 }
                 expect(fatal(found)) << "C: no block for " << system << ": " << text;
                 const auto b = block[1].str();
-                expect(fatal(e2e::contains(b, "https://example.org/v0.1.0/mrg-0.1.0-openkal.zip") && e2e::contains(b, sha))) << "C: " << system << ": " << b;
+                expect(fatal(e2e::contains(b, "inherits = \"openkal\"") && s::lacks(b, "url = "))) << "C: " << system << " does not inherit the openkal table: " << b;
                 expect(fatal(needs.starts_with("xim:okrun@>=") && e2e::contains(b, std::format("deps = {{ \"{}\" }}", needs))))
                     << "C: the runner the images need is the entry's dependency: " << system << ": " << needs << ": " << b;
-                for (const auto& a : archs) expect(fatal(e2e::contains(b, std::format("[\"{}\"]", a)))) << "C: " << system << " lacks " << a << ": " << b;
+                for (const auto& a : archs) expect(fatal(e2e::contains(one, std::format("[\"{}\"]", a)))) << "C: openkal lacks " << a << ": " << one;
             }
             expect(fatal(e2e::contains(text, std::format(R"(xvm.add("mrg", {{ file = "lib/${{arch}}/mrg.oke", format = "ok", runner = "{}" }}))", needs))))
                 << "C: the image by its file, its format and the runner it needs: " << text;
@@ -473,6 +479,7 @@ E2E trees{"trees", s::home_fixture, timeout{std::chrono::minutes{50}}, [] {
         expect(fatal(s::has_line(r.out, std::format("^        {} = \\{{", xsystem)))) << "C: the entry is not under " << xsystem << ": " << r.out;
         expect(fatal(e2e::contains(r.out, std::format("archs = {{\"{}\"}}", other_arch)))) << "C: the entry's architecture is not " << other_arch << ": " << r.out;
         expect(fatal(s::count_matching(r.out, R"(^        (linux|macosx|windows) = [{])") == 1u)) << "C: the entry names more than one system: " << r.out;
+        expect(fatal(s::count_matching(r.out, R"(^        openkal = [{])") == 0u)) << "C: a carried runner is no openkal table: " << r.out;
         r = app.mcpp({"pack", "--target", ot, "-o", "bare.tar.gz"});
         expect(fatal(e2e::succeeded(r))) << "C: the image's vendored package: " << s::text(r);
         const auto emitted = app.mcpp({"emit", "xpkg", "--package", "target/dist/bare.tar.gz", "--url", "https://example.org/v0.1.0"});
@@ -483,6 +490,7 @@ E2E trees{"trees", s::home_fixture, timeout{std::chrono::minutes{50}}, [] {
             expect(fatal(emitted.started && emitted.status != 0 && e2e::contains(emitted.err, "runs_on is empty"))) << "C: " << emitted.err;
         else
             expect(fatal(e2e::succeeded(emitted) && e2e::contains(emitted.out, R"(format = "ok")")
+                         && s::count_matching(emitted.out, R"(^        openkal = [{])") == 1u
                          && e2e::contains(emitted.out, std::format("deps = {{ \"{}\" }}", bare["launch"].value("needs", std::string{"?"}))))) << "C: " << emitted.err << emitted.out;
     };
 

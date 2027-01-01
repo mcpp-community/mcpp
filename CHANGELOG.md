@@ -29,6 +29,9 @@
   link, naming the package that stated it (`library-not-at-hand`); the notice `build/library-not-at-hand` is removed.
   The names the C library contains (`m`, `pthread`, `dl`, `rt`, ...) are answered, as data of the engine's C library
   table and of the C library package's `[c-abi-link] names` (SPEC-013 §9.2, SPEC-002 §3.13).
+- `mcpp emit xpkg --package` of a tree of images whose runner the machine provides writes one `xpm.openkal` table with
+  the runner as `deps.runner`; `linux`, `macosx` and `windows` inherit it and keep the dependency for hosts before
+  xlings 2027.1.2.1. A self-contained tree and every other package are described as before (SPEC-014 §8).
 
 ## [2026.12.31.2] - 2027-01-01
 

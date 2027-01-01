@@ -2264,33 +2264,55 @@ std::expected<std::string, std::string> xpkg_descriptor(const std::vector<Asset>
         // then in deps too): a host whose own is older starts them through the
         // one it installs. A run-time the package leaves to the machine is
         // required the same way.
-        Needs required;
+        // ONE TABLE SERVES EVERY SYSTEM (xpkg §4.10, libxpkg 0.0.81): where
+        // the machine provides the runner, `xpm.openkal` states the archive
+        // once, with what starts its programs as `deps.runner`, and each
+        // system's table inherits it, which is what a host older than that
+        // platform reads. A self-contained tree carries its runner for named
+        // pairs and stays one table per system.
+        Needs required, runtime;
         if (!first.needs.empty()) required.add(first.needs);
-        for (auto const& dep : first.legDeps | std::views::values | std::views::join) required.add(dep);
+        for (auto const& dep : first.legDeps | std::views::values | std::views::join) {
+            required.add(dep);
+            runtime.add(dep);
+        }
+        runtime.by.erase(first.needs.substr(0, first.needs.find("@>=")));
         const auto named = required.lua();
         const std::string deps = named.empty() ? std::string() : std::format("            deps = {{ {} }},\n", named);
+        const auto release = [&](std::vector<std::string> of) {
+            std::ranges::sort(of);
+            std::string shas;
+            for (auto const& arch : of)
+                shas += std::format("                    [\"{}\"] = \"{}\",\n", lua_text(arch), lua_text(a.sha256));
+            return std::format(
+                "            [\"latest\"] = {{ ref = \"{0}\" }},\n"
+                "            [\"{0}\"] = {{\n                url = \"{1}/{2}\",\n                sha256 = {{\n{3}"
+                "                }},\n            }},\n",
+                lua_text(first.version), lua_text(prefix), lua_text(a.file.filename().string()), shas);
+        };
         for (auto [system, key] : { std::pair{"linux", "linux"}, std::pair{"macos", "macosx"},
                                     std::pair{"windows", "windows"} }) {
             std::vector<std::string> systemArchs;
             for (auto const& pr : pairs)
                 if (pr.starts_with(std::string(system) + "-")) systemArchs.push_back(pr.substr(std::strlen(system) + 1));
             if (systemArchs.empty()) continue;
-            std::ranges::sort(systemArchs);
-            std::string shas;
-            for (auto const& arch : systemArchs) {
+            for (auto const& arch : systemArchs)
                 if (std::ranges::find(archs, arch) == archs.end()) archs.push_back(arch);
-                shas += std::format("                    [\"{}\"] = \"{}\",\n", lua_text(arch), lua_text(a.sha256));
-            }
-            blocks[key] = std::format(
-                "{0}            [\"latest\"] = {{ ref = \"{1}\" }},\n"
-                "            [\"{1}\"] = {{\n                url = \"{2}/{3}\",\n                sha256 = {{\n{4}"
-                "                }},\n            }},\n",
-                deps, lua_text(first.version), lua_text(prefix), lua_text(a.file.filename().string()), shas);
+            blocks[key] = deps + (carried ? release(systemArchs) : std::string());
+            if (!carried) blocks[key].insert(0, "            inherits = \"openkal\",\n");
         }
         if (blocks.empty())
             return std::unexpected(std::format("{} runs on no system an index entry names "
                                                "(mcpp-package.json runs_on is empty)",
                                                a.file.filename().string()));
+        if (!carried) {
+            std::string of;
+            if (!first.needs.empty()) of = std::format("runner = \"{}\"", lua_text(first.needs));
+            if (const auto rest = runtime.lua(); !rest.empty())
+                of += std::format("{}runtime = {{ {} }}", of.empty() ? "" : ", ", rest);
+            blocks["openkal"] = (of.empty() ? std::string() : std::format("            deps = {{ {} }},\n", of))
+                              + release(archs);
+        }
     } else {
         // system -> (arch -> asset)
         std::map<std::string, std::map<std::string, const Asset*>> bySystem;

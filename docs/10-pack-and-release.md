@@ -1130,9 +1130,16 @@ writes the xim-pkgindex entry (spec 2) of packages this command wrote, from
 their `mcpp-package.json`. `--name <name>` states the entry's `package.name`
 where the index knows the package by another one than its own, such as
 `zlib-dev` for `compat.zlib`; a word that is not a package name is refused
-(`package-name-form`). A tree is one asset; each system's block names the
-architectures its `runs_on` covers, and a tree whose `runs_on` is empty is
-refused. A tree registers its image by its file and format, `xvm.add("<name>",
+(`package-name-form`). A tree is one asset, and a tree whose `runs_on` is empty
+is refused. A tree whose runner the machine provides (every mode but
+`self-contained`) is written as one `openkal` table (xpkg §4.10): the archive's
+address and digest for every architecture, the runner its programs need as
+`deps.runner`, and a run-time the machine provides as `deps.runtime`. Each of
+`linux`, `macosx` and `windows` that `runs_on` covers then states
+`inherits = "openkal"` and the same packages in `deps`, which is what a host
+older than xlings 2027.1.2.1 reads (releases after 2026.12.31.2). A
+self-contained tree carries its runner; each system's block names the
+architectures its `runs_on` covers, and there is no `openkal` table. A tree registers its image by its file and format, `xvm.add("<name>",
 { file = "lib/${arch}/<name>.oke", format = "ok" })` (xpkg 0.0.70, design
 openxlings/xlings 2026-12-11 §7): the host's format table starts it
 (2026.12.12.1+; before, the entry registered the launcher under `bin/`). Where

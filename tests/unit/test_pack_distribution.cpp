@@ -814,6 +814,13 @@ UTest the_compression_fits_the_container{"PackMerge/TheCompressionFitsTheContain
     if (auto&& failed = expect(fatal(bool(fits))); !failed) failed << fits.error();
 }};
 
+namespace {
+std::string block_of(const std::string& entry, std::string_view system) {
+    const auto at = entry.find(std::format("        {} = {{\n", system));
+    return at == std::string::npos ? std::string() : entry.substr(at, entry.find("\n        },\n", at) - at);
+}
+} // namespace
+
 // #860 (design 2026-10-29 §4.4): a self-contained tree of images runs where
 // it carries a runner, and its entry names exactly those pairs -- macOS aarch64
 // only, Windows x86_64 only -- with no runner to install. A package that needs
@@ -858,6 +865,11 @@ UTest an_entry_names_where_the_package_runs{"PackDistribution/AnEntryNamesWhereT
     // Where it needs the machine's runner it still names no runner: the host's format table
     // starts an ok image wherever it lists the platform (xpkg 0.0.70).
     if (auto&& failed = expect(eq(v->find("deps = {"), std::string::npos)); !failed) failed << *v;
+    // One `openkal` table holds the archive for every architecture, and each system's table inherits it (xpkg §4.10).
+    const auto openkal = block_of(*v, "openkal");
+    expect(openkal.contains("[\"x86_64\"]") && openkal.contains("[\"aarch64\"]") && openkal.contains("url = ")) << *v;
+    for (const std::string_view system : { "linux", "macosx", "windows" })
+        expect(eq(block_of(*v, system), std::format("        {} = {{\n            inherits = \"openkal\",", system))) << *v;
 
     // A platform that states no hosts for its runner is read as every system
     // of each architecture, as before runs_on existed.
@@ -872,7 +884,8 @@ UTest an_entry_names_where_the_package_runs{"PackDistribution/AnEntryNamesWhereT
     a.pkg.needs = "xim:okrun@>=0.9.0";
     v = d::xpkg_descriptor({ a }, "https://example.org/v0.1.1");
     if (auto&& failed = expect(fatal(bool(v))); !failed) failed << v.error();
-    expect(ne(v->find("        linux = {\n            deps = { \"xim:okrun@>=0.9.0\" },\n"), std::string::npos)) << *v;
+    expect(block_of(*v, "openkal").contains("deps = { runner = \"xim:okrun@>=0.9.0\" },\n")) << *v;
+    expect(ne(v->find("        linux = {\n            inherits = \"openkal\",\n            deps = { \"xim:okrun@>=0.9.0\" },\n"), std::string::npos)) << *v;
     expect(ne(v->find("format = \"ok\", runner = \"xim:okrun@>=0.9.0\" })"), std::string::npos)) << *v;
     expect(ne(d::to_json(a.pkg).find("\"needs\": \"xim:okrun@>=0.9.0\""), std::string::npos));
 }};
@@ -895,10 +908,6 @@ d::Asset library_of(std::string file, std::vector<std::string> legs, char digest
         else if (leg.ends_with("-linux-gnu")) a.pkg.legDeps[leg] = { "xim:glibc@>=2.17" };
     }
     return a;
-}
-std::string block_of(const std::string& entry, std::string_view system) {
-    const auto at = entry.find(std::format("        {} = {{\n", system));
-    return at == std::string::npos ? std::string() : entry.substr(at, entry.find("\n        },\n", at) - at);
 }
 }  // namespace
 
