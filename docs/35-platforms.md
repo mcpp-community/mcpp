@@ -421,7 +421,7 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   `artifact` actions, which make e.g. an `okb` from the staged tree). A
   board-support package's build program states the same fields in its build
   phase ([34](34-authoring-a-bsp.md)).
-- **A program that only packing needs says so.** `plugin-phases = ["pack"]` runs
+- **A program that only packing needs says so.** `plugin_phases = ["pack"]` runs
   the platform's program in the preparations of `mcpp pack` and in no other
   build, which then neither compiles nor runs it; `"build"` is every other
   preparation, and without the key the program runs in every build. A platform

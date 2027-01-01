@@ -367,7 +367,7 @@ struct Statement {
     // 2026-10-29 §5.1); unset: the rows' own.
     Words                         descriptorKeys;
     Text                          plugin;
-    // `plugin-phases = ["pack"]`: the preparations the program runs in
+    // `plugin_phases = ["pack"]`: the preparations the program runs in
     // (`kPluginPhases`); unset: every one.
     Words                         pluginPhases;
     // `interface = ["<program>", "{request}"]`: what makes the interface by which
@@ -440,7 +440,7 @@ constexpr bool is_layer(std::string_view k) {
     return false;
 }
 
-// The phases `plugin-phases` names: `pack` is a preparation of `mcpp pack`,
+// The phases `plugin_phases` names: `pack` is a preparation of `mcpp pack`,
 // `build` every other one.
 inline constexpr std::string_view kPluginPhases[] = { "build", "pack" };
 
@@ -472,7 +472,7 @@ inline std::optional<ToolWord> find_tool_word(std::string_view word, std::size_t
 // The keys a `[platform]` section may carry, and those of its sub-tables. One
 // list per table, read by the parser's unknown-key sweep and by the tests.
 inline constexpr std::string_view kPlatformKeys[] = {
-    "targets", "toolchain", "sysroot", "runner", "runners", "carrier", "plugin", "plugin-phases",
+    "targets", "toolchain", "sysroot", "runner", "runners", "carrier", "plugin", "plugin_phases",
     "interface", "universal", "descriptor_keys", "layers", "tools", "build", "link", "versions", "hosted",
     "define", "provider", "system", "payload", "priority",
 };

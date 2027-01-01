@@ -322,7 +322,7 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   `mcpp::seal`、`mcpp::run_host`);其他指令被拒绝,平台提供的包格式除外(`pack-format` 与 `artifact`
   action,例如由暂存树生成 `okb`)。板级支持包的构建程序在构建阶段陈述同样的字段
   ([34](34-authoring-a-bsp.md))。
-- **只有打包需要的程序加以声明。** `plugin-phases = ["pack"]` 使平台的构建程序只在 `mcpp pack` 的准备中运行,其他构建
+- **只有打包需要的程序加以声明。** `plugin_phases = ["pack"]` 使平台的构建程序只在 `mcpp pack` 的准备中运行,其他构建
   既不编译也不运行它;`"build"` 是其余的每一次准备,不写该键时每次构建都运行。声明该键的平台同时声明
   `[package] mcpp`:不认识该键的 mcpp 每次构建都运行它。
 - **载体的入口读取它携带的内容。** mcpp 把携带的字节放在 `mcpp_carried_begin` 与 `mcpp_carried_end` 之间

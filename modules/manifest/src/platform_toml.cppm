@@ -961,7 +961,7 @@ std::expected<Statement, std::string> Reader::statement(const toml::Table& t) co
                 return std::unexpected(std::format(
                     "{} must be \"build.mcpp\": the platform's program is its package's build program", key));
             s.plugin = Text{ absolute(v.as_string()).generic_string(), at(v, key), true };
-        } else if (k == "plugin-phases") {
+        } else if (k == "plugin_phases") {
             auto w = strings(v, key);
             if (!w) return std::unexpected(w.error());
             if (w->empty()) return std::unexpected(std::format("{} names no phase", key));
@@ -1113,7 +1113,7 @@ std::expected<Statement, std::string> Reader::statement(const toml::Table& t) co
     }
     if (s.pluginPhases.set && !s.plugin.set)
         return std::unexpected(
-            "[platform].plugin-phases names when the platform's program runs, and [platform] "
+            "[platform].plugin_phases names when the platform's program runs, and [platform] "
             "states no `plugin`");
     return s;
 }

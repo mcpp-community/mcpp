@@ -17,7 +17,7 @@
 - `mcpp::tool_command(pkg, tool)` in the build-program interface answers the words that start a dependency's tool
   (protocol 25), and a build program that runs as an image and branches on a system macro in its own source is warned
   (`build-program/system-macro`) (SPEC-007 R6.8 to R6.11).
-- `[platform] plugin-phases` names the preparations the platform's program runs in, `build` or `pack`; with `["pack"]` an
+- `[platform] plugin_phases` names the preparations the platform's program runs in, `build` or `pack`; with `["pack"]` an
   ordinary build neither compiles nor runs it. Without the key it runs in every build, as before (SPEC-013 §12.1).
 
 ### Changed

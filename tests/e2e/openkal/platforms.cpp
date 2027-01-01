@@ -1220,7 +1220,7 @@ int main() {
     };
 
     "1227 a platform's program runs only in the phases the platform states"_test[s::elf][s::gcc] = [] {
-        // SPEC-013 §12.1 v1.24. A with `plugin-phases = ["pack"]` an ordinary build neither compiles nor runs the
+        // SPEC-013 §12.1 v1.24. A with `plugin_phases = ["pack"]` an ordinary build neither compiles nor runs the
         // platform package's program, and `mcpp pack` runs it; B without the key it runs in every build; C a phase
         // no preparation has is refused naming the phases, and the key without `plugin` is refused.
         const auto t = s::case_dir();
@@ -1238,7 +1238,7 @@ int main() {
         };
 
         // A
-        platform("plugin = \"build.mcpp\"\nplugin-phases = [\"pack\"]\n");
+        platform("plugin = \"build.mcpp\"\nplugin_phases = [\"pack\"]\n");
         auto r = app.mcpp({"build"});
         expect(fatal(e2e::succeeded(r))) << "A: build: " << s::text(r);
         expect(fatal(!ran(r))) << "A: an ordinary build ran the platform's program: " << s::text(r);
@@ -1255,12 +1255,12 @@ int main() {
         expect(fatal(e2e::succeeded(r) && ran(r))) << "B: without the key the program runs in every build: " << s::text(r);
 
         // C
-        platform("plugin = \"build.mcpp\"\nplugin-phases = [\"install\"]\n");
+        platform("plugin = \"build.mcpp\"\nplugin_phases = [\"install\"]\n");
         r = app.mcpp({"build"});
         expect(fatal(failed(r))) << "C: an unknown phase was taken\n" << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "'install' is not a phase of a platform's program; the phases are build, pack")))
             << "C: " << s::text(r);
-        platform("plugin-phases = [\"pack\"]\n");
+        platform("plugin_phases = [\"pack\"]\n");
         r = app.mcpp({"build"});
         expect(fatal(failed(r))) << "C: the key without `plugin` was taken\n" << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "states no `plugin`"))) << "C: " << s::text(r);
