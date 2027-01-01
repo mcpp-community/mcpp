@@ -192,7 +192,7 @@ E2E names{"names", s::home_fixture, [] {
                                      {"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\n\"acme.lib\" = { path = \"../lib\" }\n"}}};
         auto quoted = app.mcpp({"build"});
         expect(fatal(e2e::succeeded(quoted))) << "the quoted key no longer builds";
-        expect(e2e::contains(s::text(quoted), "\"acme.lib\" is deprecated since mcpp 2026.11.8.1 and removed from mcpp 2027.2")) << "no deprecation warning for the quoted key";
+        expect(e2e::contains(s::text(quoted), "\"acme.lib\" is deprecated since mcpp 2026.11.8.1 and removed from mcpp 2028.1")) << "no deprecation warning for the quoted key";
         expect(e2e::contains(s::text(quoted), "Write the key unquoted, `acme.lib = ...` instead")) << "the warning does not show the unquoted spelling of its own key";
         expect(e2e::contains(s::text(app.mcpp({"why", "compat"})), "quoted-dotted-dependency-key: [dependencies] \"acme.lib\"")) << "mcpp why compat does not list the use";
         app.write("mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n[dependencies]\nacme.lib = { path = \"../lib\" }\n");

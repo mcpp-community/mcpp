@@ -4,7 +4,7 @@
 // made, whose entry was the xlings program that mcpp fetched (`<registry>/bin/xlings`). Once the
 // registry's entry is the pinned okrun (design 2026-12-18 D3), nothing of this mcpp starts that
 // program, and every name an environment of the registry provides is a link to okrun; the program
-// is removed then, and only then. Removed from 2027.3.
+// is removed then, and only then. Removed from 2028.1.
 
 export module mcpp.compat.registry_entry;
 

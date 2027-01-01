@@ -595,6 +595,8 @@ step9_resolve_and_realise_cabi(PrepareState& state, TargetSideGather& gather) {
                             freestandingFlags.push_back(f);
                     }
                 }
+                for (auto& w : mcpp::freestanding::hosted_row_words(state.tc->targetTriple))
+                    freestandingFlags.push_back(std::move(w));
                 auto assembled = mcpp::toolchain::cenv_probe::assemble_argv(
                     state.tc->crossTargetFlag, freestandingFlags,
                     state.tc->cEnvTokens, state.tc->cEnvBuiltinsTokens,

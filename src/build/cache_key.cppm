@@ -127,7 +127,7 @@ struct BuildAxes {
     //     error: exception handling was enabled in precompiled file
     //     'mcpplibs.riscv_virt_rt.pcm' but is currently disabled
     //
-    // Measured on exactly that upgrade. Empty for hosted targets, so nothing
+    // Measured on exactly that upgrade. Empty for the hosted rows of the engine, so nothing
     // else's key moves.
     std::vector<std::string> targetImpliedFlags;
     // THE HEADER SET THE DRIVER IS POINTED AT — not the driver.
@@ -536,6 +536,8 @@ BuildAxes build_axes(const mcpp::toolchain::Toolchain& tc,
         if (auto spec = mcpp::freestanding::resolve(*ft))
             b.targetImpliedFlags =
                 mcpp::freestanding::compile_flags(*spec, tc.targetCxxRuntime, tc.hostedC);
+    // The same words of a row with an operating system under it, which only a platform defines.
+    for (auto& w : mcpp::freestanding::hosted_row_words(tc.targetTriple)) b.targetImpliedFlags.push_back(std::move(w));
     b.stdlibId        = tc.stdlibId;
     b.stdlibVersion   = tc.stdlibVersion;
 

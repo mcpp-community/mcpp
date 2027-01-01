@@ -22,6 +22,17 @@ UTest a_usage_line_reads_back{"BuildRecord/AUsageLineReadsBack", [] {
     expect(!back[1].cpuMs && !back[1].peakBytes);
 }};
 
+// A wait for memory is a line of the same file: each reader passes over the other's.
+UTest a_memory_wait_reads_back{"BuildRecord/AMemoryWaitReadsBack", [] {
+    const auto text = rec::usage_line({"obj/a.o", 1, 2}) + rec::memory_wait_line({4200, 300u << 20, 1u << 30}) + "not json\n";
+    const auto waits = rec::parse_memory_waits(text);
+    expect(fatal(eq(waits.size(), 1u)));
+    expect(eq(waits[0].ms, 4200));
+    expect(eq(waits[0].available, std::uint64_t{300} << 20));
+    expect(eq(waits[0].threshold, std::uint64_t{1} << 30));
+    expect(eq(rec::parse_usage(text).size(), 1u));
+}};
+
 UTest an_edge_takes_its_measurement_by_its_output{"BuildRecord/AnEdgeTakesItsMeasurementByItsOutput", [] {
     rec::Record r{"b1", {{"obj/a.o", "app", "", 0, 300}, {"bin/app", "app", "", 300, 50}}, {{"dep", 12}}};
     rec::attach(r, {{"obj/a.o", 0, 1, 10.0}, {"obj/a.o", 0, 1, 280.0, 4096}});

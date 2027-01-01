@@ -4,10 +4,10 @@
 |---|---|
 | 规范编号 | SPEC-016 |
 | 标题 | 目标与提供者：行、提供者、选择、平台定义的行、报告与锁 |
-| 状态 | 评审中 v1.14 |
-| 版本 | 1.14 |
-| 最后修改 | 2026-12-27 |
-| 对应实现 | mcpp >= 2026.11.9.1；v1.1 条款 mcpp >= 2026.11.10.1；v1.2 条款 mcpp >= 2026.11.12.1；v1.3 条款 mcpp >= 2026.11.16.1；v1.4 条款 mcpp >= 2026.11.17.1；v1.5 条款 mcpp >= 2026.11.18.1；v1.7 条款 mcpp >= 2026.11.20.1；v1.8 条款 mcpp >= 2026.11.22.1；v1.9 条款 mcpp >= 2026.11.23.1；v1.10 条款 mcpp >= 2026.11.27.1；v1.12 条款 mcpp >= 2026.12.20.1；v1.13 条款 mcpp >= 2026.12.22.1 |
+| 状态 | 评审中 v1.15 |
+| 版本 | 1.15 |
+| 最后修改 | 2027-01-01 |
+| 对应实现 | mcpp >= 2026.11.9.1；v1.1 条款 mcpp >= 2026.11.10.1；v1.2 条款 mcpp >= 2026.11.12.1；v1.3 条款 mcpp >= 2026.11.16.1；v1.4 条款 mcpp >= 2026.11.17.1；v1.5 条款 mcpp >= 2026.11.18.1；v1.7 条款 mcpp >= 2026.11.20.1；v1.8 条款 mcpp >= 2026.11.22.1；v1.9 条款 mcpp >= 2026.11.23.1；v1.10 条款 mcpp >= 2026.11.27.1；v1.12 条款 mcpp >= 2026.12.20.1；v1.13 条款 mcpp >= 2026.12.22.1；v1.15 条款 mcpp >= 2026.12.31.2 |
 | 相关设计文档 | `.agents/docs/2026-11-15-ecosystem-gap-supplement-design.md`、`.agents/docs/2026-11-09-target-model-design.md`、`.agents/docs/2026-11-10-cross-platform-ecosystem-design.md`、`.agents/docs/2026-11-12-ecosystem-architecture-optimization-design.md`、`.agents/docs/2026-11-22-kernel-interface-and-derived-state-ecosystem-design.md` |
 | 相关 issue | mcpp#911、mcpp#913 |
 | 相关规范 | [SPEC-001](package-identity.md)（引用文法）、[SPEC-002](target-side.md)（层与能力）、[SPEC-013](platforms.md)（平台的语句）、[SPEC-014](packaging.md)（打包）、[SPEC-015](target-sets.md)（目标集合） |
@@ -45,7 +45,8 @@
 - 身份与宿主无关：同一身份在任何宿主上是同一输出目录、缓存键与 `cfg`。
 - `exact = true` 的行只由写出其全部段的请求得到（Android 的行）。
 - `march`、`mabi`、`code-model`、`flags`、`link-emulation` 是行的机器描述，引擎原样使用，**不可**被替换；机器不同的目标以
-  另一行表达（§5）。
+  另一行表达（§5）。写出其中任何一个即为描述，不以 `march` 为前提；`flags` 的每一项是命令的一个词，含空格时亦然。描述进入目标的
+  每个编译，包括标准库模块与 C 环境验证探测，并属于包在构建缓存中的键（v1.15）。
 - `clang-triple` 是交给 clang 的目标拼写，未写时由段推出；它只改变编译器所见的三元组，不改变身份（v1.1）。裸机行同样以它为每个编译单元与 C 环境验证探测的 `--target`；平台定义的裸机行未写 `march` 与 `link-emulation` 时，处理器取编译器的缺省，目标照样给出（v1.9）。
 - `loader` 是该行的动态程序所写的程序解释器：运行它的机器上的路径（`/lib/ld-linux-aarch64.so.1`）。内置行与平台定义的行
   同一读法；引擎不另持有按架构的加载器表（v1.2）。
@@ -319,3 +320,4 @@
 | 1.12 | 2026-12-20 | mcpp 2026.12.20.1（设计 2026-12-18 §11.1）：`aarch64-windows-msvc` 为 preview 行；宿主 `windows-aarch64` 的缺省工具链；`aarch64-windows-musl` 不能实现的理由；`aarch64-windows-gnu` 上与 gcc 配对的 `mingw-gcc-aarch64` 提供者（§2.2；unit `TargetSelect/AGccServesWindowsOnArm64BesideTheMingwBase`）；平台陈述的工具链载荷 `[[platform.payload]]`，先于内置条目被询问（§5；unit `PlatformManifest/APayloadIsRead`、`PlatformMerge/APlatformsPayloadIsReadBeforeTheTable`，e2e `targets/1108 a platform states the package its toolchain is`）；皆不可得时取与声明的族配对的候选，以路径指名的工具链不因此被拒绝（§4 第 4 条；unit `TargetSelect/AGccServesWindowsOnArm64BesideTheMingwBase`） |
 | 1.13 | 2026-12-21 | mcpp 2026.12.22.1（设计 2026-12-21 D5）：§5 载荷的工具按角色，角色 `scan-deps`，载荷条目的 `tools`（emsdk 写明 `scan-deps`、`ar`、`ranlib`）；扫描后端的三种驱动由一个组装器给出，规划与构建共用，MSVC 在规划时扫描，程序驱动的记录取自标准输出（unit `P1689Scan/*`；e2e `modules/1197`） |
 | 1.14 | 2026-12-27 | mcpp 2026.12.27.1（mcpp#1027 UP-18）：`aarch64-windows-msvc` 上 llvm 也预编译 Visual Studio 2026 的 `std` 模块；缺省工具链不变 |
+| 1.15 | 2027-01-01 | mcpp 2026.12.31.2：§2.1 平台定义的行，机器描述的任何一项单独写出即生效，一项是一个词，进入标准库模块、C 环境探测与构建缓存的键 |

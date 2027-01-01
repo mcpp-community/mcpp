@@ -1338,8 +1338,9 @@ with two behaviours has to be.
 `bmi_schedule` decides when importers are unblocked.
 
 With GCC and `bmi_schedule = "on"`, ordinary compilation and detached code
-generation share the same total `jobs` limit (2026.11.7.1+). Additional
-scheduling and join tasks do not increase the number of compiler processes.
+generation share the same total `jobs` limit (2026.11.7.1+). A step that only
+waits for a detached compiler is no process and takes no place of that limit
+(2026.12.31.2+), so the processes of a build are bounded by it as well.
 A link shares the same limit (2026.11.16.1+): links that become ready together
 run as many at once as compiles do, not all at once.
 Cancelling the build ends its ordinary and detached compilers. An immediately
@@ -1429,7 +1430,10 @@ memory_threshold = "2GiB"   # a size ("512MiB", "1.5GB") or bytes; "0" waits for
 
 The compiler executor reads the system's available memory after it holds its
 slot and before it starts a compiler. Below this value it waits for a compiler
-already running to end; it ends none. The engine's value is 1 GiB, since one
+of the same build already running to end; it ends none. Where no other compiler
+runs it starts at once, and of several that wait one starts at a time
+(2026.12.31.2+): a machine that never has this much available compiles one unit
+after another. The engine's value is 1 GiB, since one
 module interface compile peaks at 0.5–1.0 GB (above). The value is taken from
 `MCPP_MEMORY_THRESHOLD`, this key, `[build] memory_threshold` in
 `~/.mcpp/config.toml`, and the engine, in that order; a value that is not a size
@@ -1437,10 +1441,9 @@ is reported and the next one holds. The available memory is what this program
 can be given now: on Linux the kernel's estimate, or a control group's limit less
 its working set where smaller, so a group's file cache does not hold compilers
 back (2026.12.22.1+). Where the system does not tell the available
-memory, the executor does not wait, and the build says so (`build/memory`). After a minute below it the executor says so
-on standard error and starts the compiler: memory that no compiler of this machine
-holds would be waited for forever ([SPEC-004 §9](specs/manifest-semantics.md)
-item 19).
+memory, the executor does not wait, and the build says so (`build/memory`). A compiler is held back for a minute at
+most, and a build whose steps waited for a second or more says so when it ends
+([SPEC-004 §9](specs/manifest-semantics.md) item 19).
 
 ### Module interface extensions (`module_extensions`)
 

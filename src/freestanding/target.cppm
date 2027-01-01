@@ -123,7 +123,9 @@ inline constexpr auto kTable = [] {
 // A ROW MAY STATE ITS LINK WITHOUT ITS MACHINE (2026-11-13): `x86_64-uefi`
 // leaves the processor to the compiler's default for the clang triple and
 // states `link-emulation = "i386pep"`, the COFF link of ld.lld's MinGW driver.
-// Either column makes the description; `row_words` emits only what is stated.
+// Any column that says something to a compiler or a linker makes the
+// description; `row_words` emits only what is stated. `flags` and `code-model`
+// stood alone in a row once and were dropped without a word (2026.12.31.2).
 std::optional<Spec> defined_spec(std::string_view triple);
 
 // The single read point. Returns nullopt for anything that is not a known
@@ -136,6 +138,11 @@ std::optional<Spec> resolve(const mcpp::toolchain::triple::Triple& t);
 // the compiler's defaults), and it reaches each compile as the bare-metal row's
 // does, and the link when the platform links with `ld.lld` itself.
 std::optional<Spec> hosted_spec(std::string_view triple);
+
+// Its words on each compile; none for every other target. What compiles for the target takes them from here: a
+// unit, the std module, the probe of the C environment -- and the key of a package in the build cache, which
+// without them gave a build the objects of another description of the row (2026.12.31.2).
+std::vector<std::string> hosted_row_words(std::string_view triple);
 
 std::optional<Spec> resolve(std::string_view triple);
 
@@ -174,7 +181,8 @@ namespace mcpp::freestanding {
 
 std::optional<Spec> defined_spec(std::string_view triple) {
     auto const* d = mcpp::toolchain::target::defined_row(triple);
-    if (!d || (d->march.empty() && d->linkEmulation.empty())) return std::nullopt;
+    if (!d || (d->march.empty() && d->mabi.empty() && d->codeModel.empty() && d->flags.empty() && d->linkEmulation.empty()))
+        return std::nullopt;
     return Spec{ d->triple, d->march, d->mabi, d->codeModel, d->multilib, d->flags, d->linkEmulation, target_of(*d) };
 }
 
@@ -198,6 +206,11 @@ std::optional<Spec> hosted_spec(std::string_view triple) {
     auto t = mcpp::toolchain::triple::parse(triple);
     if (!t || t->is_freestanding()) return std::nullopt;
     return defined_spec(t->str());
+}
+
+std::vector<std::string> hosted_row_words(std::string_view triple) {
+    const auto spec = hosted_spec(triple);
+    return spec ? row_words(*spec) : std::vector<std::string>{};
 }
 
 std::optional<Spec> resolve(std::string_view triple) {

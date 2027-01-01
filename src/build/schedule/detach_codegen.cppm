@@ -77,6 +77,7 @@ import mcpp.build.schedule.compiler_transaction;
 import mcpp.build.schedule.relocation;
 import mcpp.home.files;
 import mcpp.build.unit_cache;   // a compile placed by the contents it read (design 2026-11-20 §5.3)
+import mcpp.build.graph_run;
 
 export namespace mcpp::build::schedule::detach {
 
@@ -187,6 +188,37 @@ int supervise(const std::filesystem::path& slot,
 // compiler that reports success without producing its output is a failure this
 // must not pass on.
 int await_unit(const std::filesystem::path& slot, const std::filesystem::path& object);
+
+// The same as a question, for a program that waits for many: nothing while the compiler runs, then its status and
+// what it wrote. A build that runs its own graph asks it in its own process, so a compile that is only waited for
+// is no process and holds no place among the jobs (mcpp#1184).
+class Awaited {
+public:
+    struct Ended {
+        int         status = 0;
+        std::string output;
+    };
+    // `run`: the run whose compiler it is, in the process that holds the run; null in a process the run started,
+    // which learns it from its environment.
+    Awaited(std::filesystem::path slot, std::filesystem::path object, const RunScope* run = nullptr);
+    Awaited(Awaited&&) noexcept;
+    Awaited& operator=(Awaited&&) noexcept;
+    ~Awaited();
+    std::optional<Ended> poll();
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
+};
+
+// The rule of the edges that only wait for a detached compiler, and the steps of a graph in `dir` that the process
+// holding `run` does itself: those edges. Empty without a run.
+inline constexpr std::string_view kAwaitRule = "cxx_module_obj";
+std::function<mcpp::build::graph_run::Step(const mcpp::build::graph_run::Edge&)>
+own_steps(const RunScope* run, std::filesystem::path dir);
+
+// What a build says of the compilers that were held back for memory, from its usage file; empty where none was.
+std::string memory_note(const std::filesystem::path& usageFile);
 
 // The unit cache the build states in the environment of the processes that compile: its directory, the roots whose
 // files a path names, and the payloads packaged again. nullopt where it states none.
@@ -483,24 +515,63 @@ std::expected<void, int> take_budget_slot(Permit& permit, const std::filesystem:
     }
 }
 
+// The slots of a run's compilers, and what each says while its compiler waits for memory.
+struct Slots {
+    using lock = mcpplibs::os::fs::lock;
+
+    std::filesystem::path dir;
+    int                   count = 0;
+
+    std::filesystem::path held(int i) const { return dir / std::format("slot-{}.lock", i); }
+    std::filesystem::path waits(int i) const { return dir / std::format("slot-{}.waits", i); }
+
+    // Whether a compiler runs in a slot other than `own`: the slot is held, and not by one that waits. A file is
+    // asked by a shared lock, so that two that ask do not take each other for its holder.
+    bool another_runs(int own) const {
+        const auto taken = [](const std::filesystem::path& file) {
+            const auto asked = lock::acquire(file, lock::kind::shared, false);
+            return !asked && asked.error().code == mcpplibs::os::errc::again;
+        };
+        return std::ranges::any_of(std::views::iota(0, count),
+                                   [&](int i) { return i != own && taken(held(i)) && !taken(waits(i)); });
+    }
+};
+
 // THE MEMORY A COMPILER MAY START BELOW (design 2026-11-20 §5.5, mcpp#802): read
 // after the slots are held, before the compiler starts. Below the threshold the
-// compiler waits for memory a running compiler gives back; none is ended. A
-// minute without enough is said and the compiler starts: waiting for memory no
-// compiler of this machine holds would wait forever.
-void await_memory() {
+// compiler waits for memory a running compiler gives back; none is ended. So it
+// waits while another compiler of this build runs, and not where none does: on
+// a machine that never has as much, each compile and link waited the whole
+// minute for nobody (mcpp#1185). Of several that wait the one that holds the
+// turn starts, and the others then see it run. A minute without enough is as
+// long as a compiler is held back.
+void await_memory(const Slots& slots, int own) {
     std::uint64_t threshold = 0;
     if (const auto v = mcpp::invocation::get("MCPP_MEMORY_THRESHOLD"))
         std::from_chars(v->data(), v->data() + v->size(), threshold);
     if (threshold == 0) return;
-    const auto started = std::chrono::steady_clock::now();
+    using clock = std::chrono::steady_clock;
+    const auto started = clock::now();
+    std::optional<Slots::lock> waits;
     for (;;) {
         const auto available = mcpplibs::os::machine::memory_available();
-        if (!available || *available >= threshold) return;
-        if (std::chrono::steady_clock::now() - started > std::chrono::minutes(1)) {
-            std::println(std::cerr, "mcpp: {} MiB available, under the memory threshold of {} MiB for a "
-                                    "minute; the compiler starts ([build] memory_threshold)",
-                         *available >> 20, threshold >> 20);
+        if (!available) return;
+        bool starts = *available >= threshold || clock::now() - started > std::chrono::minutes(1);
+        if (!starts && !waits)
+            if (auto said = Slots::lock::acquire(slots.waits(own), Slots::lock::kind::exclusive, false))
+                waits.emplace(std::move(*said));
+        if (!starts) {
+            const auto turn = Slots::lock::acquire(slots.dir / "memory.turn", Slots::lock::kind::exclusive, false);
+            starts = turn && !slots.another_runs(own);
+            // Seen to run before another has the turn.
+            if (starts) waits.reset();
+        }
+        if (starts) {
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now() - started).count();
+            const auto file = mcpp::invocation::get(mcpp::build::record::kUsageEnv);
+            if (ms >= 1000 && file && !file->empty())
+                (void)mcpplibs::os::fs::append(mcpp::home::from_utf8(*file),
+                                               mcpp::build::record::memory_wait_line({ms, *available, threshold}));
             return;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -520,9 +591,8 @@ acquire_permit(const Actor& actor, const std::filesystem::path& requested, int r
     if (!actor.ready) return std::unexpected(130);
     if (dir.empty() || cap <= 0) {
         if (actor.owner.managed) return std::unexpected(2);
-        Permit free;
-        await_memory();
-        return free;
+        // No slot says which compilers run: there is none to wait for.
+        return Permit{};
     }
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
@@ -550,7 +620,7 @@ acquire_permit(const Actor& actor, const std::filesystem::path& requested, int r
                 }
                 budgeted.lock.emplace(std::move(*permit));
                 budgeted.reservation = reservation;
-                await_memory();
+                await_memory({.dir = dir, .count = cap}, i);
                 return budgeted;
             }
             // On macOS a slot another compiler holds is now and then reported
@@ -756,16 +826,16 @@ void record_supervisor_error(const std::filesystem::path& slot,std::string_view 
 
 // What the waiter observed when it concluded that the controller is gone: one
 // line, without a path, so a failure states which observation decided it.
-void report_controller_loss(const std::filesystem::path& slot,transactions::Controller controller,bool supervising) {
+std::string controller_loss(const std::filesystem::path& slot,transactions::Controller controller,bool supervising) {
     std::error_code ec;
     const bool log=std::filesystem::exists(suffixed(slot,".log"),ec);
-    std::println(std::cerr,"mcpp: compiler controller observation: controller {}, supervisor {}, status absent, log {}",
-                 transactions::describe(controller),supervising ? "running" : "ended",log ? "present" : "absent");
+    return std::format("mcpp: compiler controller observation: controller {}, supervisor {}, status absent, log {}\n",
+                       transactions::describe(controller),supervising ? "running" : "ended",log ? "present" : "absent");
 }
 
-void replay_supervisor_log(const std::filesystem::path& slot) {
-    std::ifstream log(suffixed(slot,".log"));
-    if(log)std::cerr << log.rdbuf();
+std::string supervisor_log(const std::filesystem::path& slot) {
+    std::ifstream log(suffixed(slot,".log"),std::ios::binary);
+    return {std::istreambuf_iterator<char>(log),{}};
 }
 
 std::expected<void,std::string> retire_owned(mcpplibs::os::process::owned_unit& unit,const Owner& owner) {
@@ -1324,8 +1394,7 @@ int compile_release_at_bmi(const CompileRequest& req) {
                 // The final status can be published between the first read and
                 // this liveness observation. The next iteration validates it.
                 if(read_rc(actual.slot))continue;
-                replay_supervisor_log(actual.slot);
-                report_controller_loss(actual.slot,controller,supervising);
+                std::cerr << supervisor_log(actual.slot) << controller_loss(actual.slot,controller,supervising);
                 std::println(std::cerr,"mcpp: compiler controller ended without a final status; retaining its outputs until unit recovery");
                 return 1;
             }
@@ -1465,121 +1534,166 @@ int supervise(const std::filesystem::path& slot,
     return 0;   // the supervisor's own status is not the compiler's
 }
 
-int await_unit(const std::filesystem::path& slot, const std::filesystem::path& object) {
-    Actor actor;
-    if (!actor.ready) return 130;
+struct Awaited::State {
+    using clock = std::chrono::steady_clock;
+
+    std::filesystem::path                slot, object;
+    std::optional<Actor>                 actor;        // none in the process that holds the run
+    std::filesystem::path                generation;   // the run's; empty where no run has the compiler
     std::optional<transactions::Attempt> attempt;
-    if(actor.owner.managed) {
-        auto pointer=transactions::read(suffixed(slot,".transaction"),"mcpp-attempt-pointer-v1");
-        if(!pointer) {std::println(std::cerr,"mcpp: {}",pointer.error());return 1;}
-        bool current=false;
-        if(*pointer) {
-            if((**pointer).size()!=1)return 1;
-            current=transactions::named((**pointer)[0]).parent_path()==actor.owner.generation/"attempts";
-        }
-        if(!current) {
-            auto cached=transactions::cached_result(slot,object);
-            if(!cached) {std::println(std::cerr,"mcpp: {}",cached.error());return 1;}
-            if(*cached)return **cached;
-            std::println(std::cerr,"mcpp: {}: no verified completed compiler state for this cached object\n"
-                                   "       run `mcpp clean`, then build again",mcpp::home::spelling(object));
-            return 1;
-        }
-        auto loaded=transactions::for_slot(actor.owner.generation,slot);
-        if(!loaded||!*loaded)return 1;
-        attempt.emplace(std::move(**loaded));
+    bool                                 found = false;
+    clock::time_point                    started = clock::now(), next_controller_check = started;
+
+    static Ended ended(int status, std::string output = {}) { return {status, std::move(output)}; }
+    template <class... A>
+    static Ended failed(std::format_string<A...> what, A&&... a) {
+        return {1, std::format("mcpp: {}\n", std::format(what, std::forward<A>(a)...))};
     }
 
-    // BOUNDED. An unbounded wait here turns "phase 1 never started a compiler"
-    // into a build that hangs forever with no output — which is strictly worse
-    // than a failure, because nothing says what to look at. If no supervisor
-    // ever opened the log, there is nothing to wait for and this fails at once.
-    using clock = std::chrono::steady_clock;
-    const auto started = clock::now();
-    constexpr auto kNoSupervisorGrace = transactions::kStartupGrace;
-    constexpr auto kHardLimit         = std::chrono::hours(2);
+    // Which compiler it is: the run's attempt of this slot, or the finished one a cached object came from.
+    std::optional<Ended> find() {
+        if (generation.empty()) return std::nullopt;
+        auto pointer = transactions::read(suffixed(slot, ".transaction"), "mcpp-attempt-pointer-v1");
+        if (!pointer) return failed("{}", pointer.error());
+        bool current = false;
+        if (*pointer) {
+            if ((**pointer).size() != 1) return ended(1);
+            current = transactions::named((**pointer)[0]).parent_path() == generation / "attempts";
+        }
+        if (!current) {
+            auto cached = transactions::cached_result(slot, object);
+            if (!cached) return failed("{}", cached.error());
+            if (*cached) return ended(**cached);
+            return failed("{}: no verified completed compiler state for this cached object\n"
+                          "       run `mcpp clean`, then build again", mcpp::home::spelling(object));
+        }
+        auto loaded = transactions::for_slot(generation, slot);
+        if (!loaded || !*loaded) return ended(1);
+        attempt.emplace(std::move(**loaded));
+        return std::nullopt;
+    }
 
-    std::optional<int> rc;
-    auto nextControllerCheck=started;
-    while (!(rc = read_rc(slot))) {
-        if (!actor.owner.active()) return 130;
-        if(attempt&&clock::now()>=nextControllerCheck) {
-            nextControllerCheck=clock::now()+std::chrono::milliseconds(50);
-            const auto controller=transactions::controller_state(*attempt);
-            if(controller==transactions::Controller::ended) {
+    std::optional<Ended> poll() {
+        if (actor && !(found ? actor->owner.active() : actor->ready)) return ended(130);
+        if (!std::exchange(found, true))
+            if (auto known = find()) return known;
+        if (const auto rc = read_rc(slot)) return settle(*rc);
+        const auto now = clock::now();
+        if (attempt && now >= next_controller_check) {
+            next_controller_check = now + std::chrono::milliseconds(50);
+            const auto controller = transactions::controller_state(*attempt);
+            if (controller == transactions::Controller::ended) {
                 // A controller may publish its status and exit after the read
-                // in the loop condition. Let the normal result path inspect it.
-                if((rc=read_rc(slot)))break;
-                replay_supervisor_log(slot);
-                report_controller_loss(slot,controller,true);
-                std::println(std::cerr,"mcpp: compiler controller ended without a status; unit recovery will retain or invalidate its outputs");
-                return 1;
+                // above. Let the normal result path inspect it.
+                if (const auto rc = read_rc(slot)) return settle(*rc);
+                return ended(1, supervisor_log(slot) + controller_loss(slot, controller, true)
+                                    + "mcpp: compiler controller ended without a status; unit recovery will retain or "
+                                      "invalidate its outputs\n");
             }
         }
-        const auto waited = clock::now() - started;
-        if (!file_exists(suffixed(slot, ".log")) && waited > kNoSupervisorGrace) {
-            std::println(std::cerr,
-                         "mcpp: no compiler was started for {} — phase 1 did not run",
-                         slot.string());
-            return 1;
-        }
-        if (waited > kHardLimit) {
-            std::println(std::cerr, "mcpp: timed out waiting for the compiler for {}",
-                         slot.string());
-            return 1;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        // BOUNDED. An unbounded wait here turns "phase 1 never started a compiler"
+        // into a build that hangs forever with no output — which is strictly worse
+        // than a failure, because nothing says what to look at. If no supervisor
+        // ever opened the log, there is nothing to wait for and this fails at once.
+        const auto waited = now - started;
+        if (!file_exists(suffixed(slot, ".log")) && waited > transactions::kStartupGrace)
+            return failed("no compiler was started for {} — phase 1 did not run", mcpp::home::spelling(slot));
+        if (waited > std::chrono::hours(2))
+            return failed("timed out waiting for the compiler for {}", mcpp::home::spelling(slot));
+        return std::nullopt;
     }
 
-    // HAZARD 3: the compiler's diagnostics went to a file so phase 1 could exit
-    // early. Replaying them here is the only thing that keeps them.
-    {
-        std::ifstream in(suffixed(slot, ".log"));
-        if (in) std::cerr << in.rdbuf();
-    }
-    // The compiler has ended and phase 1 has returned: a relocated attempt's
-    // directory holds nothing more to publish (§10.6).
-    {
+    Ended settle(int rc) {
+        // HAZARD 3: the compiler's diagnostics went to a file so phase 1 could exit
+        // early. Replaying them here is the only thing that keeps them.
+        auto log = supervisor_log(slot);
+        // The compiler has ended and phase 1 has returned: a relocated attempt's
+        // directory holds nothing more to publish (§10.6).
         std::error_code ec;
         std::string directory;
         if (std::ifstream named(suffixed(slot, ".relocation")); named && std::getline(named, directory) && !directory.empty())
             relocation::discard(mcpp::home::from_utf8(directory));
         std::filesystem::remove(suffixed(slot, ".relocation"), ec);
-    }
-    if(attempt) {
-        if(*rc!=0)return *rc;
-        auto retired=transactions::read(attempt->directory/"retired","mcpp-retired-v1");
-        const auto output=transactions::identity(attempt->object);
-        if(!retired||!*retired||(**retired).size()!=3||(**retired)[0]!="0"
-            ||!output||(*output)[0]!=(**retired)[1]||(*output)[1]!=(**retired)[2]) {
-            std::println(std::cerr,"mcpp: compiler result has no matching quiet-unit output proof");
-            return 1;
+        if (attempt) {
+            if (rc != 0) return ended(rc, std::move(log));
+            auto retired = transactions::read(attempt->directory / "retired", "mcpp-retired-v1");
+            const auto output = transactions::identity(attempt->object);
+            if (!retired || !*retired || (**retired).size() != 3 || (**retired)[0] != "0"
+                || !output || (*output)[0] != (**retired)[1] || (*output)[1] != (**retired)[2])
+                return ended(1, std::move(log) + "mcpp: compiler result has no matching quiet-unit output proof\n");
+            return ended(0, std::move(log));
         }
-        return 0;
-    }
 
-    // A FAILURE IS NOT KEPT. Phase 1 reported success when the BMI was
-    // published, so ninja holds that edge done; were the record of the failed
-    // compile left in place, every later build would replay it here without
-    // compiling again, a failure of the moment (a full disk) included. The
-    // record and the published BMI are withdrawn, and the next build compiles
-    // the unit again.
-    auto withdraw = [&] {
-        std::error_code ec;
+        // A FAILURE IS NOT KEPT. Phase 1 reported success when the BMI was
+        // published, so ninja holds that edge done; were the record of the failed
+        // compile left in place, every later build would replay it here without
+        // compiling again, a failure of the moment (a full disk) included. The
+        // record and the published BMI are withdrawn, and the next build compiles
+        // the unit again.
+        if (rc == 0 && (object.empty() || file_exists(object))) return ended(0, std::move(log));
         std::ifstream named(suffixed(slot, ".bmi"));
         if (std::string bmi; named && std::getline(named, bmi) && !bmi.empty())
             std::filesystem::remove(bmi, ec);
         std::filesystem::remove(suffixed(slot, ".rc"), ec);
-    };
-    if (*rc != 0) { withdraw(); return *rc; }
-
-    if (!object.empty() && !file_exists(object)) {
-        std::println(std::cerr, "mcpp: compiler reported success but {} is missing",
-                     object.string());
-        withdraw();
-        return 1;
+        if (rc != 0) return ended(rc, std::move(log));
+        return ended(1, std::move(log) + std::format("mcpp: compiler reported success but {} is missing\n",
+                                                     mcpp::home::spelling(object)));
     }
-    return 0;
+};
+
+Awaited::Awaited(std::filesystem::path slot, std::filesystem::path object, const RunScope* run)
+    : state_(std::make_unique<State>()) {
+    state_->slot = std::move(slot);
+    state_->object = std::move(object);
+    if (run) {
+        state_->generation = run->directory();
+    } else {
+        state_->actor.emplace();
+        if (state_->actor->owner.managed) state_->generation = state_->actor->owner.generation;
+    }
+}
+Awaited::Awaited(Awaited&&) noexcept = default;
+Awaited& Awaited::operator=(Awaited&&) noexcept = default;
+Awaited::~Awaited() = default;
+std::optional<Awaited::Ended> Awaited::poll() { return state_->poll(); }
+
+std::function<mcpp::build::graph_run::Step(const mcpp::build::graph_run::Edge&)>
+own_steps(const RunScope* run, std::filesystem::path dir) {
+    if (!run) return {};
+    return [run, dir = std::move(dir)](const mcpp::build::graph_run::Edge& edge) -> mcpp::build::graph_run::Step {
+        if (edge.rule != kAwaitRule) return {};
+        const auto place = [&](const std::string& path) {
+            return mcpp::libs::path_identity::opened(dir / mcpp::home::from_utf8(path));
+        };
+        auto compiler = std::make_shared<Awaited>(place(edge.value("slot")), place(edge.output), run);
+        return [compiler]() -> std::optional<mcpp::build::graph_run::Ended> {
+            auto ended = compiler->poll();
+            if (!ended) return std::nullopt;
+            return mcpp::build::graph_run::Ended{ended->status, std::move(ended->output)};
+        };
+    };
+}
+
+std::string memory_note(const std::filesystem::path& usageFile) {
+    const auto text = mcpplibs::os::fs::read(usageFile);
+    if (!text) return {};
+    const auto waits = mcpp::build::record::parse_memory_waits(*text);
+    if (waits.empty()) return {};
+    const auto longest = std::ranges::max(waits, {}, &mcpp::build::record::MemoryWait::ms);
+    return std::format("{} step(s) waited for memory, up to {:.0f} s: {} MiB was available, under the threshold of {} MiB "
+                       "([build] memory_threshold)",
+                       waits.size(), static_cast<double>(longest.ms) / 1000, longest.available >> 20, longest.threshold >> 20);
+}
+
+int await_unit(const std::filesystem::path& slot, const std::filesystem::path& object) {
+    Awaited compiler(slot, object);
+    for (;;) {
+        if (const auto ended = compiler.poll()) {
+            std::cerr << ended->output;
+            return ended->status;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
 }
 
 // WHAT AN ORDINARY COMPILE WROTE BEFORE, HELD WHILE THE COMPILER RUNS.

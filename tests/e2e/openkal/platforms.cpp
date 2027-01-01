@@ -792,6 +792,76 @@ cflags = ["-DTOY_SYSTEM=1"]
         expect(fatal(e2e::contains(s::text(r), "unknown target 'x86_64-toyos'"))) << "without the platform the request was not an unknown target: " << s::text(r);
     };
 
+    "1225 the words of a defined row reach every unit and the key of a cached package"_test[s::elf][s::llvm] = [] {
+        // SPEC-016 §2.1 v1.13: `flags` of a row a platform defines, without `march`, are words of each compile, one
+        // word each whatever they hold; a dependency compiled for one value of them is not taken from the build
+        // cache for another.
+        const auto t = s::case_dir();
+        s::project toy(t / "toy", {{"mcpp.toml", std::format(R"([package]
+name    = "toy-platform"
+version = "0.1.0"
+
+[platform]
+toolchain = "llvm@{}"
+
+[[platform.define]]
+triple        = "x86_64-toywords"
+clang-triple  = "x86_64-unknown-linux-gnu"
+object-format = "elf"
+family        = "unix"
+execution     = "linux"
+flags         = ["-DTOY_WORD=3", "-DTOY_TYPE=unsigned int"]
+
+[[platform.provider]]
+serves = ["x86_64-toywords"]
+
+[platform.build]
+cflags = ["-ffreestanding", "-fno-stack-protector", "-fno-pic"]
+
+[platform.link]
+driver = "compiler"
+
+[platform.layers]
+"c-abi" = false
+"c++-abi" = false
+"compiler-runtime" = false
+"kernel-abi" = false
+)", s::llvm_version())}});
+        s::project words(t / "words", {{"mcpp.toml", "[package]\nname    = \"words\"\nversion = \"0.1.0\"\n\n[build]\nsources = [\"src/*.c\"]\n\n[targets.words]\nkind = \"lib\"\n"},
+                                       {"src/words.c", "TOY_TYPE toy_word(void) { return TOY_WORD; }\n"}});
+        s::project app(t / "app", {{"mcpp.toml", R"([package]
+name    = "toywords"
+version = "0.1.0"
+
+[build]
+sources = ["src/*.c"]
+ldflags = ["-nostdlib", "-static", "-no-pie"]
+
+[dependencies]
+words = { path = "../words" }
+
+[targets.toywords]
+kind = "bin"
+main = "src/main.c"
+
+[target.x86_64-toywords]
+platform = { path = "../toy" }
+)"},
+                                   {"src/main.c", "TOY_TYPE toy_word(void);\nvoid _start(void) {\n    __asm__ volatile(\"syscall\" : : \"a\"(60), \"D\"(toy_word()));\n}\n"}});
+        auto value = [&] {
+            app.remove("target");
+            auto r = app.mcpp({"run", "--target", "x86_64-toywords"});
+            return std::pair(r.started ? r.status : -1, s::text(r));
+        };
+        const auto [three, built] = value();
+        expect(fatal(three == 3)) << "the row's words did not reach the units: " << built;
+        const auto [again, cached] = value();
+        expect(fatal(again == 3 && s::has_line(cached, "Cached words v0\\.1\\.0 "))) << "the dependency was not taken from the cache, so nothing below is measured: " << cached;
+        toy.write("mcpp.toml", replaced(toy.read("mcpp.toml"), "-DTOY_WORD=3", "-DTOY_WORD=5"));
+        const auto [five, changed] = value();
+        expect(fatal(five == 5)) << "the dependency compiled for the row's earlier words was taken from the cache: " << changed;
+    };
+
     "1049 a platform skeleton is made and its statement read as the engine reads it"_test[s::elf][s::llvm] = [] {
         // `mcpp new <name> --template platform` serves <arch>-<name>, which `why platform` lists
         // with its provider and priority, in the platform and in a project selecting it; a

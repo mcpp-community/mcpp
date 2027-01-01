@@ -530,8 +530,8 @@ The namespaced form answers only for a package declared under that namespace
 and is the one to prefer; the bare form is a convenience for the common single
 declaration. When two namespaces claim one name, the bare form is judged as a
 name two dependencies answer to (see "A name two dependencies answer to is no
-package's"): until 2027.2 it answers for the first **declared** and the build
-warns of the deprecated reading `ambiguous-contract-name`; from 2027.2 it ends
+package's"): until 2028.1 it answers for the first **declared** and the build
+warns of the deprecated reading `ambiguous-contract-name`; from 2028.1 it ends
 the program naming the namespaced forms. Both return `""` when the package was not declared or is not
 installed — a program that needs it should say so itself, because only it knows
 whether the absence is fatal.
@@ -2235,8 +2235,8 @@ deprecated (51 — Supported Versions):
 
 | Spelling | Read as | Removed from |
 |---|---|---|
-| `[dependencies] x = { host-module = true }`, or a `[dependencies]` entry requesting a `rule_module` feature | the same entry in `[build-dependencies]` (`host-module-in-dependencies`) | mcpp 2027.1 |
-| a plugin whose library imports a package listed in its own `[build-dependencies]` with `host-module = true` | that entry in the plugin's `[dependencies]` as well (`plugin-imports-from-build-dependencies`) | mcpp 2027.1 |
+| `[dependencies] x = { host-module = true }`, or a `[dependencies]` entry requesting a `rule_module` feature | the same entry in `[build-dependencies]` (`host-module-in-dependencies`) | mcpp 2028.1 |
+| a plugin whose library imports a package listed in its own `[build-dependencies]` with `host-module = true` | that entry in the plugin's `[dependencies]` as well (`plugin-imports-from-build-dependencies`) | mcpp 2028.1 |
 
 Each use is warned about where the manifest can be edited, and every use is
 listed by `mcpp why compat`.
@@ -2325,11 +2325,11 @@ int main() { return grpcgen::generate_all() ? 0 : 1; }
   differs in a character a variable keeps (`foo-bar` and `foo_bar`), the list is
   empty and the message says that one of the packages has to be renamed. A
   variable that answered before 2026.11.21.1 (for the first of the two) still
-  does until 2027.2, under the deprecated reading `ambiguous-contract-name`:
+  does until 2028.1, under the deprecated reading `ambiguous-contract-name`:
   every build whose program asks it warns, `mcpp why compat` lists it and
   `--strict` refuses it (docs/51). The build does not warn of a name no program
   asks for. A program that reads the variables directly, without the typed
-  interface, receives the same values and no warning; from 2027.2 the first
+  interface, receives the same values and no warning; from 2028.1 the first
   answer is not published.
 
 #### Older mcpp reading a manifest that uses this

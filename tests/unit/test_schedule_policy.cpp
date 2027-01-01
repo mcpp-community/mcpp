@@ -76,15 +76,19 @@ UTest off_disables_and_auto_does_not{"SchedulePolicy/OffDisablesAndAutoDoesNot",
     expect(ne(decide(with(CompilerId::GCC), "on", 8).strategy, Strategy::None));
 }};
 
-// HAZARD 2, encoded. Under detach-codegen a compiler stops holding a ninja slot
-// the moment it publishes its BMI, so ninja's -j is no longer a bound on how
-// many compilers run. With the two equal, ninja's slots fill with edges that
-// are merely sleeping, the ready frontier starves, and the schedule degenerates
-// to the baseline — which is exactly what the first prototype measured.
-UTest detach_codegen_gives_ninja_more_slots_than_compilers{"SchedulePolicy/DetachCodegenGivesNinjaMoreSlotsThanCompilers", [] {
+// HAZARD 2, encoded. Under detach-codegen a compiler stops holding a place of
+// the graph's the moment it publishes its BMI, and an edge waits for the rest
+// of it. That edge is asked in mcpp's own process and takes no place, so the
+// programs of a build are bounded by `jobs` as its compilers are (mcpp#1184).
+// The machine's ninja starts it as a program: with one place for a job its
+// slots fill with edges that are merely sleeping, the ready frontier starves,
+// and the schedule degenerates to the baseline — which is exactly what the
+// first prototype measured.
+UTest detach_codegen_bounds_its_programs_by_the_jobs{"SchedulePolicy/DetachCodegenBoundsItsProgramsByTheJobs", [] {
     const auto d = decide(with(CompilerId::GCC), "on", 32);
     expect(eq(d.compilerCap, 32));
-    expect(gt(d.ninjaJobs, d.compilerCap));
+    expect(eq(d.ninjaJobs, 32));
+    expect(gt(d.placesPerJob, 1)) << "the machine's ninja would starve";
 }};
 
 // Two-phase runs ordinary compilers that hold their slot for the whole compile,
@@ -92,6 +96,7 @@ UTest detach_codegen_gives_ninja_more_slots_than_compilers{"SchedulePolicy/Detac
 UTest two_phase_leaves_the_job_count_alone{"SchedulePolicy/TwoPhaseLeavesTheJobCountAlone", [] {
     const auto d = decide(with(CompilerId::Clang), "on", 32);
     expect(eq(d.ninjaJobs, d.compilerCap));
+    expect(eq(d.placesPerJob, 1));
 }};
 
 // A scheduler that silently declines to optimise cannot be debugged: "why is my
@@ -136,7 +141,7 @@ UTest detach_codegen_falls_back_to_the_host_when_no_job_count_was_given{"Schedul
     const auto d = decide(with(CompilerId::GCC), "on", /*hostJobs=*/0, /*autoJobs=*/24);
     expect(eq(d.strategy, Strategy::DetachCodegen));
     expect(eq(d.compilerCap, 24)) << "the semaphore would be disabled";
-    expect(gt(d.ninjaJobs, d.compilerCap)) << "hazard 2: -j must exceed the cap";
+    expect(eq(d.ninjaJobs, 24));
 
     // An explicit job count still wins over the fallback.
     const auto e = decide(with(CompilerId::GCC), "on", /*hostJobs=*/8, /*autoJobs=*/24);
@@ -149,15 +154,16 @@ UTest detach_codegen_falls_back_to_the_host_when_no_job_count_was_given{"Schedul
 }};
 
 // `auto` is bounded by recommended_jobs' ceiling of 64, but `--jobs N` is only
-// checked for `> 0`, so an absurd N reaches decide() intact and `cap * 6` was
-// signed overflow — undefined behaviour, with a NEGATIVE `-j` handed to ninja as
-// one of the friendlier outcomes. Asserted as "still positive and still greater
-// than the cap" rather than against the clamp constant, so tuning the clamp does
-// not require editing the test that exists to stop it going negative.
+// checked for `> 0`, so an absurd N reaches decide() intact and the places of
+// that many jobs were signed overflow — undefined behaviour, with a NEGATIVE
+// `-j` handed to ninja as one of the friendlier outcomes. Asserted on the
+// product rather than against the clamp constant, so tuning the clamp does not
+// require editing the test that exists to stop it going negative.
 UTest an_absurd_job_count_does_not_overflow_into_a_negative_one{"SchedulePolicy/AnAbsurdJobCountDoesNotOverflowIntoANegativeOne", [] {
     const auto d = decide(with(CompilerId::GCC), "on", 2000000000);
     expect(gt(d.ninjaJobs, 0)) << "ninja -j went non-positive";
-    expect(gt(d.ninjaJobs, 1)) << "hazard 2: ninja must still outnumber the compilers";
+    expect(gt(static_cast<long long>(std::numeric_limits<int>::max()),
+              static_cast<long long>(d.ninjaJobs) * d.placesPerJob)) << "the places of its jobs overflow";
 }};
 
 // ─── resolve_jobs precedence (#564) ────────────────────────────────────────

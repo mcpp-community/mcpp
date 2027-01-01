@@ -84,6 +84,10 @@ constexpr std::string_view to_string(Strategy s) {
     return "none";
 }
 
+// The places a job has in the machine's ninja under DetachCodegen (`Decision::placesPerJob`). 6x is empirical: the
+// prototype starved at 1x and was saturated well before 6x (measured -j192 against a cap of 32).
+inline constexpr int kPlacesPerJob = 6;
+
 struct Decision {
     Strategy strategy = Strategy::None;
     // ALWAYS populated, including for `None`. A scheduler that silently declines
@@ -94,11 +98,14 @@ struct Decision {
     // ninja slot the moment it publishes, so ninja's -j is no longer a bound on
     // how many compilers run — this is (hazard 2 in detach_codegen).
     int compilerCap = 0;
-    // What to hand ninja. MUST exceed compilerCap under DetachCodegen: with the
-    // two equal, ninja's slots fill with edges that are merely sleeping, the
-    // ready frontier starves, and the schedule degenerates to the baseline —
-    // measured, and it is what made the first prototype read as a no-op.
+    // The programs the graph runs at once. An edge that only waits for a detached
+    // compiler is asked in mcpp's own process and is none of them (mcpp#1184).
     int ninjaJobs = 0;
+    // The machine's ninja starts every edge as a program. Under DetachCodegen its
+    // slots fill with edges that are merely sleeping, the ready frontier starves,
+    // and the schedule degenerates to the baseline — measured, and it is what made
+    // the first prototype read as a no-op — so there a job has this many places.
+    int placesPerJob = 1;
 };
 
 // The one place the switch is READ. `decide` above stays pure — a caller hands
@@ -181,18 +188,15 @@ Decision decide_shape(const toolchain::Toolchain& tc, std::string_view requested
                 d.reason += " — WARNING: no compiler cap could be resolved, so "
                             "concurrency is bounded by nothing; pass --jobs";
             d.compilerCap = effective;
-            // HAZARD 2. 6x is empirical: the prototype starved at 1x and was
-            // saturated well before 6x (measured -j192 against a cap of 32).
-            //
-            // The cap is CLAMPED before multiplying because `--jobs` is only
+            d.placesPerJob = kPlacesPerJob;   // hazard 2
+            // CLAMPED before anything multiplies it, because `--jobs` is only
             // checked for `> 0`: `auto` is bounded by recommended_jobs' ceiling
             // of 64, but an explicit `--jobs 2000000000` reaches here intact and
-            // `cap * 6` is then signed overflow — undefined behaviour, i.e. a
+            // six times it is signed overflow — undefined behaviour, i.e. a
             // negative `-j` handed to ninja is one of the *better* outcomes.
             // 4096 is far above any real machine and far below the overflow.
             constexpr int kMaxCap = 4096;
-            const int bounded = effective > kMaxCap ? kMaxCap : effective;
-            d.ninjaJobs = bounded > 0 ? bounded * 6 : 0;
+            d.ninjaJobs = std::clamp(effective, 0, kMaxCap);
             return d;
         }
 

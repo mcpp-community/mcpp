@@ -58,7 +58,7 @@ glfw = "3.4"                    # Explicit namespace; no fallback search
 
 A quoted key with dots, `"mcpplibs.cmdline" = "0.0.2"`, is one TOML key whose
 name contains dots. mcpp reads it as the selector those dots spell, warns that
-the spelling is deprecated (since 2026.11.8.1, removed from 2027.2; docs/51)
+the spelling is deprecated (since 2026.11.8.1, removed from 2028.1; docs/51)
 and names the unquoted key that replaces it: `mcpplibs.cmdline = "0.0.2"`.
 A package and a package of its namespace in one table, `mcpplibs.mwrap` and
 `mcpplibs.mwrap.opencv`, cannot both be written unquoted -- one name would be a
@@ -787,7 +787,7 @@ each. `mcpp.lock` records the packages of both sides.
 `host-module = true`, or for a feature that declares `rule_module`, is read as a
 `[build-dependencies]` entry: the package serves the build program and not the
 target, as it did before mcpp 2026.10.11.1. The reading is deprecated since
-mcpp 2026.10.11.1 and removed from mcpp 2027.1 (`host-module-in-dependencies`,
+mcpp 2026.10.11.1 and removed from mcpp 2028.1 (`host-module-in-dependencies`,
 51 — Supported Versions); `mcpp why compat` lists its uses.
 
 **A package of programs contributes only its programs (mcpp 2026.9.16.1+).** A

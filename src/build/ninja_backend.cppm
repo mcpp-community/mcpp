@@ -2706,7 +2706,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         append("  description = BMI $out\n");
         append("  restat = 1\n\n");
 
-        append("rule cxx_module_obj\n");
+        append(std::format("rule {}\n", mcpp::build::schedule::detach::kAwaitRule));
         append("  command = $mcpp bmi-await --slot $slot --object $out\n");
         append("  description = OBJ $out\n");
         // The object is written by the detached compiler, so its mtime moves
@@ -3868,8 +3868,8 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                     // dirty that restat cannot clean away, and the BMI stays as
                     // an implicit input so ninja still orders this after phase 1
                     // — `bmi-await` must not run before a compiler was started.
-                    append(std::format("build {} : cxx_module_obj {} | {}\n  slot = {}\n",
-                                       obj, escape_ninja_path(cu.source), bmi, slot));
+                    append(std::format("build {} : {} {} | {}\n  slot = {}\n",
+                                       obj, mcpp::build::schedule::detach::kAwaitRule, escape_ninja_path(cu.source), bmi, slot));
                     continue;
                 }
                 // No dyndep file for this unit: fall through to the single-edge
@@ -5634,7 +5634,9 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     // goal however many there are.
     const auto run_pass = [&](std::vector<std::string> goals, mcpp::build::progress::PassKind kind, bool keepGoing) {
         return run_graph(graph,
-                         {.goals = std::move(goals), .jobs = plan.scheduleNinjaJobs, .keep_going = keepGoing,
+                         {.goals = std::move(goals), .jobs = plan.scheduleNinjaJobs,
+                          .own = mcpp::build::schedule::detach::own_steps(compilerRun ? &*compilerRun : nullptr, graph.dir),
+                          .places = plan.schedulePlacesPerJob, .keep_going = keepGoing,
                           .verbose = opts.verbose, .env = nenv,
                           .total = std::chrono::milliseconds(static_cast<long long>(opts.buildTimeoutSecs) * 1000),
                           .should_stop = compilerStopped},
@@ -5707,6 +5709,8 @@ std::expected<BuildResult, BuildError> NinjaBackend::build(const BuildPlan& plan
     const auto bmiRun = mcpp::buildopt::keep::run_end(plan.outputDir);
     for (auto const& line : mcpp::buildopt::keep::summary(bmiRun))
         mcpp::ui::info("note", line);
+    if (const auto held = mcpp::build::schedule::detach::memory_note(usageFile); !held.empty())
+        mcpp::ui::info("note", held);
     if (bmiRun.objectsSame)
         mcpp::log::verbose("build", std::format("{} object(s) compiled to the bytes they had: not archived or linked again",
                                                 bmiRun.objectsSame));

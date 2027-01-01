@@ -42,12 +42,12 @@ mcpp run --target x86_64-openkal
 
 ```
     Resolved llvm@23.1.3 → x86_64-openkal → …/xim-x-llvm/23.1.3/bin/clang++
-             the platform's (openkal-platform 0.34.6), replacing your gcc@16.1.0 — override with `[target.x86_64-openkal] toolchain`
+             the platform's (openkal-platform 0.34.8), replacing your gcc@16.1.0 — override with `[target.x86_64-openkal] toolchain`
       Target x86_64-openkal → x86_64-unknown-none-elf
              compiler-runtime  compiler-rt    (libokrt-dev@1.0.1, platform)
              c-abi             musl           (libokrt-dev@1.0.1, platform)
              c++-abi           libc++         (libokrt-dev@1.0.1, platform)
-    Platform openkal-platform 0.34.6 (built-in)
+    Platform openkal-platform 0.34.8 (built-in)
              tools             okld, okprof, okrun (openkal-tools@0.10.2, platform)
              runner            okrun (platform)
              runner debuggee   okrun --debugger {} (platform)
@@ -486,9 +486,11 @@ any release runs the artifact. `mcpp pack` asks it of every image and writes the
 highest into the package's description and its index entry
 ([10](10-pack-and-release.md)). They belong to the command, as `argv0` does.
 
-**A defined row is read as a built-in one (2026.11.10.1+).** Its `march` and
-`link-emulation` reach the compile and an `ld.lld` link (`mcpp why flags` marks them
-`row`); nothing the toolchain payload built for its own host — its libc++ headers,
+**A defined row is read as a built-in one (2026.11.10.1+).** Its `march`, `mabi`,
+`code-model` and `flags` reach every compile of the target, the `std` module included, and
+its `link-emulation` an `ld.lld` link (`mcpp why flags` marks them `row`); each stands
+without the others, and an item of `flags` is one word of the command, a blank in it
+included (2026.12.31.2+); nothing the toolchain payload built for its own host — its libc++ headers,
 its runtime directories, the host's `-L` and RPATH — reaches the row; and the host
 loader's closure and symbol checks apply only when the row's execution system is
 this machine's. The same holds for a built-in row no built-in provider serves.

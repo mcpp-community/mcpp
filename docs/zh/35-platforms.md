@@ -33,12 +33,12 @@ mcpp run --target x86_64-openkal
 
 ```
     Resolved llvm@23.1.3 → x86_64-openkal → …/xim-x-llvm/23.1.3/bin/clang++
-             the platform's (openkal-platform 0.34.6), replacing your gcc@16.1.0 — override with `[target.x86_64-openkal] toolchain`
+             the platform's (openkal-platform 0.34.8), replacing your gcc@16.1.0 — override with `[target.x86_64-openkal] toolchain`
       Target x86_64-openkal → x86_64-unknown-none-elf
              compiler-runtime  compiler-rt    (libokrt-dev@1.0.1, platform)
              c-abi             musl           (libokrt-dev@1.0.1, platform)
              c++-abi           libc++         (libokrt-dev@1.0.1, platform)
-    Platform openkal-platform 0.34.6 (built-in)
+    Platform openkal-platform 0.34.8 (built-in)
              tools             okld, okprof, okrun (openkal-tools@0.10.2, platform)
              runner            okrun (platform)
              runner debuggee   okrun --debugger {} (platform)
@@ -369,8 +369,9 @@ SPEC-016 §2.4）；此时 `same-arch` 的 runner 为产物的架构构建，在
 运行器程序名开头的一行写有 `>=<版本>`，任何版本都能运行该产物时为其他的词。`mcpp pack` 对每个映像询问，把最高者写入包的描述
 与索引条目（[10](10-pack-and-release.md)）。它们与 `argv0` 一样属于命令。
 
-**定义的行与内置行同一读法（2026.11.10.1+）。** 它的 `march` 与 `link-emulation` 进入编译与 `ld.lld` 链接（`mcpp why flags`
-标为 `row`）；工具链载荷为其自身宿主构建的东西——libc++ 头文件、运行时目录、宿主的 `-L` 与 RPATH——不进入该行；本机加载器的
+**定义的行与内置行同一读法（2026.11.10.1+）。** 它的 `march`、`mabi`、`code-model` 与 `flags` 进入该目标的
+每个编译，包括 `std` 模块，`link-emulation` 进入 `ld.lld` 链接（`mcpp why flags` 标为 `row`）；每一项单独写出即生效，`flags` 的一项
+是命令的一个词，含空格时亦然（2026.12.31.2+）；工具链载荷为其自身宿主构建的东西——libc++ 头文件、运行时目录、宿主的 `-L` 与 RPATH——不进入该行；本机加载器的
 闭包与符号检查只在该行的执行系统为本机时进行。没有内置提供者服务的内置行同样如此。
 
 **内置行已命名的系统由平台服务，而非定义（2026.11.10.1+）。** FreeBSD 的行是内置的（`x86_64-freebsd`、`aarch64-freebsd`）；

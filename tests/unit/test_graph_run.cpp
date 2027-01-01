@@ -224,3 +224,37 @@ UTest what_another_graph_linked_is_linked_again{"GraphRun/WhatAnotherGraphLinked
     expect(eq(plans.run("a"), 0uz)) << plans.g.lines;
     expect(eq(plans.run("b"), 1uz)) << plans.g.lines;
 }};
+
+// A step this process does itself is no program and holds no place among the jobs (mcpp#1184): with one job, what a
+// waiting step waits for is run beside it, its text and its status are the step's, and a run that ends leaves it.
+UTest a_step_of_its_own_holds_no_place{"GraphRun/AStepOfItsOwnHoldsNoPlace", [] {
+    Graph g(std::format("rule copy\n  command = {}\nrule wait\n  command = {}\n  restat = 1\n"
+                        "build w1: wait\n  of = b.txt\nbuild w2: wait\n  of = b.txt\nbuild b.txt: copy a.txt\n"
+                        "build all: phony w1 w2 b.txt\ndefault all\n", kCopy, kFail));
+    g.write("a.txt", "a\n");
+    std::size_t asked = 0;
+    const auto own = [&](int status) {
+        return [&, status](const graph_run::Edge& edge) -> graph_run::Step {
+            if (edge.rule != "wait") return {};
+            return [&, status, output = edge.output, of = edge.value("of")]() -> std::optional<graph_run::Ended> {
+                ++asked;
+                if (!g.holds(of)) return std::nullopt;
+                if (status == 0) g.write(output, "");
+                return graph_run::Ended{status, std::format("{} waited\n", output)};
+            };
+        };
+    };
+    expect(eq(g.run({.jobs = 1, .own = own(0), .total = std::chrono::seconds{60}}).exit_code, 0)) << g.lines;
+    expect(g.says("w1 waited") && g.says("w2 waited")) << g.lines;
+    expect(eq(g.steps, 3uz));
+    expect(gt(asked, 0uz));
+
+    fs::remove(g.dir / "w1");
+    const auto r = g.run({.goals = {"w1"}, .jobs = 1, .own = own(7)});
+    expect(ne(r.exit_code, 0));
+    expect(g.says("FAILED") && g.says("w1 waited")) << g.lines;
+
+    // Without the one who answers, the step is the program its rule names.
+    expect(ne(g.run({.goals = {"w1"}}).exit_code, 0));
+    expect(g.says("no such luck")) << g.lines;
+}};

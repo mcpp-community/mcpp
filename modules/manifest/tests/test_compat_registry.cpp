@@ -53,7 +53,7 @@ UTest rows_are_complete_and_unique{"CompatRegistry/RowsAreCompleteAndUnique", []
 UTest the_clause_names_both_versions{"CompatRegistry/TheClauseNamesBothVersions", [] {
     auto const* d = mcpp::pm::compat::find_deprecation("workspace-position");
     expect(fatal(ne(d, nullptr)));
-    expect(eq(mcpp::pm::compat::deprecation_clause(*d), "deprecated since mcpp 2026.10.10.1 and removed from mcpp 2027.1"));
+    expect(eq(mcpp::pm::compat::deprecation_clause(*d), "deprecated since mcpp 2026.10.10.1 and removed from mcpp 2028.1"));
 }};
 
 UTest calver_month_orders_versions_and_floors{"CompatRegistry/CalverMonthOrdersVersionsAndFloors", [] {

@@ -1,7 +1,7 @@
 // mcpp.compat.config_migration — legacy index config migration.
 //
 // Engine-internal compatibility (src/compat/): since v0.0.25 (2026-05), for a home whose
-// config.toml or .xlings.json an mcpp before the index rename wrote; removed from 2027.3.
+// config.toml or .xlings.json an mcpp before the index rename wrote; removed from 2028.1.
 //
 // Older mcpp sandboxes used "mcpp-index" as the default index name and the
 // pre-migration mcpp-community org URL. These helpers rename the index to

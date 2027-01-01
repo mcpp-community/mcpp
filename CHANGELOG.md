@@ -6,6 +6,40 @@
 
 ## [Unreleased]
 
+## [2026.12.31.2] - 2027-01-01
+
+### Fixed
+
+- A new source file of the package in a workspace's own directory is compiled when only a member that depends on it is
+  built (`mcpp build -p <member>`, or in the member's directory). The check that lets a build with nothing to do replay
+  its graph looked at every source tree but that one: a file added alone was never compiled and nothing said so, and a
+  file added with a change of the interface was missing from the link line of the first build (mcpp#1186).
+- With `bmi_schedule = "on"` the processes of a build are bounded by `jobs`, as its compilers were. The edge that waits for
+  a detached compiler was a process of its own and held one of the graph's places, for which the graph had six places a
+  job; mcpp asks for the compiler in its own process, and the edge holds none. Systems that limit the processes of an
+  application (Android: 32) ended such a build (mcpp#1184, SPEC-011 §5.1).
+- A compile or a link is held back for memory (`[build] memory_threshold`) only while another compiler of the build runs,
+  since only that one gives memory back. On a machine that never has the threshold available, each of them waited a minute
+  for nobody. Steps that waited for a second or more are told once, when the build ends; the line the executor wrote
+  reached no terminal (mcpp#1185, SPEC-004 §9 item 19).
+- `flags` of a target row a platform defines (`[[platform.define]]`) are in the key of a package in the build cache. A
+  dependency compiled for a row's earlier words was taken for its new ones, and nothing said so. They reach every compile
+  without `march` beside them, the `std` module included, and one that holds a blank is one word
+  (`-D__WINT_TYPE__=unsigned int`) (SPEC-016 §2.1).
+- A package that registers a command of another package, as `meson` does with a script of `python`, no longer takes that
+  package's own commands out of an environment (xlings 2027.1.1.2, openxlings/xlings#831).
+
+### Changed
+
+- The deprecated readings of a manifest are removed from mcpp 2028.1, all seventeen of them at once. They had named three
+  months of 2027, the first of them January (`[indices]` and `[toolchain]` of a workspace root read by position, among
+  others); each still works and warns as before, with the new month (docs/51).
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.8` by default (the openkal 0.27.8 family, libokrt
+  1.0.3, openkal-image 0.10.8): an image knows every directory it is given, where its C library knew 64, and the time zone
+  on Windows; a program is held to its files, its programs and its network on macOS and Windows, and on Linux 6.2 and
+  later where it gets no namespace; an `.okb` may hold several programs, each started by its name. A package that needs
+  openkal 0.27.7, which the group before did not have, builds for an image without naming a platform.
+
 ## [2026.12.31.1] - 2026-12-31
 
 ### Added

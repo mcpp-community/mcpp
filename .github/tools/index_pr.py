@@ -7,9 +7,10 @@ release-publication §1.2 B2).
 
 Reads the sealed release manifest (`mcpp-release.json`, schema 2: the okb and
 its sha256, and the hosts the bundle carries a runner for), appends the version
-to the recipe's `linux`, `macosx` and `windows` tables of
-openxlings/xim-pkgindex `pkgs/<p>/<project>.lua` as an okb entry -- for each
-architecture a table lists, the GLOBAL url on github.com/xlings-res, the CN url
+to openxlings/xim-pkgindex `pkgs/<p>/<project>.lua` as an okb entry -- in the
+recipe's `openkal` table, which the systems inherit (design 2027-01-01 §5.7),
+and in a recipe without one in its `linux`, `macosx` and `windows` tables; for
+each architecture a table lists, the GLOBAL url on github.com/xlings-res, the CN url
 on gitcode.com/xlings-res and the digest, one for all of them since the `.okb`
 is one file (the shape the index's updater writes and verifies) -- moves each table's
 `latest` to it, and opens a pull request from the branch
@@ -40,6 +41,8 @@ INDEX_REPO = os.environ.get("INDEX_REPO", "openxlings/xim-pkgindex")
 RES_OWNER = "xlings-res"
 # The manifest's system words, as the recipe's tables name them.
 TABLE = {"linux": "linux", "macos": "macosx", "windows": "windows"}
+# The platform of the okb itself: its images start on every system.
+IMAGES = "openkal"
 
 
 def entries(manifest: dict) -> dict[str, tuple[list[str], str]]:
@@ -85,7 +88,7 @@ def served(text: str) -> dict[str, set[str]]:
     recipe states none, and every architecture the bundle runs on is written."""
     head = text.split("    xpm = {", 1)[0]
     out: dict[str, set[str]] = {}
-    for table in TABLE.values():
+    for table in (IMAGES, *TABLE.values()):
         m = re.search(rf"^\s+{table} = \{{\n((?:\s+\w+ = \"https?://[^\"]+\",\n)+)\s+\}}", head, re.M)
         if m:
             out[table] = set(re.findall(r"^\s+(\w+) = ", m.group(1), re.M))
@@ -94,8 +97,12 @@ def served(text: str) -> dict[str, set[str]]:
 
 def edit(text: str, project: str, version: str, tables: dict[str, tuple[list[str], str]]) -> str:
     """The recipe with the version appended to each table and `latest` moved to it, for the
-    architectures the recipe serves. A table that already holds the version is left as it is."""
+    architectures the recipe serves. A table that already holds the version is left as it is.
+    A recipe with a table of images gets the version there alone, for every architecture the
+    okb holds."""
     serves = served(text)
+    if re.search(rf"^        {IMAGES} = \{{\n", text, re.M):
+        tables = {IMAGES: (sorted({a for arches, _ in tables.values() for a in arches}), next(iter(tables.values()))[1])}
     for table, (arches, sha) in tables.items():
         if table in serves:
             arches = [a for a in arches if a in serves[table]]
@@ -170,8 +177,8 @@ def main() -> int:
               "Merge after that.")
         body = "\n".join([
             marker(a.project, version),
-            f"Append `xim:{a.project}@{version}`, the release's okb, to the linux, macosx and windows "
-            "tables and move `latest` to it. Existing versions are unchanged.",
+            f"Append `xim:{a.project}@{version}`, the release's okb, to the recipe (`xpm.openkal`, or the table of "
+            "each system) and move `latest` to it. Existing versions are unchanged.",
             "",
             f"The digests are those of the sealed release manifest (`mcpp-release.json` of "
             f"{manifest.get('tag', version)}, commit {manifest.get('commit', '?')}).",

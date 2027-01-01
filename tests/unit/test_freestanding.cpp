@@ -6,12 +6,16 @@ import mcpp.freestanding.target;
 import mcpp.freestanding.linkline;
 import mcpp.freestanding.runner;
 import mcpp.toolchain.triple;
+import mcpp.toolchain.target_rows;
+import mcpp.toolchain.target_schema;
 import mcpp.provider.xlings;
 import mcpp.build.build_program;
 
 using namespace mcpplibs::mtest;
 
 using namespace mcpp::freestanding;
+
+namespace { const auto as_is = [](std::string_view w) { return std::string(w); }; }
 
 // ── the target table ────────────────────────────────────────────────────────
 
@@ -70,6 +74,41 @@ UTest compile_flags_carry_the_isa_and_freestanding{"FreestandingTarget/CompileFl
     expect(bool(has("-nostdinc++")));
 }};
 
+// A ROW A PLATFORM DEFINES, WITH AN OPERATING SYSTEM UNDER IT: any column that says something to the compiler is its
+// description (2026.12.31.2). `flags` and `code-model` without `march` were dropped and nothing said so.
+UTest a_defined_rows_flags_need_no_march{"FreestandingTarget/ADefinedRowsFlagsNeedNoMarch", [] {
+    namespace tg = mcpp::toolchain::target;
+    tg::DefinitionSet set;
+    set.source = "test:a-defined-rows-flags";
+    for (auto [os, flag] : { std::pair{"toyflags", "-D__WINT_TYPE__=unsigned int"}, {"toyplain", ""} }) {
+        tg::Row r{};
+        r.triple       = set.keep(std::format("x86_64-{}", os));
+        r.arch         = set.keep("x86_64");
+        r.os           = set.keep(os);
+        r.objectFormat = set.keep("elf");
+        r.execution    = set.keep(os);
+        r.defined      = true;
+        if (*flag) r.flags = set.keep(std::vector<std::string>{flag});
+        set.rows.push_back(r);
+    }
+    tg::define(std::move(set));
+    expect(eq(hosted_row_words("x86_64-toyflags"), std::vector<std::string>{"-D__WINT_TYPE__=unsigned int"}));
+    expect(hosted_row_words("x86_64-toyplain").empty());
+    expect(hosted_row_words("x86_64-linux-gnu").empty());
+    expect(hosted_row_words("riscv64-none-elf").empty()) << "a bare-metal row's words come with the engine's convention";
+}};
+
+// One flag is one word of the command, whatever it holds.
+UTest a_flag_with_a_blank_is_one_word{"FreestandingTarget/AFlagWithABlankIsOneWord", [] {
+    auto s = resolve("riscv64-none-elf");
+    expect(fatal(s.has_value()));
+    static constexpr std::string_view two[] = { "-D__WINT_TYPE__=unsigned int" };
+    s->extra = two;
+    const auto quoted = [](std::string_view w) { return w.contains(' ') ? std::format("'{}'", w) : std::string(w); };
+    expect(compile_prefix(*s, quoted).contains(" '-D__WINT_TYPE__=unsigned int' "));
+    expect(link_flags(*s, {}, [](const std::filesystem::path& p) { return p.string(); }, quoted).contains(" '-D__WINT_TYPE__=unsigned int' "));
+}};
+
 // ── the link line ───────────────────────────────────────────────────────────
 
 UTest carries_target_selection_and_refuses_the_hosted_world{"FreestandingLink/CarriesTargetSelectionAndRefusesTheHostedWorld", [] {
@@ -79,7 +118,7 @@ UTest carries_target_selection_and_refuses_the_hosted_world{"FreestandingLink/Ca
     in.lld = "/payload/bin/ld.lld";
     auto line = link_flags(*s, in, [](const std::filesystem::path& p) {
         return p.string();
-    });
+    }, as_is);
 
     // --target is the load-bearing one: clang is ONE binary for every target,
     // so without it the link silently produces host objects.
@@ -96,7 +135,7 @@ UTest addresses_the_linker_by_path_not_by_name{"FreestandingLink/AddressesTheLin
     in.lld = "/payload/bin/ld.lld";
     auto line = link_flags(*s, in, [](const std::filesystem::path& p) {
         return p.string();
-    });
+    }, as_is);
     // `-fuse-ld=lld` resolves through PATH and finds GNU ld on any machine
     // with binutils earlier on it, which then dies with "unrecognised
     // emulation mode: elf64lriscv". Reproduced 2026-08-19.
@@ -110,11 +149,11 @@ UTest linker_script_only_when_one_is_supplied{"FreestandingLink/LinkerScriptOnly
     auto esc = [](const std::filesystem::path& p) { return p.string(); };
 
     LinkInputs none;
-    expect(eq(link_flags(*s, none, esc).find(" -T "), std::string::npos));
+    expect(eq(link_flags(*s, none, esc, as_is).find(" -T "), std::string::npos));
 
     LinkInputs with;
     with.linkerScript = "/board/link.ld";
-    expect(ne(link_flags(*s, with, esc).find(" -T /board/link.ld"), std::string::npos));
+    expect(ne(link_flags(*s, with, esc, as_is).find(" -T /board/link.ld"), std::string::npos));
 }};
 
 UTest lld_is_identified_by_its_own_version_output{"FreestandingLink/LldIsIdentifiedByItsOwnVersionOutput", [] {

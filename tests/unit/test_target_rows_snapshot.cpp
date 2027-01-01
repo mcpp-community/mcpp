@@ -68,7 +68,7 @@ std::string facts_of(const tr::Triple& t) {
         line("fs.compile+rt", join(fs::compile_flags(*s, true)));
         auto esc = [](const std::filesystem::path& p) { return p.generic_string(); };
         fs::LinkInputs in{ "/lld", "/script.ld", "/sysroot/lib", {}, {} };
-        line("fs.link", fs::link_flags(*s, in, esc));
+        line("fs.link", fs::link_flags(*s, in, esc, [](std::string_view w) { return std::string(w); }));
         if (!s->lldEmulation.empty()) line("fs.link-direct", fs::link_flags_direct(*s, in, esc));
     }
     return o;

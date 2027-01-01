@@ -33,6 +33,16 @@ std::string usage_line(const Usage& u);
 // The complete lines of `text`; a line that is not a usage line is skipped.
 std::vector<Usage> parse_usage(std::string_view text);
 
+// A compiler that was held back for memory (`[build] memory_threshold`): a line of the same file, which
+// `parse_usage` passes over.
+struct MemoryWait {
+    long long     ms = 0;
+    std::uint64_t available = 0;   // as it was when the wait ended, in bytes
+    std::uint64_t threshold = 0;
+};
+std::string memory_wait_line(const MemoryWait& w);
+std::vector<MemoryWait> parse_memory_waits(std::string_view text);
+
 // An edge that ran: what ninja's log and the plan say of it, and what the executor measured.
 struct Edge {
     std::string                  output;     // its first output, as build.ninja spells it
@@ -127,6 +137,19 @@ std::vector<Usage> parse_usage(std::string_view text) {
         if (auto s = j.find("served"); s != j.end() && s->is_boolean()) u.served = s->get<bool>();
         out.push_back(std::move(u));
     }
+    return out;
+}
+
+std::string memory_wait_line(const MemoryWait& w) {
+    return json{{"memory_wait_ms", w.ms}, {"available", w.available}, {"threshold", w.threshold}}.dump() + "\n";
+}
+
+std::vector<MemoryWait> parse_memory_waits(std::string_view text) {
+    std::vector<MemoryWait> out;
+    for (const auto& j : objects(text))
+        if (const auto ms = jf::number(j, "memory_wait_ms"))
+            out.push_back({static_cast<long long>(*ms), jf::count(j, "available").value_or(0),
+                           jf::count(j, "threshold").value_or(0)});
     return out;
 }
 

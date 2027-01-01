@@ -212,7 +212,7 @@ okb 并回答本版本。
    （`MIRROR_MAX_PARALLEL`，默认 8），预算是**整条 leg 的 deadline**
    （`MIRROR_LEG_DEADLINE_GH` 600s / `_GITCODE` 2400s），不是 per-asset cap。GitCode 一支是一份 gitany 计划
    （确保 release、上传、读回比对 sha256），不是逐个探测。
-2. **向 `openxlings/xim-pkgindex` 开 bump PR**（okb 条目：每个平台表的每个架构同一份 sha256）。
+2. **向 `openxlings/xim-pkgindex` 开 bump PR**（okb 条目：写入 `xpm.openkal`，两个架构同一份 sha256；各系统的表继承它）。
 
 **为什么不是 per-asset cap**：实测（探针 PR #301）GitHub US runner 上传到
 `file.gitcode.com`（单 IP 华为云北京）只有 **0.012 MB/s** —— 而同一台 runner
@@ -274,14 +274,14 @@ git commit -am "ci: workspace mcpp bootstrap pin -> $NEW_VERSION (released, mirr
 `package 'mcpp@X.Y.Z' not found`。这就是 bump PR 里不许碰这两处的原因。
 
 **索引 PR 不要手写**：`publish-ecosystem` 已经开好了 bot PR —— 分支
-`bump/mcpp-<ver>`，提交者 `xlings-ci <ci@xlings.dev>`，diff 恒为 **+22/-3**。
-承重的是那三行删除：生成器对每个平台表**替换** `["latest"]` 那一行，而不是新增一行。
+`auto/bump-xim-mcpp`，提交者 `mcpp-release`，diff 恒为 **+17/-1**。
+承重的是那一行删除：生成器对 `xpm.openkal` **替换** `["latest"]` 那一行，而不是新增一行。
 收尾时只要合入它。
 
 2026-09-05 手写了一个平行的索引 PR（`xim-pkgindex#764`，分支 `feat/mcpp-<ver>`，
 +22/**-0**），两个缺陷一起产生：
 
-- 追加而非替换，于是每个平台表里有两个 `["latest"]` 键。Lua 表构造器以最后一次赋值
+- 追加而非替换，于是配方当时的每张表里有两个 `["latest"]` 键。Lua 表构造器以最后一次赋值
   为准，`latest` 静默解析回上一个发布。精确版本条目仍在且正确，**所以 mcpp 自己的
   CI（精确 pin）完全看不见**；只有不带版本的 `xlings install mcpp` 会拿到旧二进制。
 - 它先落地，bot 那份正确的 PR 变成冲突。解冲突时取 **bot 分支**那一侧的
@@ -336,7 +336,7 @@ gh workflow run bump-formula.yml -R mcpp-community/homebrew-mcpp
 | `mcpp X.Y.Z-1` 但 tag 是 `vX.Y.Z` | `modules/versioning/src/version.cppm` 版本未更新 | 在 PR 中同步版本号；已发布版本使用新 tag |
 | bump PR 里**所有** CI job 都红在 bootstrap，报 `package 'mcpp@X.Y.Z' not found` | 把 `xlings.toml` 的 bootstrap pin 一起 bump 了，CI 去装一个还没发布的版本 | 把 `xlings.toml` 回退到上一个已发布版本；不要修改运行时推导的 `MCPP_PIN` |
 | main 上**所有** workflow 都红在 bootstrap，报 `package 'mcpp@X.Y.Z' not found`，而该版本确实已发布并已合入索引 | pin 推得比索引指针稳定早；客户端读 CDN artifact 不读 git 树 | 等 `xim-index-pointers.json` 中 `xim` 的 `index_version` 等于索引 main 短 SHA 后重跑；不要改 pin |
-| `xlings install mcpp`（不带 `@版本`）装到**上一个**版本，而索引文件里明明有新版本 | 同一平台表里两个 `["latest"]` 键（手写索引 PR 追加而非替换），Lua 后写的赢 | 删掉陈旧的那行，使每个平台表只剩一个 `["latest"]`。**精确 pin 仍可用，所以 mcpp 自己的 CI 不会报这个** |
+| `xlings install mcpp`（不带 `@版本`）装到**上一个**版本，而索引文件里明明有新版本 | 同一平台表里两个 `["latest"]` 键（手写索引 PR 追加而非替换），Lua 后写的赢 | 删掉陈旧的那行，使每张表只剩一个 `["latest"]`。**精确 pin 仍可用，所以 mcpp 自己的 CI 不会报这个** |
 | 自查 `--version` 显示旧版本，但源码已改 | `target/.build/<key>/` 的指纹随版本变，`ls \| head -1` 取到了上一次构建的目录 | 用 `ls -dt … \| head -1` 取最新构建 |
 | Smoke test 输出旧版本 | CI 缓存了旧的 sandbox/target | 删除 GitHub Actions cache 后重跑 |
 | e2e `01_help_and_version.sh` 挂 | 只改了 `mcpp.toml` 没改 `modules/versioning/src/version.cppm`（它把两者交叉比对） | 同步两处正在构建的版本；注意这个 e2e 只在部分分片里跑，可能表现为"只有某个平台红" |

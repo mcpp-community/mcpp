@@ -613,7 +613,7 @@ kind = "lib"
         auto r = app.mcpp({"build"}, o);
         expect(fatal(e2e::succeeded(r))) << "A/D: the deprecated spellings stopped building\n" << s::text(r);
         expect(fatal(s::last_starting(app.mcpp({"run"}, o).out, "V=") == "V=42")) << "A/D: value";
-        expect(fatal(e2e::contains(s::text(r), "deprecated since mcpp 2026.10.11.1 and removed from mcpp 2027.1"))) << "A: the warning does not state both releases\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "deprecated since mcpp 2026.10.11.1 and removed from mcpp 2028.1"))) << "A: the warning does not state both releases\n" << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "[build-dependencies]"))) << "A: the warning does not name the canonical spelling";
         expect(fatal(e2e::contains(s::text(r), "plugin-imports-from-build-dependencies") || e2e::contains(s::text(r), "[build-dependencies] inner"))) << "D: the plugin's reading was not reported";
         for (const auto& f : s::find_files(app.at("target"), R"(rule\.m\.o)"))
@@ -623,7 +623,7 @@ kind = "lib"
         expect(fatal(e2e::contains(s::text(r), "host-module-in-dependencies"))) << "B: the use is not listed\n" << s::text(r);
         r = app.mcpp({"why", "compat", "--format", "json"}, o);
         expect(fatal(e2e::succeeded(r))) << "B: --format json failed";
-        expect(fatal(e2e::contains(r.out, "\"floor\": \"2027.1\""))) << "B: the JSON does not state the floor\n" << r.out;
+        expect(fatal(e2e::contains(r.out, "\"floor\": \"2028.1\""))) << "B: the JSON does not state the floor\n" << r.out;
         r = app.mcpp({"build", "--strict"}, o);
         expect(fatal(failed(r))) << "C: --strict accepted a deprecated reading\n" << s::text(r);
         expect(e2e::contains(s::text(r), "refuses the deprecated readings")) << "C: the refusal does not say why\n" << s::text(r);

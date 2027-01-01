@@ -111,11 +111,11 @@ def check_layout(text, numbered):
         assert lines[first].split()[0] == '1' and second.split()[0] == '2', text
         assert any(QUESTION in line and '[1-2] (1)' in line for line in lines[first + 2:]), text
         return
-    # The console window has no font for the dots: the cursor is the ASCII one.
-    assert lines[first].split()[0] == '>' and '>' not in second, text
+    # The console window has no font for the dots: the cursor is the ASCII one. Each row has the digit that answers it.
+    assert lines[first].split()[:2] == ['>', '1'] and second.split()[0] == '2' and '>' not in second, text
     question = next(i for i, line in enumerate(lines) if QUESTION in line)
     assert question == first - 2 and not lines[question + 1].strip(), text
-    assert lines[question].index('There') == lines[first].index('D:\\mcpp'), text
+    assert lines[question].index('There') == lines[first].index('1  D:\\mcpp'), text
 
 source = Path(os.environ['MCPP']).resolve()
 with tempfile.TemporaryDirectory(prefix='mcpp-console-menu-') as temporary:

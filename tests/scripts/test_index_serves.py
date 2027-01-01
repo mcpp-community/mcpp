@@ -107,6 +107,18 @@ class IndexServes(unittest.TestCase):
         self.assertEqual((code, out["verdict"]), (1, "lagging"))
         self.assertTrue(out["reason"].endswith("in windows"), out["reason"])
 
+    def test_a_version_in_the_table_of_the_images_is_there_for_every_system(self):
+        images = recipe(NEW, [NEW], tables=("openkal",))
+        systems = "".join(f'        {t} = {{\n            inherits = "openkal",\n            ["{OLD}"] = {{ }},\n        }},\n'
+                          for t in ("linux", "macosx", "windows"))
+        beside = images.replace("        openkal = {\n", systems + "        openkal = {\n")
+        after = images.replace("        },\n    },\n}\n", "        },\n" + systems + "    },\n}\n")
+        for text in (images, beside, after):
+            self.assertEqual(serves.lag(text, NEW, True), "")
+            self.assertIn("linux, macosx, windows", serves.lag(text, "2026.12.9.1", False))
+        self.assertEqual(serves.lag(beside, OLD, False), "")
+        self.assertIn("latest is not", serves.lag(beside, OLD, True))
+
     def test_latest_still_naming_the_old_version_fails_only_with_the_flag(self):
         self.fx.index(recipe(OLD, [NEW, OLD]))
         self.fx.release(NEW, 1)

@@ -43,12 +43,17 @@ export namespace mcpp::freestanding {
 // `-dumpmachine`) nothing about the driver's identity says which target is
 // wanted. Omit it and the build silently produces host objects — measured, and
 // the exact shape of the E1 defect this work exists to close.
-std::string compile_prefix(const Spec& s, bool targetCxxRuntime = false,
+//
+// `word` writes one word for the reader of the text (a graph, a shell): a flag of a row may hold a blank
+// (`-D__WINT_TYPE__=unsigned int`) and is one word of the command all the same.
+using WriteWord = std::function<std::string(std::string_view)>;
+
+std::string compile_prefix(const Spec& s, const WriteWord& word, bool targetCxxRuntime = false,
                                   bool hostedC = false);
 
 // Assembly goes through the C driver, which needs the same target selection
 // but none of the C++ dialect flags.
-std::string assemble_prefix(const Spec& s);
+std::string assemble_prefix(const Spec& s, const WriteWord& word);
 
 // What the link line must NOT do, spelled as flags:
 //   -nostdlib      no C runtime, no default libraries
@@ -73,7 +78,8 @@ struct LinkInputs {
 
 std::string link_flags(const Spec& s, const LinkInputs& in,
                               const std::function<std::string(
-                                  const std::filesystem::path&)>& esc);
+                                  const std::filesystem::path&)>& esc,
+                              const WriteWord& word);
 
 // The same link, expressed for `ld.lld` itself rather than for a driver.
 //
@@ -169,19 +175,20 @@ module :private;
 
 namespace mcpp::freestanding {
 
-std::string compile_prefix(const Spec& s, bool targetCxxRuntime,
+std::string compile_prefix(const Spec& s, const WriteWord& word, bool targetCxxRuntime,
                                   bool hostedC) {
     std::string out;
     out += " --target=" + std::string(s.target);
-    for (auto const& f : compile_flags(s, targetCxxRuntime, hostedC)) { out += ' '; out += f; }
+    for (auto const& f : compile_flags(s, targetCxxRuntime, hostedC)) { out += ' '; out += word(f); }
     return out;
 }
 
-std::string assemble_prefix(const Spec& s) { return compile_prefix(s); }
+std::string assemble_prefix(const Spec& s, const WriteWord& word) { return compile_prefix(s, word); }
 
 std::string link_flags(const Spec& s, const LinkInputs& in,
                               const std::function<std::string(
-                                  const std::filesystem::path&)>& esc)
+                                  const std::filesystem::path&)>& esc,
+                              const WriteWord& word)
 {
     std::string out;
     out += " --target=" + std::string(s.target);
@@ -191,7 +198,7 @@ std::string link_flags(const Spec& s, const LinkInputs& in,
     // two flags the argument governs — `-fno-exceptions`, `-fno-rtti` — say
     // nothing to a linker. Passing it would change no byte of the output while
     // suggesting it does.
-    for (auto const& f : compile_flags(s)) { out += ' '; out += f; }
+    for (auto const& f : compile_flags(s)) { out += ' '; out += word(f); }
     out += " -nostdlib -nostartfiles -static";
     // The link half of the pair set in mcpp.freestanding.target's
     // `compile_flags`. Routed through the driver, hence `-Wl,`.

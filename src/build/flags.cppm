@@ -1242,9 +1242,8 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
         compile_toolchain_flags = mcpp::toolchain::render_tokens(
             mcpp::toolchain::host_compile_tokens(plan.toolchain, hopt, ninjaEsc));
         // The machine description of a row a platform defines (E1, SPEC-016 §2.1).
-        if (auto spec = mcpp::freestanding::hosted_spec(plan.toolchain.targetTriple))
-            for (auto const& w : mcpp::freestanding::row_words(*spec))
-                compile_toolchain_flags += " " + w;
+        for (auto const& w : mcpp::freestanding::hosted_row_words(plan.toolchain.targetTriple))
+            compile_toolchain_flags += " " + ninja_command_word(w);
         for (auto const& w : mcpp::toolchain::apple_float_macro_words(plan.toolchain))
             compile_toolchain_flags += " " + ninja_command_word(w);
     } else {
@@ -2834,10 +2833,10 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
         if (auto spec = mcpp::freestanding::resolve(
                 *mcpp::toolchain::triple::parse(plan.toolchain.targetTriple))) {
             const auto prefix = mcpp::freestanding::compile_prefix(
-                *spec, plan.toolchain.targetCxxRuntime, plan.toolchain.hostedC);
+                *spec, ninja_command_word, plan.toolchain.targetCxxRuntime, plan.toolchain.hostedC);
             f.cxx += prefix;
             f.cc  += prefix;
-            f.as  += mcpp::freestanding::assemble_prefix(*spec);
+            f.as  += mcpp::freestanding::assemble_prefix(*spec, ninja_command_word);
 
             // ── The target's C library, from the TARGET, not from a package ──
             //
@@ -2901,7 +2900,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
                 fsLd = mcpp::freestanding::link_flags_direct(*spec, in, ninjaEsc);
             } else {
                 fsLd = isClangWithCfg ? " --no-default-config" : "";
-                fsLd += mcpp::freestanding::link_flags(*spec, in, ninjaEsc);
+                fsLd += mcpp::freestanding::link_flags(*spec, in, ninjaEsc, ninja_command_word);
             }
             f.ld  = fsLd + user_ldflags;
             f.ldC = f.ld;

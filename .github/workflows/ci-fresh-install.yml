@@ -201,7 +201,9 @@ jobs:
     name: Linux fresh install (${{ matrix.toolchain }})
     if: ${{ needs.gate.outputs.run == 'true' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # mcpp builds itself from nothing here: 24 to 44 minutes for one commit, by the processor the runner has
+    # (measured over five runs, 2026-12-29 to 2027-01-01; four of their twenty legs ended at 45 minutes).
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
