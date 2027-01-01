@@ -390,6 +390,12 @@ std::expected<Statement, std::string> parse_text(std::string_view text) {
         "\"msvc@system\"), {{ path = \"<dir>\" }}, or \"\" for no prebuilt C library", text));
 }
 
+// A LINUX IDENTITY'S ENVIRONMENT NAMES ITS C LIBRARY. None, and `gnu` with its variants (`gnueabihf`, `gnux32`), is glibc.
+// Another word is a platform's own (`x86_64-linux-ohos`), and what its C library is, its base says.
+static bool names_glibc(const triple::Triple& t) {
+    return t.os == "linux" && (t.env.empty() || t.env.starts_with("gnu"));
+}
+
 RowBase row_base(const triple::Triple& t) {
     const auto pkg = bit(Form::Package), loc = bit(Form::Locator),
                path = bit(Form::Path), empty = bit(Form::Empty);
@@ -428,7 +434,7 @@ RowBase row_base(const triple::Triple& t) {
     if (t.os == "linux" && t.is_musl())
         return {Address::GnuSysroot, static_cast<std::uint8_t>(pkg | loc | path | empty), "musl",
                 "a package, \"musl@system\", { path = \"<dir>\" } or \"\""};
-    if (t.os == "linux")
+    if (names_glibc(t))
         return {Address::GnuSysroot, static_cast<std::uint8_t>(pkg | loc | path | empty), "glibc",
                 "a package (\"xim:glibc@2.39\"), \"glibc@system\", { path = \"<dir>\" } or \"\""};
     return {Address::GnuSysroot, static_cast<std::uint8_t>(pkg | path | empty), {},
@@ -573,6 +579,7 @@ bool kernel_version_matches(const KernelVersion& measured, std::string_view stat
 
 std::string multiarch_tuple(const triple::Triple& t) {
     const bool musl = t.is_musl();
+    if (!musl && !names_glibc(t)) return {};
     struct Row { std::string_view arch, gnu, musl; };
     static constexpr Row kRows[] = {
         {"x86_64",      "x86_64-linux-gnu",      "x86_64-linux-musl"},

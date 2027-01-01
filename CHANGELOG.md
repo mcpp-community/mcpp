@@ -65,6 +65,9 @@
 
 - A platform named by its place (`platform = { path = "..." }`, `{ git = ... }`) whose manifest states a namespace other
   than `mcpplibs` was reported as a deprecated bare dependency key, which nobody had written.
+- A row a platform defines with an environment of its own (`x86_64-linux-ohos`) was taken for a row on glibc, and a base
+  package that states another C library (`provides = ["mcpp:c-abi=musl"]`) was refused. The environment names the C library
+  where it is none, `gnu` and its variants, or `musl`; for another word the base answers.
 - A row a platform defines with Linux's ABI for another system (`execution`), on a machine of the same architecture, was
   refused where its base carries no dynamic loader, as if this machine's loader started its programs (SPEC-016 §6).
 - Where a store held a version's release for the machine and another platform's (`1.0.0` and

@@ -401,6 +401,19 @@ constexpr Entry kEntries[] = {
              "A platform's build.mcpp states the platform's build, link and runner\n"
              "fields and the package formats it provides. Move any other directive to a\n"
              "package of the graph."},
+    {"library-not-at-hand", Kind::Reason,
+             "a library stated by name has no source in a link that a platform drives with `ld.lld`",
+             "An artifact linked so has no library of a system. The name is none of the\n"
+             "C library's, no file in a directory the build holds, and no library target\n"
+             "of a package of the graph. Depend on a package that provides it, or state\n"
+             "the library only where a system has it:\n"
+             "  [target.'cfg(not(os = \"<os>\"))'.build]\n"
+             "  ldflags = [\"-l<name>\"]"},
+    {"driver-word-in-link", Kind::Reason,
+             "a link statement holds a word that asks a compiler driver for a library, a run-time or a form of link, and a platform starts `ld.lld` for the link itself",
+             "`ld.lld` is started for itself, and nothing reads the word. State what it\n"
+             "asks for as a dependency, state the word only for the targets a compiler\n"
+             "driver links, or write a word of the linker's own as `-Wl,<word>`."},
     {"lock-wait-exceeded", Kind::Reason,
              "another run held a lock past the wait limit (`--lock-wait`, `MCPP_LOCK_WAIT`, `[build] lock_wait`); the message names the holder",
              "Let the run the message names finish and run again, or raise the limit\n"

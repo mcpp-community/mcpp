@@ -136,6 +136,11 @@ UTest each_row_takes_its_own_forms{"TargetBaseRows/EachRowTakesItsOwnForms", [] 
     expect(bool(tb::refusal(android, *tb::parse_text("path:/ndk"))));
     expect(eq(tb::row_base(android).address, tb::Address::DriverInternal));
 
+    // A platform's own environment names no C library the engine knows: its base answers, and no locator is taken.
+    expect(eq(tb::row_base(*parse("x86_64-linux-ohos")).family, ""));
+    expect(bool(tb::refusal(*parse("x86_64-linux-ohos"), *tb::parse_text("glibc@system"))));
+    expect(!tb::refusal(*parse("x86_64-linux-ohos"), *tb::parse_text("path:/sdk")));
+
     expect(eq(tb::row_base(*parse("riscv64-none-elf")).address, tb::Address::Multilib));
     expect(eq(tb::row_base(*parse("aarch64-macos")).address, tb::Address::AppleIsysroot));
 }};
@@ -192,6 +197,8 @@ UTest multiarch_tuples_are_debians_table{"TargetBaseMeasure/MultiarchTuplesAreDe
     expect(eq(tb::multiarch_tuple(*parse("x86_64-linux-gnu")), "x86_64-linux-gnu"));
     expect(eq(tb::multiarch_tuple(*parse("aarch64-linux-gnu")), "aarch64-linux-gnu"));
     expect(eq(tb::multiarch_tuple(*parse("x86_64-linux-musl")), "x86_64-linux-musl"));
+    // A platform's own environment is no row of Debian's table.
+    expect(eq(tb::multiarch_tuple(*parse("x86_64-linux-ohos")), ""));
 }};
 
 UTest payload_layout_is_not_a_sysroot{"TargetBaseMeasure/PayloadLayoutIsNotASysroot", [] {

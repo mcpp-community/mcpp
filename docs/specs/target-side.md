@@ -143,7 +143,9 @@ mcpp:<层名>[=<实现名>]
   `-stdlib=` 取该层的库名;这与工具链载荷旁有无驱动的配置文件(`<驱动>.cfg`)无关,配置文件只决定是否写出
   `--no-default-config`。依赖图供给 `c-abi` 或 `c++-abi` 时的 `-nostdlibinc` 与 `-nostdinc++` 同此
   (mcpp >= 2026.11.19.1,mcpp#965;此前没有配置文件的载荷,即 Windows 的 LLVM 载荷,两者都不写出)。
-- `provides` 是声明(§2.4):测量回答不了 C 库时,`mcpp:c-abi` 回答它。
+- `provides` 是声明(§2.4):测量回答不了 C 库时,`mcpp:c-abi` 回答它。Linux 身份的环境为空、`gnu` 及其变体时 C 库是 glibc,
+  为 `musl` 时是 musl,基座的 C 库与之不符时拒绝;其他环境(平台定义的行,如 `x86_64-linux-ohos`)的 C 库由基座回答
+  (mcpp >= 2027.1.2.1)。
 - driver-internal 的 MinGW-w64 行上,基座包是 clang 的 sysroot;静态链接取基座的归档而非其导入库(SPEC-016 §3)。
 
 #### 2.5.1 由加载器供给系统的行 已实现(mcpp >= 2026.12.26.1)

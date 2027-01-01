@@ -480,7 +480,6 @@ notice build/msvc-nostdlib
 notice bundle-lacks-target
 notice host-input
 notice machine-path-in-manifest
-notice platform/starter
 notice toolchain/default-changed
 notice toolchain/tree-holds-two-families
 notice xlings-toml-unused
