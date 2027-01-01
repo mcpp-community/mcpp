@@ -640,7 +640,7 @@ int main() {
                                                    "[build]\nldflags = [{}]\n[targets.words]\nkind = \"lib\"\n", ldflags));
         };
         app.write("pkg/src/words.cppm", "export module words;\n");
-        words("\"-pthread\", \"-rdynamic\", \"-lm\", \"-Wl,--gc-sections\"");
+        words("\"-pthread\", \"-rdynamic\", \"-lm\", \"-Wl,--gc-sections\", \"-fuse-ld=lld\", \"-fPIC\", \"-fstack-protector-strong\"");
         app.write("mcpp.toml", app.read("mcpp.toml") + "\n[dependencies]\nwords = { path = \"pkg\" }\n");
         auto r = app.mcpp({"build", "--target", "x86_64-openkal"});
         expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r);

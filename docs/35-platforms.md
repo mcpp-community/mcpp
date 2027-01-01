@@ -435,9 +435,14 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
 - **Words of a compiler driver in `ldflags`** (releases after 2026.12.31.2).
   `ld.lld` is started for itself, so `-Wl,` is unwrapped, `-pthread` is written as
   `-lpthread` (answered by the C library's names) and `-rdynamic` as
-  `--export-dynamic`. A driver's word the linker has none for (`-fopenmp`,
-  `-march=`, `-static-libgcc`) refuses the build before the link
-  (`driver-word-in-link`), naming the package that stated it.
+  `--export-dynamic`. Words that only steer a driver or its compiler
+  (`-fuse-ld=`, `-flto*`, `-fPIC`, `-fno-*`, `-fstack-*`, `-fvisibility*`,
+  `-march=`, `-std=`, `-stdlib=`, warnings and the like) are left out of the
+  link. A word that asks for a library, a run-time or a form of link that
+  needs a driver (`-fopenmp`, `-fsanitize*`, `-fprofile*`, `-static-libgcc`,
+  `-rtlib=`, `-m32`, `--target=` and the like) refuses the build before the
+  link (`driver-word-in-link`), naming the package that stated it. What `-Wl,`
+  and `-Xlinker` carry is the linker's own (SPEC-013 §9.2).
 - **Images that packages carry** (2026.12.26.1+). A shared image that a
   dependency's link statement names, with the suffix of `shared`, is part of
   `{needed}`; with `driver = "lld"` it is also placed beside the programs.

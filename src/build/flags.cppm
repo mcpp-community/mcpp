@@ -35,8 +35,8 @@ std::vector<std::filesystem::path> searched_directories(const std::filesystem::p
 bool library_at_hand(const BuildPlan& plan, std::span<const std::filesystem::path> dirs, const std::string& name);
 // Whether an entry of `[runtime] libraries` is a word or a file, and not a name for `-l` to find.
 bool names_its_file(const std::string& library);
-// A word of `words` that is a compiler driver's and that the linker has none for, or empty: a link the linker is
-// started for itself (`[platform.link] driver = "lld"`) has no driver to read it.
+// A word of `words` that asks a compiler driver for a library, a run-time or a form of the link, or empty: a link the
+// linker is started for itself (`[platform.link] driver = "lld"`) has no driver to answer it.
 std::string driver_only_word(const std::vector<std::string>& words);
 
 struct CompileFlags {
@@ -507,40 +507,65 @@ bool is_loader_relative_search_path(std::string_view entry) {
     return false;
 }
 
+// A COMPILER DRIVER'S WORDS in a link the linker is started for itself (`[platform.link] driver = "lld"`), in two sets.
+//
+// Those that steer a driver or its compiler and ask nothing of that link: left out of the words the linker is given.
+constexpr std::string_view kSteeringWords[] = { "-pipe", "-nostdinc", "-fexceptions", "-ffunction-sections",
+    "-fdata-sections" };
+constexpr std::string_view kSteeringPrefixes[] = { "-fuse-ld=", "-flto", "-fPIC", "-fpic", "-fPIE", "-fpie", "-fno-",
+    "-fstack-", "-fvisibility", "-march=", "-mcpu=", "-mtune=", "-mabi=", "-mfpu=", "-mfloat-abi=", "-msse", "-mavx",
+    "-std=", "-stdlib=", "--stdlib=" };
+// Those that ask for a library, a run-time or a form the link would then not have: refused. (`-Wa,` and `-Wp,` pass
+// words to a program the link does not start, and are refused with them.)
+constexpr std::string_view kAskingWords[] = { "-static-pie", "-nodefaultlibs", "-nostartfiles", "-nostdlib++", "-m32",
+    "-m64", "-mx32", "-mwindows", "-mconsole", "-municode", "-mthreads", "-target", "-framework" };
+constexpr std::string_view kAskingPrefixes[] = { "-fopenmp", "-fopenacc", "-fsanitize", "-fprofile", "-fcoverage",
+    "-static-lib", "-shared-lib", "-rtlib=", "--rtlib=", "-unwindlib=", "--unwindlib=", "--target=", "-Wa,", "-Wp," };
+
+bool one_of(std::string_view word, std::span<const std::string_view> whole, std::span<const std::string_view> begun) {
+    return std::ranges::contains(whole, word)
+        || std::ranges::any_of(begun, [&](std::string_view b) { return word.starts_with(b); });
+}
+
+// A steering word: one of the first set, or a warning's (`-W<warning>`, which `-Wl,`, `-Wa,` and `-Wp,` are not).
+bool steers_the_driver(std::string_view word) {
+    if (word.starts_with("-W") && !word.starts_with("-Wl,") && !word.starts_with("-Wa,") && !word.starts_with("-Wp,"))
+        return true;
+    return one_of(word, kSteeringWords, kSteeringPrefixes);
+}
+
 // The words of `words` as the linker takes them: what follows `-Wl,` split at
-// its commas, `-Xlinker` dropped from before its word, and a driver's word that
-// asks for what the linker has a word for written as that word.
+// its commas and the word behind `-Xlinker` as it stands; a driver's word that
+// asks for what the linker has a word for written as that word, and one that
+// only steers a driver left out.
 std::vector<std::string> linker_words_of(const std::vector<std::string>& words) {
     std::vector<std::string> out;
+    bool linkers = false;   // the word is the linker's as it stands
     for (auto const& word : words) {
-        if (word == "-Xlinker") continue;
+        if (std::exchange(linkers, false)) { out.push_back(word); continue; }
+        if (word == "-Xlinker") { linkers = true; continue; }
         // `-pthread` asks for the C library's threads, which the data that answers `-lpthread` answers.
         if (word == "-pthread") { out.emplace_back("-lpthread"); continue; }
         if (word == "-rdynamic") { out.emplace_back("--export-dynamic"); continue; }
-        if (!word.starts_with("-Wl,")) {
+        if (word.starts_with("-Wl,")) {
+            for (auto part : std::views::split(std::string_view(word).substr(4), ','))
+                out.emplace_back(std::string_view(part));
+        } else if (!steers_the_driver(word)) {
             out.push_back(word);
-            continue;
         }
-        for (auto part : std::views::split(std::string_view(word).substr(4), ','))
-            out.emplace_back(std::string_view(part));
     }
     return out;
 }
 
 std::string driver_only_word(const std::vector<std::string>& words) {
-    // By name, as `ld.lld` refuses them or reads them as another word: its own `-f...` and `-m <emulation>` stay.
-    constexpr std::string_view kWhole[] = { "-m32", "-m64", "-mx32", "-mwindows", "-mconsole", "-municode", "-mthreads",
-        "-static-pie", "-nodefaultlibs", "-nostartfiles", "-nostdlib++", "-nostdinc", "-pipe", "-Wall", "-Wextra",
-        "-Werror", "-target", "-framework" };
-    constexpr std::string_view kBegun[] = { "-fopenmp", "-fopenacc", "-fsanitize", "-fno-", "-flto", "-fPIC", "-fpic",
-        "-fPIE", "-fpie", "-fuse-ld=", "-fprofile", "-fcoverage", "-fstack-", "-fvisibility", "-ffunction-sections",
-        "-fdata-sections", "-fexceptions", "-march=", "-mcpu=", "-mtune=", "-mabi=", "-mfpu=", "-mfloat-abi=",
-        "-msse", "-mavx", "-std=", "-stdlib=", "--stdlib=", "-rtlib=", "--rtlib=", "-unwindlib=", "--unwindlib=",
-        "--target=", "-static-lib", "-shared-lib", "-Wa,", "-Wp," };
-    for (auto const& word : linker_words_of(words))
-        if (std::ranges::contains(kWhole, std::string_view(word))
-            || std::ranges::any_of(kBegun, [&](std::string_view b) { return word.starts_with(b); }))
-            return word;
+    // The driver's own words only: what `-Wl,` and `-Xlinker` carry is the linker's, which answers it itself. By
+    // name, since `ld.lld` reads its own `-f...` and `-m <emulation>` words.
+    bool linkers = false;
+    for (auto const& word : words) {
+        if (std::exchange(linkers, false)) continue;
+        if (word == "-Xlinker") linkers = true;
+        else if (one_of(word, kAskingWords, kAskingPrefixes)) return word;
+    }
     return {};
 }
 
@@ -584,7 +609,6 @@ std::vector<std::string> named_libraries(const std::vector<std::string>& words) 
 
 std::vector<std::string> without_libraries(const std::vector<std::string>& words,
                                            const std::set<std::string>& names) {
-    if (names.empty()) return words;
     const auto at = linker_words_of(words);
     std::vector<std::string> out;
     for (std::size_t i = 0; i < at.size(); ++i) {
@@ -1683,7 +1707,7 @@ CompileFlags compute_flags_impl(const BuildPlan& plan, bool packageLinkFlags) {
     // A platform's direct link is the linker's own: a word a driver would pass
     // on (`-Wl,a,b`, `-Xlinker a`) reaches it as the driver would pass it.
     if (plan.platform.fields.link.driver.value == "lld")
-        linkWords = without_libraries(linker_words_of(linkWords), plan.answeredLibraries);
+        linkWords = without_libraries(linkWords, plan.answeredLibraries);
     for (auto const& word : linkWords) {
         const auto rendered = ninja_command_word(normalize_ldflag(plan.projectRoot, word));
         if (plan.cxxIsland && std::ranges::find(plan.cxxIsland->namedWords, word)

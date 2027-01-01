@@ -400,9 +400,20 @@ mcpp 默认平台的每个 ok 镜像在存储中没有该工具的机器上都�
 - 其余名称使构建在链接**之前**被拒绝,诊断**必须**指名陈述该名称的包(或平台)与目标,并给出两条出路:依赖提供它的包,或
   只在有它的系统上陈述它(`[target.'cfg(not(os = "<os>"))'.build]`),理由码 `library-not-at-hand`。原生目标与
   `driver = "compiler"` 的链接不受本条约束。
-依赖与根包 `ldflags` 中编译器驱动的词,链接器有对应写法的按对应写法写入:`-Wl,` 展开;`-pthread` 写作 `-lpthread`,按上述
-名称回应;`-rdynamic` 写作 `--export-dynamic`。没有对应写法的(`-fopenmp`、`-march=`、`-static-libgcc` 之类)使构建在链接
-**之前**被拒绝,诊断指名陈述它的包与目标,理由码 `driver-word-in-link`(mcpp 2026.12.31.2 之后;e2e 1233)。
+依赖、根包与平台的链接陈述中编译器驱动的词按下列规则处理(mcpp 2026.12.31.2 之后;单元测试
+`DirectLink/ADriversWordsAreLeftOutOrRefused`,e2e 1233);`-Wl,` 与 `-Xlinker` 携带的词是链接器的词,原样写入。
+
+- 链接器有对应写法的按对应写法写入:`-Wl,` 展开;`-pthread` 写作 `-lpthread`,按上述名称回应;`-rdynamic` 写作
+  `--export-dynamic`。
+- 只指挥驱动或其编译器、对这个链接没有要求的词**不写入**链接命令:`-fuse-ld=`、`-flto*`、位置无关(`-fPIC`、`-fpic`、
+  `-fPIE`、`-fpie`)、`-fno-*`、`-fstack-*`、`-fvisibility*`、`-ffunction-sections`、`-fdata-sections`、`-fexceptions`、
+  `-march=`、`-mcpu=`、`-mtune=`、`-mabi=`、`-mfpu=`、`-mfloat-abi=`、`-msse*`、`-mavx*`、`-std=`、`-stdlib=`、
+  `-pipe`、`-nostdinc`,以及 `-Wl,`、`-Wa,`、`-Wp,` 之外的 `-W<警告>`。
+- 要求一个库、一个运行时或一种链接形式、而链接器单独启动时无法给出的词(`-fopenmp`、`-fopenacc`、`-fsanitize*`、
+  `-fprofile*`、`-fcoverage*`、`-static-pie`、`-nostdlib++`、`-nodefaultlibs`、`-nostartfiles`、`-static-lib*`、
+  `-shared-lib*`、`-rtlib=`、`-unwindlib=`、`-framework`、`-mwindows`、`-mconsole`、`-municode`、`-mthreads`、`-m32`、
+  `-m64`、`-mx32`、`-target`、`--target=`,以及交给链接不启动的程序的 `-Wa,`、`-Wp,`)使构建在链接**之前**被拒绝,
+  诊断指名陈述它的包与目标,理由码 `driver-word-in-link`。
 
 同一构建中的共享库以文件写入命令行,不写作 `-l<名>`:`-l` 查找的是 ELF 系统的文件名。
 

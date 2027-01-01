@@ -817,7 +817,7 @@ a program classifying the outcome reads `reason`:
 | `platform-version-group` | a package of the platform's version group is in the graph at another version *(2026.10.27.1+)*, or no release of a platform series admits the build's requests *(2026.11.19.1+)* |
 | `platform-phase-directive` | a platform's plugin stated a directive its phase does not take *(2026.10.27.1+)* |
 | `library-not-at-hand` | a library stated by name has no source in a link that a platform drives with `ld.lld` *(releases after 2026.12.31.2)* |
-| `driver-word-in-link` | a link statement holds a word of a compiler driver that `ld.lld`, which a platform drives the link with, has no word for *(releases after 2026.12.31.2)* |
+| `driver-word-in-link` | a link statement holds a word that asks a compiler driver for a library, a run-time or a form of link, and a platform starts `ld.lld` for the link itself *(releases after 2026.12.31.2)* |
 | `lock-wait-exceeded` | another run held a lock past the wait limit (`--lock-wait`, `MCPP_LOCK_WAIT`, `[build] lock_wait`); the message names the holder *(2026.12.4.1+)* |
 | `lock-unavailable` | the system cannot lock a file mcpp needs: permissions, a read-only or lockless file system, no descriptor left; waiting would not end *(2026.12.4.1+)* |
 | `vcs-unavailable` | `mcpp new` was asked for a repository and git cannot run *(2026.12.4.1+)* |

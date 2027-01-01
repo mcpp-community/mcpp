@@ -567,8 +567,6 @@ static std::expected<void, std::string> step1_define_early_toolchain_closures(Pr
     return {};
 }
 
-// The closures that answer "is MSVC usable here" and "what would a native
-// build pick", and the Windows first run that seeds the GNU target from them.
 // A TOOLCHAIN STATED FOR THIS MACHINE DECIDES THE TARGET where it names one of its own, or is of another family than
 // the one the environment's target is built with: the build then stays this machine's, as it was.
 static bool step1_stated_toolchain_decides(const PrepareState& state, const std::string& target) {
@@ -604,6 +602,8 @@ static void step1_environment_target(PrepareState& state) {
         state.environmentOrder += (state.environmentOrder.empty() ? "" : ", ") + platform;
 }
 
+// The closures that answer "is MSVC usable here" and "what would a native
+// build pick", and the Windows first run that seeds the GNU target from them.
 static void step1_define_host_default_closures(PrepareState& state) {
     // ─── Windows first run without Visual Studio ────────────────────────
     // The host triple on Windows is MSVC-ABI, so the historical default

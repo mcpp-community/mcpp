@@ -333,8 +333,11 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   （`library-not-at-hand`），并指名陈述它的包：依赖提供它的包，或只在有它的系统上陈述它
   （`[target.'cfg(not(os = "openkal"))'.build]`）。
 - **`ldflags` 中编译器驱动的词**（2026.12.31.2 之后的发布）。`ld.lld` 由平台直接调用，因此 `-Wl,` 展开，`-pthread` 写作
-  `-lpthread`（按 C 库包含的名称回应），`-rdynamic` 写作 `--export-dynamic`。链接器没有对应写法的驱动词（`-fopenmp`、
-  `-march=`、`-static-libgcc`）使构建在链接之前被拒绝（`driver-word-in-link`），并指名陈述它的包。
+  `-lpthread`（按 C 库包含的名称回应），`-rdynamic` 写作 `--export-dynamic`。只指挥驱动或其编译器的词（`-fuse-ld=`、
+  `-flto*`、`-fPIC`、`-fno-*`、`-fstack-*`、`-fvisibility*`、`-march=`、`-std=`、`-stdlib=`、警告等）不写入链接。要求
+  一个库、一个运行时或一种需要驱动才能给出的链接形式的词（`-fopenmp`、`-fsanitize*`、`-fprofile*`、`-static-libgcc`、
+  `-rtlib=`、`-m32`、`--target=` 等）使构建在链接之前被拒绝（`driver-word-in-link`），并指名陈述它的包。`-Wl,` 与
+  `-Xlinker` 携带的词是链接器的词（SPEC-013 §9.2）。
 - **依赖包携带的映像**（2026.12.26.1+）。依赖的链接陈述所指名、后缀为 `shared` 的共享映像属于 `{needed}`；
   `driver = "lld"` 时它同时放置在程序旁。
 - **`-fvisibility=hidden` 下的导出**（2026.12.26.1+）。ELF 共享库的导出表由其包的目标文件生成：库以缺省可见性标注的

@@ -429,3 +429,28 @@ UTest a_range_of_a_package_states_what_decides{"LibraryRanges/AVersionByTheParts
     expect(states("libc++", "22.1.8", "23.1.3") == "23");
     expect(states("msvc-stl", "23.1.3", "14.44.35207") == "14.44");
 }};
+
+// SPEC-013 §9.2: in a link the linker is started for itself, a driver's word that only steers it is left out, one that
+// asks for what the link would then not have is refused, and what `-Wl,` and `-Xlinker` carry is the linker's.
+UTest a_drivers_words_are_left_out_or_refused{"DirectLink/ADriversWordsAreLeftOutOrRefused", [] {
+    using mcpp::build::driver_only_word;
+    using mcpp::build::without_libraries;
+    for (const std::string w : {"-fuse-ld=lld", "-flto=thin", "-fPIC", "-fpie", "-fno-plt", "-fstack-protector-strong",
+                                "-fvisibility=hidden", "-ffunction-sections", "-fdata-sections", "-fexceptions",
+                                "-march=x86-64-v2", "-mcpu=x", "-mtune=x", "-mabi=x", "-mfpu=x", "-mfloat-abi=hard",
+                                "-msse4.2", "-mavx2", "-std=c++23", "-stdlib=libc++", "-pipe", "-nostdinc", "-Wall",
+                                "-Werror", "-Wno-unused"}) {
+        expect(driver_only_word({w}).empty()) << w;
+        expect(without_libraries({w}, {}).empty()) << w;
+    }
+    for (const std::string w : {"-fopenmp", "-fopenacc", "-fsanitize=address", "-fprofile-generate",
+                                "-fcoverage-mapping", "-static-pie", "-nostdlib++", "-nodefaultlibs", "-nostartfiles",
+                                "-static-libgcc", "-shared-libgcc", "-rtlib=compiler-rt", "-unwindlib=libunwind",
+                                "-framework", "-mwindows", "-mconsole", "-municode", "-mthreads", "-m32", "-m64",
+                                "-mx32", "-target", "--target=x", "-Wa,--noexecstack", "-Wp,-DX"})
+        expect(driver_only_word({w}) == w) << w;
+    const std::vector<std::string> given{"-pthread", "-rdynamic", "-Wl,-z,now", "-Xlinker", "-fPIC", "-m", "elf_x86_64"};
+    expect(without_libraries(given, {}) ==
+           std::vector<std::string>{"-lpthread", "--export-dynamic", "-z", "now", "-fPIC", "-m", "elf_x86_64"});
+    expect(driver_only_word({"-Wl,-fopenmp", "-Xlinker", "-m32"}).empty());
+}};
