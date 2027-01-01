@@ -111,6 +111,20 @@ class IndexEntry(unittest.TestCase):
         linux = text.split("        linux = {")[1].split("        macosx = {")[0]
         self.assertIn("x86_64", linux)
 
+    def test_a_recipe_with_a_table_of_images_gets_the_version_there_alone(self):
+        recipe = RECIPE.replace("        linux = {\n", """        openkal = {
+            ["latest"] = { ref = "2026.11.12.2" },
+        },
+        linux = {
+            inherits = "openkal",
+""", 1)
+        text = index_pr.edit(recipe, "mcpp", MANIFEST["version"], index_pr.entries(MANIFEST))
+        self.assertEqual(text.count('["2026.11.13.1"] = {'), 1)
+        images = text.split("        openkal = {")[1].split("        linux = {")[0]
+        self.assertIn('["latest"] = { ref = "2026.11.13.1" }', images)
+        self.assertEqual(images.count('sha256 = "' + "c" * 64 + '"'), 2)
+        self.assertEqual(text.split("        linux = {")[1], recipe.split("        linux = {")[1])
+
     def test_a_schema_1_manifest_is_refused(self):
         with self.assertRaises(SystemExit):
             index_pr.entries({"schema": 1, "version": "1", "assets": []})

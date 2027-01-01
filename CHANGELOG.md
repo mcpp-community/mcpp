@@ -34,6 +34,11 @@
 - The deprecated readings of a manifest are removed from mcpp 2028.1, all seventeen of them at once. They had named three
   months of 2027, the first of them January (`[indices]` and `[toolchain]` of a workspace root read by position, among
   others); each still works and warns as before, with the new month (docs/51).
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.8` by default (the openkal 0.27.8 family, libokrt
+  1.0.3, openkal-image 0.10.8): an image knows every directory it is given, where its C library knew 64, and the time zone
+  on Windows; a program is held to its files, its programs and its network on macOS and Windows, and on Linux 6.2 and
+  later where it gets no namespace; an `.okb` may hold several programs, each started by its name. A package that needs
+  openkal 0.27.7, which the group before did not have, builds for an image without naming a platform.
 
 ## [2026.12.31.1] - 2026-12-31
 

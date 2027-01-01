@@ -157,18 +157,17 @@ tag 下绝不以不同内容覆盖。下游发布消费者（尤其 `tools/pypi/
 
 索引 PR 由发布自身写出（`.github/tools/index_pr.py`，2026.11.14.1+；此前请求索引的更新器提出，
 而更新器要等两端镜像都完成）：分支 `auto/bump-xim-mcpp`，提交者 `mcpp-release`，摘要取自封存的
-`mcpp-release.json`，diff 恒为 +32/-3：每个平台表增加该版本的 okb 条目——`mcpp-<version>.okb` 的 GLOBAL 与 CN
-两个地址，以及 bundle 在该系统上运行的每个架构一份摘要（Linux 与 macOS 两份，Windows 一份），即 xlings 的发布为
-`xim:xlings` 写的形状；recipe 的 `install` 把 okb 存为 `mcpp.okb`，以 `format = "ok"` 登记，索引的客户端下限
+`mcpp-release.json`，diff 恒为 +17/-1：`xpm.openkal`，即每个系统都能启动的映像的表，增加该版本的 okb 条目——两个架构各写
+`mcpp-<version>.okb` 的 GLOBAL 与 CN 两个地址及其摘要；recipe 的 `install` 把 okb 存为 `mcpp.okb`，以 `format = "ok"` 登记，索引的客户端下限
 （xlings 2026.12.18.1）读得了这种条目。正文以更新器的标记
 （`<!-- xpkgindex-update: {"id":"xim:mcpp","candidate":"<version>"} -->`）开头，更新器据此不再自行提出，
-并写明本次运行是否镜像了 GitCode。重复运行见到该标记即不再开 PR。承重的是那三行删除——脚本对每个
-平台表是**替换** `["latest"]` 那一行，而不是新增一行。手写一个索引 PR
+并写明本次运行是否镜像了 GitCode。重复运行见到该标记即不再开 PR。承重的是那一行删除——脚本对该表是
+**替换** `["latest"]` 那一行，而不是新增一行。手写一个索引 PR
 并不是等价的捷径；在发布生成的 PR 之外另开一个，代价有两份，2026-09-05 的
 `xim-pkgindex#764` 两份都付了：
 
 - 手写的 diff 把 `["latest"] = { ref = "<新版>" }` **追加**在原有那行上面
-  而不是替换它，于是每个平台表里留下两个 `["latest"]` 键。Lua 的表构造器
+  而不是替换它，于是配方当时的每张表里留下两个 `["latest"]` 键。Lua 的表构造器
   以最后一次赋值为准，`latest` 因此解析回上一个发布。精确版本条目存在且
   正确，所以每个按精确版本 pin 的消费者都是绿的——mcpp 自己的 CI 正是
   精确 pin，完全看不见这件事。只有不带版本的 `xlings install mcpp` 会
@@ -184,8 +183,8 @@ curl -fsSL https://raw.githubusercontent.com/openxlings/xim-pkgindex/main/pkgs/m
   | grep -n '\["latest"\]'
 ```
 
-恰好回来三行，每个平台表一行，且都指向刚发布的版本。出现第四行，或某一行
-指向上一个发布，就是上述的重复键缺陷。
+恰好回来一行，即 `xpm.openkal` 的那一行，且指向刚发布的版本：okb 是每个系统都能启动的
+映像，各系统的表继承它。出现第二行，或该行指向上一个发布，就是上述的重复键缺陷。
 
 ### 2.2 Arch Linux 的软件包
 
@@ -253,7 +252,7 @@ xlings install mcpp@$V -y
 
 索引是否服务某个版本由一个脚本回答，`.github/tools/index_serves.py <version> [--latest]`，读的是客户端读的通道：
 `xlings-res/xim-index` 的指针文件 `xim-index-pointers.json` 指名索引 artifact（release `v<index_version>`）；脚本核对
-artifact 的 sha256 与指针所记相同，并要求 `pkgs/m/mcpp.lua` 在每个平台表里都有该版本（带 `--latest` 时，每个表的
+artifact 的 sha256 与指针所记相同，并要求 `pkgs/m/mcpp.lua` 对每个系统都有该版本，在该系统的表或 `xpm.openkal` 中（带 `--latest` 时，该系统读到的
 `latest` 也是它）。它输出一个 JSON 对象，退出 0（已服务）、1（落后：release 不足 6 小时）、3（超期）或 2（通道读不到，或
 形状是脚本不认识的；格式变化是故障，不是延迟）。`ci-fresh-install` 与 `ci-bootstrap` 的 `latest` 作业都问它，都不等待。
 

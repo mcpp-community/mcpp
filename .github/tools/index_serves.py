@@ -6,8 +6,8 @@
 The one implementation of the question "can `xlings install mcpp@<version>` find
 it", asked of the channel clients read: the pointer file `xim-index-pointers.json`
 of xlings-res/xim-index names the index artifact (release `v<index_version>`);
-the artifact's `pkgs/m/mcpp.lua` carries a `["<version>"]` entry in each platform
-table of its `xpm`, and, with --latest, a `["latest"]` reference to that version.
+the artifact's `pkgs/m/mcpp.lua` carries a `["<version>"]` entry for each system
+in its `xpm` (the system's table, or the images' one), and, with --latest, a `["latest"]` reference to that version.
 The artifact's sha256 must equal the pointer's: a CDN edge that still serves the
 previous object fails it.
 
@@ -56,6 +56,9 @@ RECIPE = "pkgs/m/mcpp.lua"
 # The tables of the recipe's `xpm` a release must appear in: one per platform
 # archive the release publishes.
 TABLES = ("linux", "macosx", "windows")
+# The table of the images, which start on every system: a system reads it beside its own (xpkg 4.10), and a release
+# that is an okb is written there alone.
+IMAGES = "openkal"
 POINTER_FORMATS = (2,)
 GRACE_HOURS = 6.0
 ATTEMPTS = 3
@@ -138,16 +141,18 @@ def recipe_text(artifact: bytes) -> str:
 
 
 def tables(text: str) -> dict[str, str]:
-    """The text of each platform table of the recipe's `xpm`."""
+    """What each system reads of the recipe's `xpm`: its own table, and the images' after it."""
     head = re.search(r"^\s*xpm\s*=\s*\{\s*$", text, re.M)
     if not head:
         raise Undetermined(f"{RECIPE} has no xpm table")
     body = text[head.end():]
     starts = [(m.group(1), m.end()) for m in re.finditer(r"^\s*(\w+)\s*=\s*\{\s*$", body, re.M)
-              if m.group(1) in TABLES]
+              if m.group(1) in (IMAGES, *TABLES)]
     out = {}
     for i, (name, begin) in enumerate(starts):
         out[name] = body[begin:starts[i + 1][1] if i + 1 < len(starts) else len(body)]
+    if images := out.pop(IMAGES, None):
+        out = {t: out.get(t, "") + images for t in TABLES}
     missing = [t for t in TABLES if t not in out]
     if missing:
         raise Undetermined(f"{RECIPE} has no {', '.join(missing)} table in its xpm")

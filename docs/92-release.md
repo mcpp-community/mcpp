@@ -197,25 +197,24 @@ Two steps are **not** automated:
 The index PR is written by the release itself (`.github/tools/index_pr.py`,
 2026.11.14.1+; it used to ask the index's updater, which waited for both
 mirrors): branch `auto/bump-xim-mcpp`, commits by `mcpp-release`, the digests
-those of the sealed `mcpp-release.json`, and a diff that is invariably +32/-3:
-each platform table gains the version as an okb entry -- the GLOBAL and CN urls
-of `mcpp-<version>.okb` and one digest for every architecture the bundle runs
-that system on (two for Linux and macOS, one for Windows), the shape xlings'
-release writes for `xim:xlings` -- and the recipe's `install` keeps the okb as
+those of the sealed `mcpp-release.json`, and a diff that is invariably +17/-1:
+`xpm.openkal`, the table of the images every system starts, gains the version as
+an okb entry -- the GLOBAL and CN urls of `mcpp-<version>.okb` and its digest, for
+each of the two architectures -- and the recipe's `install` keeps the okb as
 `mcpp.okb` and registers it with `format = "ok"`, which the index's client floor
 (xlings 2026.12.18.1) reads.
 Its body starts with the updater's marker
 (`<!-- xpkgindex-update: {"id":"xim:mcpp","candidate":"<version>"} -->`), by
 which the updater makes no proposal of its own, and states whether the run
 mirrored GitCode. A run started again finds the marker and opens nothing. The
-three deletions are the load-bearing part — the script *replaces* each platform
-table's `["latest"]` line rather than adding one. A hand-written index PR is not
+deletion is the load-bearing part — the script *replaces* the table's
+`["latest"]` line rather than adding one. A hand-written index PR is not
 an equivalent shortcut, and filing one alongside the release's carries two
 distinct costs, both incurred on 2026-09-05 by `xim-pkgindex#764`:
 
 - The hand-written diff appended `["latest"] = { ref = "<new>" }` above the
-  existing line instead of replacing it, leaving two `["latest"]` keys in every
-  platform table. A Lua table constructor takes the last assignment, so `latest`
+  existing line instead of replacing it, leaving two `["latest"]` keys in each
+  table the recipe then had. A Lua table constructor takes the last assignment, so `latest`
   resolved back to the previous release. The exact-version entry was present and
   correct, so every pinned consumer stayed green — mcpp's own CI pins exactly and
   never saw it. Only `xlings install mcpp` without a version served the stale
@@ -232,9 +231,10 @@ curl -fsSL https://raw.githubusercontent.com/openxlings/xim-pkgindex/main/pkgs/m
   | grep -n '\["latest"\]'
 ```
 
-Exactly three lines come back, one per platform table, and each names the version
-just released. A fourth line, or one naming the previous release, is the
-duplicate-key defect above.
+Exactly one line comes back, that of `xpm.openkal`, and it names the version just
+released: the okb is the images every system starts, and the tables of the systems
+inherit it. A second line, or one naming the previous release, is the duplicate-key
+defect above.
 
 ### 2.2 The Arch Linux packages
 
@@ -311,8 +311,9 @@ Whether the index serves a version is one script, `.github/tools/index_serves.py
 <version> [--latest]`, read through the channel clients read: the pointer file
 `xim-index-pointers.json` of `xlings-res/xim-index` names the index artifact (the
 release `v<index_version>`); the script checks the artifact's sha256 against the
-pointer's and requires `pkgs/m/mcpp.lua` to carry the version in each platform
-table (with `--latest`, also as each table's `latest`). It prints one JSON object
+pointer's and requires `pkgs/m/mcpp.lua` to carry the version for each system, in
+its table or in `xpm.openkal` (with `--latest`, also as the `latest` the system
+reads). It prints one JSON object
 and exits 0 (served), 1 (lagging: the release is younger than 6 hours), 3
 (overdue) or 2 (the channel could not be read or has a shape the script does not
 know; a changed format is a fault, not a delay). `ci-fresh-install` and the
