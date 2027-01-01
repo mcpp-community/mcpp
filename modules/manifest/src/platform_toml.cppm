@@ -119,6 +119,13 @@ bool contains(std::span<const std::string_view> keys, std::string_view k) {
     return std::ranges::find(keys, k) != keys.end();
 }
 
+// The first `{tool:<name>}` of `word` whose name is no role, as it is written.
+std::optional<std::string> unknown_tool_role(std::string_view word) {
+    for (auto t = find_tool_word(word); t; t = find_tool_word(word, t->at + t->size))
+        if (!contains(kSealToolRoles, t->name)) return std::string(word.substr(t->at, t->size));
+    return std::nullopt;
+}
+
 void split_name(PackageRef& r) {
     if (r.name.empty()) return;
     const auto dot = r.name.find('.');
@@ -534,6 +541,11 @@ Reader::link(const toml::Table& t, std::string_view where, Link& out) const {
                     "{} must be an array of commands, each an array of strings", key));
                 if (s->empty())
                     return std::unexpected(std::format("{} has an empty command", key));
+                for (auto const& word : *s)
+                    if (auto bad = unknown_tool_role(word))
+                        return std::unexpected(std::format(
+                            "{}: '{}' names no tool of a toolchain; the roles of {{tool:<role>}} are {}",
+                            key, *bad, list_of(kSealToolRoles)));
                 out.seal.push_back(std::move(*s));
             }
             out.sealOrigin = at(v, key);
@@ -949,6 +961,16 @@ std::expected<Statement, std::string> Reader::statement(const toml::Table& t) co
                 return std::unexpected(std::format(
                     "{} must be \"build.mcpp\": the platform's program is its package's build program", key));
             s.plugin = Text{ absolute(v.as_string()).generic_string(), at(v, key), true };
+        } else if (k == "plugin-phases") {
+            auto w = strings(v, key);
+            if (!w) return std::unexpected(w.error());
+            if (w->empty()) return std::unexpected(std::format("{} names no phase", key));
+            for (auto const& phase : *w)
+                if (!contains(kPluginPhases, phase))
+                    return std::unexpected(std::format(
+                        "{}: '{}' is not a phase of a platform's program; the phases are {}",
+                        key, phase, list_of(kPluginPhases)));
+            s.pluginPhases = Words{ std::move(*w), at(v, key), true };
         } else if (k == "interface") {
             auto w = strings(v, key);
             if (!w) return std::unexpected(w.error());
@@ -1089,6 +1111,10 @@ std::expected<Statement, std::string> Reader::statement(const toml::Table& t) co
                              k, list_of(kPlatformKeys)));
         }
     }
+    if (s.pluginPhases.set && !s.plugin.set)
+        return std::unexpected(
+            "[platform].plugin-phases names when the platform's program runs, and [platform] "
+            "states no `plugin`");
     return s;
 }
 

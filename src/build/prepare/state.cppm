@@ -1654,6 +1654,11 @@ void fill_target_build_env(mcpp::build::BuildProgramEnv& e,
 // where the target side is.
 void apply_graph_cxx_abi(mcpp::build::BuildProgramEnv& e,
                          const std::vector<mcpp::modgraph::PackageRoot>& packages);
+// The program `{tool:<role>}` names in a seal step (SPEC-013 §9.3): the
+// target's toolchain's, the one `mcpp::tool()` answers for the role; empty
+// where that toolchain has none.
+std::filesystem::path seal_tool(const mcpp::manifest::Manifest& m,
+                                const mcpp::toolchain::Toolchain& tc, std::string_view role);
 std::string min_platform_version(const mcpp::manifest::Manifest& m,
                                  const mcpp::toolchain::triple::Triple& t,
                                  const std::filesystem::path& compilerPath);
@@ -2010,6 +2015,10 @@ void step4b_read_platform_group(PrepareState& state, const std::string& resolved
 std::expected<void, std::string> step4b_platform_within_engine(PrepareState& state);
 void step4b_platform_member_edges(PrepareState& state);
 void step5_platform_toolchain(PrepareState& state);
+// The package at `root` is the platform's program (SPEC-013 §12), and whether
+// this preparation is of a phase the platform states it runs in (§12.1).
+bool is_platform_plugin(const PrepareState& state, const std::filesystem::path& root);
+bool platform_plugin_runs(const PrepareState& state);
 void step13_platform_statement(PrepareState& state);
 // The platform's statement and the compile words it states for a unit of C++,
 // as they stand now (the std module's are asked for before step 13).

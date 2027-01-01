@@ -397,6 +397,7 @@ void merge(mp::Statement& b, const mp::Statement& o) {
     if (!o.carriers.empty()) b.carriers = o.carriers;
     words(b.descriptorKeys, o.descriptorKeys);
     text(b.plugin, o.plugin);
+    words(b.pluginPhases, o.pluginPhases);
     words(b.interfaceProgram, o.interfaceProgram);
     if (o.universal.set) b.universal = o.universal;
     for (auto const& [k, v] : o.layers) b.layers[k] = v;

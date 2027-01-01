@@ -353,6 +353,12 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
 - **Programs are named, not located.** `okld` in `inputs` and `seal` is found among
   the programs the graph built for this machine, then in declared payloads, then
   on `PATH`.
+- **A program of the toolchain is named by its role.** `{tool:<role>}` in a seal
+  step is the target toolchain's program: `cc`, `cxx`, `ld`, `ar`, `rc`, `as`,
+  `mt` (the roles of `mcpp::tool()`), `ranlib`, `nm`, `objcopy`, `strip`, or
+  `llvm-<utility>` for the utility of an LLVM toolchain, for example
+  `["{tool:llvm-objcopy}", "--strip-debug", "{}"]`. A name that is no role is
+  refused; a toolchain without the program refuses the build before it links.
 - **`{}` is the artifact.** In a seal step `{needed}` expands to the shared images
   the artifact needs; a preceding `--with` is repeated before each.
 - **A seal step that fails publishes nothing.** The artifact published by the
@@ -393,6 +399,12 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   `artifact` actions, which make e.g. an `okb` from the staged tree). A
   board-support package's build program states the same fields in its build
   phase ([34](34-authoring-a-bsp.md)).
+- **A program that only packing needs says so.** `plugin-phases = ["pack"]` runs
+  the platform's program in the preparations of `mcpp pack` and in no other
+  build, which then neither compiles nor runs it; `"build"` is every other
+  preparation, and without the key the program runs in every build. A platform
+  that states the key states `[package] mcpp` as well: an mcpp that does not know
+  the key runs the program in every build.
 - **The carrier's entry reads what it carries.** mcpp places the carried bytes
   between `mcpp_carried_begin` and `mcpp_carried_end` (the entry's name at
   `mcpp_carried_name`): nothing, when the program is a self-contained tree's

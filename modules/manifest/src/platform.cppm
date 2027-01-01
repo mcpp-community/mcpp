@@ -367,6 +367,9 @@ struct Statement {
     // 2026-10-29 §5.1); unset: the rows' own.
     Words                         descriptorKeys;
     Text                          plugin;
+    // `plugin-phases = ["pack"]`: the preparations the program runs in
+    // (`kPluginPhases`); unset: every one.
+    Words                         pluginPhases;
     // `interface = ["<program>", "{request}"]`: what makes the interface by which
     // a program of a system uses a library of the platform's targets (SPEC-014 §6.1).
     Words                         interfaceProgram;
@@ -437,11 +440,40 @@ constexpr bool is_layer(std::string_view k) {
     return false;
 }
 
+// The phases `plugin-phases` names: `pack` is a preparation of `mcpp pack`,
+// `build` every other one.
+inline constexpr std::string_view kPluginPhases[] = { "build", "pack" };
+
+// A PROGRAM OF THE TOOLCHAIN IN A SEAL STEP (SPEC-013 §9.3): `{tool:<role>}`.
+// The roles are those `mcpp::tool()` answers and the binary utilities
+// `[toolchain] tools` names; `llvm-<utility>` is that utility of an LLVM
+// toolchain, and of no other.
+inline constexpr std::string_view kSealToolRoles[] = {
+    "cc", "cxx", "ld", "ar", "rc", "as", "mt", "ranlib", "nm", "objcopy", "strip",
+    "llvm-ar", "llvm-ranlib", "llvm-nm", "llvm-objcopy", "llvm-strip",
+};
+
+// The first `{tool:<name>}` of `word` at or after `from`: where it begins, how
+// long it is, and the name. An unclosed one has no name.
+struct ToolWord {
+    std::size_t      at = 0;
+    std::size_t      size = 0;
+    std::string_view name;
+};
+inline std::optional<ToolWord> find_tool_word(std::string_view word, std::size_t from = 0) {
+    constexpr std::string_view kOpen = "{tool:";
+    const auto at = word.find(kOpen, from);
+    if (at == std::string_view::npos) return std::nullopt;
+    const auto close = word.find('}', at + kOpen.size());
+    if (close == std::string_view::npos) return ToolWord{ at, word.size() - at, {} };
+    return ToolWord{ at, close + 1 - at, word.substr(at + kOpen.size(), close - at - kOpen.size()) };
+}
+
 // The keys a `[platform]` section may carry, and those of its sub-tables. One
 // list per table, read by the parser's unknown-key sweep and by the tests.
 inline constexpr std::string_view kPlatformKeys[] = {
-    "targets", "toolchain", "sysroot", "runner", "runners", "carrier", "plugin", "interface",
-    "universal", "descriptor_keys", "layers", "tools", "build", "link", "versions", "hosted",
+    "targets", "toolchain", "sysroot", "runner", "runners", "carrier", "plugin", "plugin-phases",
+    "interface", "universal", "descriptor_keys", "layers", "tools", "build", "link", "versions", "hosted",
     "define", "provider", "system", "payload", "priority",
 };
 inline constexpr std::string_view kDefineKeys[] = {

@@ -1998,6 +1998,7 @@ static std::expected<void, std::string> step6_dependency_build_programs(PrepareS
             for (std::size_t i = 0; i < state.packages.size(); ++i) {
                 if (i == 0 && state.m->package.virtualRoot) continue;
                 if (i > 0 && !state.compilesHere(i)) continue;
+                if (is_platform_plugin(state, state.packages[i].root) && !platform_plugin_runs(state)) continue;
                 programs.push_back(i);
             }
             if (auto r = ensure_build_programs(state, programs); !r)
@@ -2013,6 +2014,9 @@ static std::expected<void, std::string> step6_dependency_build_programs(PrepareS
             // A workspace member's program runs where a root's does
             // (target_side.cpp, step9_member_build_programs).
             if (state.isWorkspaceMemberPackage(i)) continue;
+            // The platform's program runs in the phases the platform states.
+            const bool platformPhase = is_platform_plugin(state, pkg.root);
+            if (platformPhase && !platform_plugin_runs(state)) continue;
             std::error_code bpEc;
             if (!std::filesystem::exists(pkg.root / "build.mcpp", bpEc)
                 && pkg.manifest.buildConfig.ruleModules.empty()) continue;
@@ -2058,8 +2062,6 @@ static std::expected<void, std::string> step6_dependency_build_programs(PrepareS
             // THE PLATFORM'S PLUGIN (SPEC-013 §4.2): the platform package's
             // program runs in the `platform` phase, and states only the
             // platform's build, link and runner fields.
-            const bool platformPhase = state.platform.active && state.platformData.plugin.set
-                && mcpp::libs::path_identity::same(pkg.root, state.platform.root);
             if (platformPhase) bpEnv.phase = "platform";
             bpEnv.languageModules = pkg.manifest.language.modules;
             bpEnv.ruleModules  = pkg.manifest.buildConfig.ruleModules;

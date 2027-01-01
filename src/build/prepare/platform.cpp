@@ -126,6 +126,47 @@ std::vector<mp::Override> project_tables(const mcpp::manifest::Manifest& m) {
     return m.platformOverrides;
 }
 
+// Each `{tool:<role>}` of `word` replaced by the toolchain's program. The name
+// that is no role, or the role the toolchain has no program for, is answered.
+std::optional<std::string> expand_tool_words(std::string& word, const mcpp::manifest::Manifest& m,
+                                             const mcpp::toolchain::Toolchain& tc) {
+    std::size_t from = 0;
+    while (auto t = mp::find_tool_word(word, from)) {
+        const std::string role(t->name);
+        const bool known = std::ranges::find(mp::kSealToolRoles, role) != std::end(mp::kSealToolRoles);
+        const auto program = known ? seal_tool(m, tc, role) : fs::path{};
+        std::error_code ec;
+        if (program.empty() || !fs::exists(program, ec)) return role;
+        const auto spelled = program.generic_string();
+        word.replace(t->at, t->size, spelled);
+        from = t->at + spelled.size();
+    }
+    return std::nullopt;
+}
+
+// THE SEAL'S PROGRAMS OF THE TOOLCHAIN (SPEC-013 §9.3). A statement of data
+// names them by role, so a platform states a step that needs the toolchain's
+// own program without a build program to compute its path. Resolved before the
+// plan holds the steps, which the build's seal edge and `mcpp pack` both run.
+std::expected<void, std::string>
+expand_seal_tools(mp::Link& link, const mcpp::manifest::Manifest& m, const mcpp::toolchain::Toolchain& tc,
+                  bool required, const std::string& stater) {
+    std::vector<std::string*> words;
+    for (auto& step : link.seal)
+        for (auto& word : step) words.push_back(&word);
+    for (auto* word : words) {
+        const auto missing = expand_tool_words(*word, m, tc);
+        if (!missing || !required) continue;
+        refusal::record(refusal::Code::PlatformToolAbsent);
+        return std::unexpected(std::format(
+            "{} seals with {{tool:{}}} ({}), and the toolchain {} has no such program.\n"
+            "       Use a toolchain that has it -- `[target.<selector>] toolchain` -- or state the "
+            "step with a program the graph builds or this machine has.",
+            stater, *missing, mcpp::platform::origin_text(link.sealOrigin), tc.label()));
+    }
+    return {};
+}
+
 // Which layers each package of the graph provides, by layer.
 std::map<std::string, std::string> provided_layers(const PrepareState& state) {
     std::map<std::string, std::string> out;
@@ -1736,6 +1777,24 @@ std::vector<std::string> platform_unit_cxxflags(const PrepareState& state) {
     return mcpp::platform::evaluate_flags(platform_statement(state), matcher(platform_cfg_context(state))).cxxflags;
 }
 
+bool is_platform_plugin(const PrepareState& state, const fs::path& root) {
+    return state.platform.active && state.platformData.plugin.set
+        && mcpp::libs::path_identity::same(root, state.platform.root);
+}
+
+// THE PHASES A PLATFORM'S PROGRAM RUNS IN (SPEC-013 §12.1). A platform whose
+// program states only what a package needs says so, and an ordinary build
+// neither compiles nor runs it. A preparation of `mcpp pack` is one that
+// distributes, that builds a leg of a library's package, or that plans a
+// provided format.
+bool platform_plugin_runs(const PrepareState& state) {
+    auto const& phases = state.platformData.pluginPhases;
+    if (!phases.set) return true;
+    const auto& ov = state.overrides;
+    const bool packing = ov.distributes || ov.library_package || !ov.pack_format.empty();
+    return std::ranges::find(phases.value, packing ? "pack" : "build") != phases.value.end();
+}
+
 std::expected<void, std::string> step13_finish_platform(PrepareState& state, BuildContext& ctx) {
     auto P = state.platform;
     const auto t = target_of(state);
@@ -1767,8 +1826,9 @@ std::expected<void, std::string> step13_finish_platform(PrepareState& state, Bui
         std::set<std::string> needed;
         for (auto const& in : P.fields.link.inputs)
             if (!in.from.empty()) needed.insert(in.from.front());
+        // A step whose program is the toolchain's is resolved below, not here.
         for (auto const& step : P.fields.link.seal)
-            if (!step.empty()) needed.insert(step.front());
+            if (!step.empty() && !mp::find_tool_word(step.front())) needed.insert(step.front());
         for (auto const& [name, e] : P.fields.tools)
             if (auto found = locate_program(state, ctx, e.ref.program.empty() ? name : e.ref.program))
                 P.tools[name] = found->generic_string();
@@ -1799,6 +1859,9 @@ std::expected<void, std::string> step13_finish_platform(PrepareState& state, Bui
                 name));
         }
     }
+    if (state.tc)
+        if (auto r = expand_seal_tools(P.fields.link, *state.m, *state.tc, linksSomething, stater); !r)
+            return r;
     // A platform that links with ld.lld needs one beside the compiler; its
     // absence is said here, not as a link line that starts with a flag.
     if (P.fields.link.driver.value == "lld" && linksSomething

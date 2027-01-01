@@ -4,7 +4,8 @@
 // 1025, 1040, 1049, 1057), a bare-metal row a platform defines compiled for its clang triple
 // (1157), the package index naming a row's platform (1106), and a platform's
 // plugin resolving apart from the project's build program and a series skipping a release the
-// build cannot use (972).
+// build cannot use (972), a seal step that takes a program of the toolchain by its role (1226)
+// and the phases a platform's program runs in (1227).
 import std;
 import mcpplibs.mtest;
 import mcpp.test.support;
@@ -1158,6 +1159,111 @@ main = "src/main.c"
         r = app("phase").mcpp({"build"});
         expect(fatal(failed(r))) << "C: a package directive in a platform phase was taken\n" << s::text(r);
         expect(fatal(e2e::contains(s::text(r), "build.mcpp stated `mcpp:cfg=` in its platform phase"))) << "C: " << s::text(r);
+    };
+
+    "1226 a platform's seal takes the toolchain's program by its role"_test[s::elf][s::llvm][s::gcc] = [] {
+        // SPEC-013 §9.3 v1.24, design 2027-01-01 §7.4 and V6. A platform whose data states `{tool:llvm-objcopy}` and
+        // one whose program states the same step by the path it computes build the same bytes; B a name that is no
+        // role is refused naming the roles; C a program of the LLVM family under a GCC toolchain is refused naming
+        // it, before anything is linked.
+        const auto t = s::case_dir();
+        const auto triple = std::format("{}-linux-gnu", host_arch);
+        const auto platform = [&](std::string_view dir, std::string_view rest) {
+            s::project(t / dir, {{"mcpp.toml", std::format("[package]\nname = \"sealed-platform\"\nversion = \"0.1.0\"\n\n"
+                                                            "[platform]\ntargets = [\"{}\"]\n{}", triple, rest)}});
+        };
+        const auto app = [&](std::string_view dir) {
+            return s::project(t / "app", {{"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n"
+                                                                    "[target.{}]\nplatform = {{ path = \"../{}\" }}\n", triple, dir)},
+                                          {"src/main.cpp", "int main() { return 0; }\n"}});
+        };
+        const auto llvm = std::format("toolchain = \"llvm@{}\"\n", s::llvm_version());
+        const auto built = [&](std::string_view dir) {
+            const auto r = app(dir).mcpp({"build", "--release"});
+            expect(fatal(e2e::succeeded(r))) << "A: " << dir << ": " << s::text(r);
+            const auto programs = s::glob(t / "app" / "target", "*/release/bin/app");
+            expect(fatal(!programs.empty())) << "A: no program: " << s::text(r);
+            return s::read_file(programs.front());
+        };
+
+        // A
+        platform("data", llvm + "\n[platform.link]\nseal = [[\"{tool:llvm-objcopy}\", \"--add-section=.mcppseal=/dev/null\", \"{}\"]]\n");
+        platform("program", llvm + "plugin = \"build.mcpp\"\n");
+        s::project(t / "program", {{"build.mcpp", R"(#include <string>
+import mcpp;
+int main() {
+    const std::string objcopy = std::string(mcpp::toolchain_dir()) + "/bin/llvm-objcopy";
+    for (const char* word : {objcopy.c_str(), "--add-section=.mcppseal=/dev/null", "{}"}) mcpp::seal(0, word);
+}
+)"}});
+        const auto from_data = built("data");
+        expect(fatal(e2e::contains(from_data, ".mcppseal"))) << "A: the step stated as data did not run";
+        const auto from_program = built("program");
+        expect(fatal(from_data == from_program))
+            << "A: the program sealed by data and the one sealed by the platform's program differ: " << from_data.size()
+            << " and " << from_program.size() << " bytes";
+
+        // B
+        platform("role", "\n[platform.link]\nseal = [[\"{tool:patchelf}\", \"{}\"]]\n");
+        auto r = app("role").mcpp({"build"});
+        expect(fatal(failed(r))) << "B: a name that is no role was taken\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "'{tool:patchelf}' names no tool of a toolchain; the roles of {tool:<role>} are cc, cxx,")))
+            << "B: " << s::text(r);
+
+        // C
+        platform("family", "\n[platform.link]\nseal = [[\"{tool:llvm-objcopy}\", \"{}\"]]\n");
+        r = app("family").mcpp({"build"});
+        expect(fatal(failed(r))) << "C: a program the toolchain does not have was not refused\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "seals with {tool:llvm-objcopy} (platform), and the toolchain")
+                     || e2e::contains(s::text(r), "has no such program")))
+            << "C: " << s::text(r);
+    };
+
+    "1227 a platform's program runs only in the phases the platform states"_test[s::elf][s::gcc] = [] {
+        // SPEC-013 §12.1 v1.24. A with `plugin-phases = ["pack"]` an ordinary build neither compiles nor runs the
+        // platform package's program, and `mcpp pack` runs it; B without the key it runs in every build; C a phase
+        // no preparation has is refused naming the phases, and the key without `plugin` is refused.
+        const auto t = s::case_dir();
+        const auto triple = std::format("{}-linux-gnu", host_arch);
+        const auto platform = [&](std::string_view rest) {
+            s::project(t / "plat", {{"mcpp.toml", std::format("[package]\nname = \"phases-platform\"\nversion = \"0.1.0\"\n\n"
+                                                              "[platform]\ntargets = [\"{}\"]\n{}", triple, rest)},
+                                    {"build.mcpp", "import mcpp;\nint main() { mcpp::cxxflag(\"-DFROM_PHASES=1\"); }\n"}});
+        };
+        s::project app(t / "app", {{"mcpp.toml", std::format("[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n"
+                                                             "[target.{}]\nplatform = {{ path = \"../plat\" }}\n", triple)},
+                                   {"src/main.cpp", "int main() { return 0; }\n"}});
+        const auto ran = [](const e2e::outcome& r) {
+            return s::has_line(s::text(r), R"(build\.mcpp +([a-z]+\.)?phases-platform .*ran)");
+        };
+
+        // A
+        platform("plugin = \"build.mcpp\"\nplugin-phases = [\"pack\"]\n");
+        auto r = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r))) << "A: build: " << s::text(r);
+        expect(fatal(!ran(r))) << "A: an ordinary build ran the platform's program: " << s::text(r);
+        for (auto const& record : s::glob(app.at("target"), ".build-mcpp/host/*/programs.json"))
+            expect(fatal(!e2e::contains(s::read_file(record), "phases-platform"))) << "A: the program was compiled: " << s::read_file(record);
+        r = app.mcpp({"pack"});
+        expect(fatal(e2e::succeeded(r))) << "A: pack: " << s::text(r);
+        expect(fatal(ran(r))) << "A: mcpp pack did not run the platform's program: " << s::text(r);
+
+        // B
+        platform("plugin = \"build.mcpp\"\n");
+        app.remove("target");
+        r = app.mcpp({"build"});
+        expect(fatal(e2e::succeeded(r) && ran(r))) << "B: without the key the program runs in every build: " << s::text(r);
+
+        // C
+        platform("plugin = \"build.mcpp\"\nplugin-phases = [\"install\"]\n");
+        r = app.mcpp({"build"});
+        expect(fatal(failed(r))) << "C: an unknown phase was taken\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "'install' is not a phase of a platform's program; the phases are build, pack")))
+            << "C: " << s::text(r);
+        platform("plugin-phases = [\"pack\"]\n");
+        r = app.mcpp({"build"});
+        expect(fatal(failed(r))) << "C: the key without `plugin` was taken\n" << s::text(r);
+        expect(fatal(e2e::contains(s::text(r), "states no `plugin`"))) << "C: " << s::text(r);
     };
 }};
 

@@ -285,6 +285,10 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
 ```
 
 - **程序写名字,不写位置。** `inputs` 与 `seal` 中的 `okld` 依次在图为本机构建的程序、声明的载荷、`PATH` 中查找。
+- **工具链的程序以角色指名。** 封装步骤中的 `{tool:<role>}` 是目标工具链的程序:`cc`、`cxx`、`ld`、`ar`、`rc`、
+  `as`、`mt`(`mcpp::tool()` 的角色)、`ranlib`、`nm`、`objcopy`、`strip`,或 LLVM 工具链的二进制工具
+  `llvm-<工具>`,例如 `["{tool:llvm-objcopy}", "--strip-debug", "{}"]`。不是角色的名字被拒绝;工具链没有该程序时,
+  构建在链接之前被拒绝。
 - **`{}` 是产物。** 封装步骤中的 `{needed}` 展开为产物所需的共享映像;它前面的 `--with` 在每个映像前重复。
 - **封装步骤失败时不发布。** 上一次成功构建发布的产物保留原位。
 - **直接链接接受依赖的陈述**（2026.12.26.1+）。`driver = "lld"` 时，依赖的 `[build] ldflags`（`-Wl,` 写作它携带的
@@ -307,6 +311,9 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   `mcpp::seal`、`mcpp::run_host`);其他指令被拒绝,平台提供的包格式除外(`pack-format` 与 `artifact`
   action,例如由暂存树生成 `okb`)。板级支持包的构建程序在构建阶段陈述同样的字段
   ([34](34-authoring-a-bsp.md))。
+- **只有打包需要的程序加以声明。** `plugin-phases = ["pack"]` 使平台的构建程序只在 `mcpp pack` 的准备中运行,其他构建
+  既不编译也不运行它;`"build"` 是其余的每一次准备,不写该键时每次构建都运行。声明该键的平台同时声明
+  `[package] mcpp`:不认识该键的 mcpp 每次构建都运行它。
 - **载体的入口读取它携带的内容。** mcpp 把携带的字节放在 `mcpp_carried_begin` 与 `mcpp_carried_end` 之间
   (入口的名字在 `mcpp_carried_name`):程序为 self-contained 树的运行器时不携带任何内容,运行其第一个参数所指的映像;
   或映像本身;或映像引用其他映像时的单文件所携带的全部映像的一个 stored zip(`PK\x03\x04`,每个映像对齐到

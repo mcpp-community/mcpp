@@ -6,6 +6,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- A seal step of a platform may name a program of the toolchain by its role, `{tool:<role>}` (`{tool:llvm-objcopy}` for
+  the utility of an LLVM toolchain), so a platform states such a step as data. A name that is no role is refused, and a
+  toolchain without the program refuses the build before it links (SPEC-013 §9.3).
+- `[platform] plugin-phases` names the preparations the platform's program runs in, `build` or `pack`; with `["pack"]` an
+  ordinary build neither compiles nor runs it. Without the key it runs in every build, as before (SPEC-013 §12.1).
+
 ## [2026.12.31.2] - 2027-01-01
 
 ### Fixed
