@@ -279,6 +279,10 @@ std::optional<fs::path> newest_file(const fs::path& root, std::string_view name)
 // `content` written to `file` (its directories made), executable by its owner (a fake tool).
 void write_executable(const fs::path& file, std::string_view content);
 
+// `recipe` as the package `name` in the provider's own index of `home`, a case's inherited home: each directory on
+// the way to the new file is made the case's own, its other entries links to the machine's.
+void add_to_index(const fs::path& home, std::string_view name, std::string_view recipe);
+
 // THE MACHINE'S XLINGS A CASE'S HOME REUSES (design 2026-12-18 D22, D24). `xlings_handshake` is the
 // answer to `xlings interface --version` that names every feature and capability of mcpp's
 // requirement table. `stand_in_xlings` writes `<xlings_home>/bin/xlings`, the program of that home: a

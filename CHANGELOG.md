@@ -37,6 +37,10 @@
 - `mcpp::tool_command(pkg, tool)` in the build-program interface answers the words that start a dependency's tool
   (protocol 25), and a build program that runs as an image and branches on a system macro in its own source is warned
   (`build-program/system-macro`) (SPEC-007 R6.8 to R6.11).
+- `mcpp::xpkg_command(name, program)` answers the words that start a program of a package declared in
+  `[xlings.dependencies]`, as xlings starts it: its path, or for an image the runner's words and the image. A
+  package published for openkal alone is started with no runner declared by the project (protocol 25,
+  SPEC-007 R6.9).
 - `[platform] plugin_phases` names the preparations the platform's program runs in, `build` or `pack`; with `["pack"]` an
   ordinary build neither compiles nor runs it. Without the key it runs in every build, as before (SPEC-013 §12.1).
 

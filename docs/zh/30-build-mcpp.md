@@ -180,6 +180,7 @@ int main() {
 | `mcpp::cps_package` *(协议 22)* | `mcpp:cps-package=` —— 以 CPS 描述声明的、由其他构建系统安装的包，以 `include-dir`、`cflag`、`cxxflag`、`link-flag`、`runtime-search-dir`、`rerun-if-changed` 应用，其模块以 `prebuilt-interface`、`source`、`source-cxxflag` 应用；见下 |
 | `mcpp::place_products(dir)` *(协议 23)* | `mcpp:place-products=` —— 工程中的又一个目录，每次构建成功后把本包的产物放到那里；见下 |
 | `mcpp::xpkg_dir(ns, name)` / `mcpp::xpkg_dir(name)` *(2026.8.19+)* | `[xlings.workspace]` 里声明的包的载荷目录 —— 本 manifest 声明的，或编进本构建程序的某个依赖声明的（2026.9.6.6+）；没声明或没安装时返回 `""`（见下） |
+| `mcpp::xpkg_command(name, program)` / `mcpp::xpkg_command(ns, name, program)` *(协议 25)* | 启动 `[xlings.dependencies]` 所声明的包的一个程序的若干个词，即 xlings 启动它的方式：它的路径，映像则为运行器的词与映像；包没有登记该程序、载荷被覆盖或尚未安装时为空 |
 | `mcpp::xpkg_source(ns, name)` / `mcpp::xpkg_program(ns, name)` *(协议 15)* | 该载荷从哪里来 —— `payload`、`override`、`pending` 或 `""` —— 以及一条覆盖点名的程序 |
 | `mcpp::xpkg_request(ns, name)` / `mcpp::xpkg_pending()` *(协议 15)* | 一个声明了 `provision = "on-request"` 的载荷的目录；尚未安装时请求它，此时 `xpkg_pending()` 为真，程序应当返回（见下） |
 | `mcpp::phase()` *(协议 15)* | 根程序陈述构建工具链时为 `"toolchain"`，平台的 `plugin` 运行时为 `"platform"`（协议 17），其余为 `"build"` |
@@ -1329,6 +1330,10 @@ mcpp 会把它自己构建时用的**同一份** std 模块暂存过来，缓存
         .output("gen/proto/foo.pb.cc").submit();
    }
    ```
+
+   对 `[xlings.dependencies]` 声明的包的程序，`mcpp::xpkg_command(name, program)` 作同样的答复：映像的运行器随包
+   带来，工程不另行声明；只为 openkal 发布的包在任何机器上都以此启动。存储中同一版本同时有本机的发行与另一平台的
+   发行（`1.0.0` 与 `1.0.0+openkal`）时，`xpkg_dir` 与 `xpkg_command` 答复本机的发行。
 
 3. **工具与库以载荷或依赖声明**，不以 `dlopen` 或某个系统的固定路径取得。
 4. **命令是 argv。** 需要 shell 的步骤把 shell 声明为工具。

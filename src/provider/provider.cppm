@@ -433,6 +433,13 @@ struct StoreCollection {
     std::uintmax_t       bytes = 0;
 };
 
+// A package the provider's scope has opted into: where its payload is, and the words that start each program it
+// registered there -- the program's path, or for an image its runner's words and the image.
+struct InstalledPackage {
+    std::filesystem::path dir;
+    std::map<std::string, std::vector<std::string>> start;
+};
+
 class Provider {
 public:
     virtual ~Provider() = default;
@@ -455,6 +462,8 @@ public:
     // installed; one entry per request, in order (empty: the provider cannot
     // say -- a provider before the handshake).
     virtual std::vector<PayloadStatus> status(std::span<const PackageRef> refs) const = 0;
+    // The packages of the scope, with what starts their programs; none where the provider cannot say.
+    virtual std::vector<InstalledPackage> installed() const = 0;
 
     // ── the environment it keeps ──
     virtual std::filesystem::path sysroot() const = 0;     // headers and libraries a build targets

@@ -10,6 +10,7 @@ import mcpp.provider.xlings;
 import mcpp.provider.xlings.subos_info;
 import mcpp.compat.legacy_dirs;
 import nlohmann.json;
+import mcpp.diag;
 import mcpp.libs.json_fields;
 import mcpplibs.os.fs;
 
@@ -306,6 +307,24 @@ public:
             }
         }
         if (out.size() != refs.size()) out.clear();
+        return out;
+    }
+    std::vector<mcpp::provider::InstalledPackage> installed() const override {
+        std::vector<mcpp::provider::InstalledPackage> out;
+        auto r = xlings::capability_record(env_, "list_packages", nlohmann::json::object(), "installed_packages");
+        if (!r || !r->contains("packages") || !(*r)["packages"].is_array()) {
+            mcpp::diag::degraded("provider/registry",
+                std::format("the packages of the registry could not be listed{}{}", r ? "" : ": ", r ? "" : r.error()),
+                "`mcpp::xpkg_command` answers no words for them");
+            return out;
+        }
+        for (const auto& row : (*r)["packages"]) {
+            if (!row.is_object() || !row.contains("start") || !row["start"].is_object()) continue;
+            mcpp::provider::InstalledPackage package{.dir = mcpp::libs::json_fields::text(row, "payload_dir")};
+            for (const auto& item : row["start"].items())
+                package.start.emplace(item.key(), mcpp::libs::json_fields::texts(row["start"], item.key()));
+            out.push_back(std::move(package));
+        }
         return out;
     }
     std::filesystem::path sysroot() const override { return paths::sysroot(env_); }

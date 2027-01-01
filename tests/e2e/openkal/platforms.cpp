@@ -1451,6 +1451,87 @@ int main() {
         expect(e2e::contains(s::text(r), "the runner is stated as a path (/usr/bin/env)")) << "D: " << s::text(r);
     };
 
+    "1236 a package of openkal alone is found by a build program, which starts its image"_test[s::elf][s::llvm] = [] {
+        // xpkg §4.10: a release of a recipe whose only table is `xpm.openkal` is placed in `<version>+openkal`. A a
+        // project on this machine declares that package alone in `[xlings.dependencies]`; its build program is told
+        // that directory and the words that start the package's program, the runner's and the image, and starts it
+        // with them (protocol 25, SPEC-007 R6.9).
+        const auto tmp = s::case_dir();
+        const std::string target = std::string(host_arch) + "-openkal";
+        s::project image(tmp / "okonly", {{"mcpp.toml", "[package]\nname    = \"okonly\"\nversion = \"0.1.0\"\n"},
+                                          {"src/main.cpp", "#include <cstdio>\nint main() { std::puts(\"okonly ran\"); }\n"}});
+        auto r = image.mcpp({"build", "--target", target});
+        expect(fatal(e2e::succeeded(r))) << "the image: " << s::text(r);
+        const auto built = s::glob(image.at("target"), target + "/*/bin/okonly.oke");
+        expect(fatal(built.size() == 1)) << "the image: " << s::text(r);
+
+        s::project app(tmp / "app", {
+            {"mcpp.toml", "[package]\nname    = \"app\"\nversion = \"0.1.0\"\n\n"
+                          "[xlings.dependencies]\n\"xim:okonly\" = \"1.0.0\"\n"},
+            {"src/main.cpp", "int main() { return 0; }\n"},
+            {"build.mcpp", R"(import std;
+import mcpp;
+int main() {
+    const std::string report = std::string(mcpp::manifest_dir()) + "/report.txt";
+    std::string start;
+    {
+        std::ofstream out(report);
+        out << "dir " << mcpp::xpkg_dir("okonly") << "\n";
+        for (const char* word : mcpp::xpkg_command("okonly", "okonly")) {
+            out << "word " << word << "\n";
+            start += "'" + std::string(word) + "' ";
+        }
+        out << "none " << mcpp::xpkg_command("xim", "okonly", "absent").size() << "\n";
+    }
+    if (start.empty()) return 1;
+    return std::system((start + ">> '" + report + "' 2>&1").c_str()) == 0 ? 0 : 1;
+}
+)"}});
+        // An install hook sees the project's directory and the home, and nothing else of this case (xlings 2027.1):
+        // what the recipe copies lies in the project.
+        std::filesystem::copy_file(built.front(), app.at("okonly.oke"));
+        s::add_to_index(s::case_home(s::home::inherited), "okonly", std::format(R"(package = {{
+    spec = "2",
+    name = "okonly",
+    description = "a program published for openkal alone",
+    licenses = {{"MIT"}},
+    type = "package",
+    archs = {{"x86_64", "aarch64"}},
+    programs = {{"okonly"}},
+    xvm_enable = true,
+    xpm = {{ openkal = {{ ["1.0.0"] = {{}} }} }},
+}}
+
+import("xim.libxpkg.pkginfo")
+import("xim.libxpkg.xvm")
+
+function install()
+    os.mkdir(path.join(pkginfo.install_dir(), "bin"))
+    os.cp("{}", path.join(pkginfo.install_dir(), "bin", "okonly.oke"))
+    return os.isfile(path.join(pkginfo.install_dir(), "bin", "okonly.oke"))
+end
+
+function config()
+    xvm.add("okonly", {{ file = "bin/okonly.oke", format = "ok" }})
+    return true
+end
+
+function uninstall()
+    xvm.remove("okonly")
+    return true
+end
+)", app.at("okonly.oke").generic_string()));
+        const s::options here{.where = s::home::inherited};
+        r = app.mcpp({"build"}, here);
+        expect(fatal(e2e::succeeded(r))) << "A: " << s::text(r) << (app.exists("report.txt") ? app.read("report.txt") : "");
+        const auto report = app.read("report.txt");
+        expect(e2e::contains(report, "xim-x-okonly/1.0.0+openkal\n")) << "A: the directory: " << report;
+        expect(e2e::contains(report, "okrun\nword ")) << "A: the runner's word: " << report;
+        expect(e2e::contains(report, "1.0.0+openkal/bin/okonly.oke\n")) << "A: the words: " << report;
+        expect(e2e::contains(report, "none 0\n")) << "A: a program the package has not: " << report;
+        expect(e2e::contains(report, "okonly ran")) << "A: the image: " << report;
+    };
+
 }};
 
 }  // namespace

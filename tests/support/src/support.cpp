@@ -762,6 +762,20 @@ void write_executable(const fs::path& file, std::string_view content) {
                               fs::perms::others_read | fs::perms::others_exec, ec);
 }
 
+void add_to_index(const fs::path& home, std::string_view name, std::string_view recipe) {
+    const auto index = home / "registry/data/xim-pkgindex";
+    const auto letter = std::string(name.substr(0, 1));
+    for (const auto& at : {index / "pkgs", index / "pkgs" / letter}) {
+        if (!fs::is_symlink(at)) continue;
+        const auto machine = fs::canonical(at);
+        fs::remove(at);
+        fs::create_directories(at);
+        for (const auto& e : fs::directory_iterator(machine)) fs::create_symlink(e.path(), at / e.path().filename());
+    }
+    fs::remove(index / ".xlings-index-cache.json");   // what was read of the index without it
+    write_into(index / "pkgs" / letter, std::format("{}.lua", name), recipe);
+}
+
 std::string_view xlings_handshake() {
     // mcpp's requirement table (src/provider/xlings/xlings.cppm, kRequiredFeatures and
     // kRequiredCapabilities): a feature mcpp comes to need is added there and here.

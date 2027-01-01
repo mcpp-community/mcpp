@@ -1230,25 +1230,15 @@ struct command_words {
     iterator begin() const { return {this, 0}; }
     iterator end() const { return {this, count}; }
 };
-// The words that start a dependency's host tool, the one `dep_bin` answers with
-// the path of; none where that answers "".
-inline command_words tool_command(const char* pkg, const char* tool) {
+// The words of `lines`, one a line, as a command; `asked` is the call that wants them.
+inline command_words command_of_lines_(const char* lines, const char* asked) {
     command_words out;
-    const char* path = dep_bin(pkg, tool);
-    if (!*path) return out;
-    ContractQuestion_ q;
-    contract_names_(q, "MCPP_DEP_", pkg, tool, "_BIN_", "", "MCPP_DEP_AMBIGUOUS_");
-    char var[sizeof q.var + 16];
-    std::snprintf(var, sizeof var, "MCPP_CMD_OF_%s", q.var);
-    const char* stated = value_of(var);                 // one word a line
-    const char* from = stated && *stated ? stated : path;
     unsigned long used = 0;
-    while (*from) {
+    for (const char* from = lines; *from;) {
         unsigned long length = 0;
         while (from[length] && from[length] != '\n') ++length;
         if (out.count == 32 || used + length + 1 > sizeof out.text) {
-            std::printf("build.mcpp: tool_command(\"%s\", \"%s\"): the words are longer than a command_words holds\n",
-                        pkg, tool);
+            std::printf("build.mcpp: %s: the words are longer than a command_words holds\n", asked);
             std::exit(2);
         }
         out.offset[out.count++] = static_cast<int>(used);
@@ -1259,6 +1249,35 @@ inline command_words tool_command(const char* pkg, const char* tool) {
     }
     return out;
 }
+// The words that start a dependency's host tool, the one `dep_bin` answers with
+// the path of; none where that answers "".
+inline command_words tool_command(const char* pkg, const char* tool) {
+    const char* path = dep_bin(pkg, tool);
+    if (!*path) return {};
+    ContractQuestion_ q;
+    contract_names_(q, "MCPP_DEP_", pkg, tool, "_BIN_", "", "MCPP_DEP_AMBIGUOUS_");
+    std::snprintf(q.question, sizeof q.question, "tool_command(\"%s\", \"%s\")", pkg, tool);
+    char var[sizeof q.var + 16];
+    std::snprintf(var, sizeof var, "MCPP_CMD_OF_%s", q.var);
+    const char* stated = value_of(var);
+    return command_of_lines_(stated && *stated ? stated : path, q.question);
+}
+// The words that start `program` of a package declared in `[xlings.dependencies]`, as xlings starts it: its
+// path, or for an image its runner's words and the image. None where the package registered no such program,
+// and none for a payload that is overridden or not installed.
+inline command_words xpkg_command(const char* ns, const char* name, const char* program) {
+    ContractQuestion_ q;
+    contract_names_(q, "MCPP_XPKG_", ns, name, "_", "_CMD_", "MCPP_XPKG_AMBIGUOUS_");
+    unsigned long end = 0;
+    while (q.var[end]) ++end;
+    put_env_name_(q.var, end, sizeof q.var, program);
+    if (ns && *ns)
+        std::snprintf(q.question, sizeof q.question, "xpkg_command(\"%s\", \"%s\", \"%s\")", ns, name, program);
+    else
+        std::snprintf(q.question, sizeof q.question, "xpkg_command(\"%s\", \"%s\")", name, program);
+    return command_of_lines_(contract_answer_(q.question, q.var, q.ambiguous), q.question);
+}
+inline command_words xpkg_command(const char* name, const char* program) { return xpkg_command("", name, program); }
 
 // ── The objects of a link unit (protocol 20, design 2026-11-19 §8.2) ────────
 //

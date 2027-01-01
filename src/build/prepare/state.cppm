@@ -885,6 +885,9 @@ struct PrepareState {
     std::set<std::string> xlingsSkipped;
     // Package keys a build program asked for, installed on request.
     std::set<std::string> requestedPayloads;
+    // What the provider's scope has opted into, with what starts its programs (`mcpp::xpkg_command`): asked when
+    // a build program is first told of a declared payload, and again after one is installed on request.
+    std::optional<std::vector<mcpp::provider::InstalledPackage>> installedPackages;
     // A toolchain named by path, or stated by the build program (mcpp#755):
     // the description the resolver uses, and the decision it is reported as.
     std::optional<mcpp::manifest::LocalToolchain> localToolchain;

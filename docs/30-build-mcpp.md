@@ -199,6 +199,7 @@ int main() {
 | `mcpp::cps_package` *(protocol 22)* | `mcpp:cps-package=` — a package another build system installed, by its CPS description, applied as `include-dir`, `cflag`, `cxxflag`, `link-flag`, `runtime-search-dir`, `rerun-if-changed` and, for its modules, `prebuilt-interface`, `source` and `source-cxxflag`; see below |
 | `mcpp::place_products(dir)` *(protocol 23)* | `mcpp:place-products=` — one more directory of the project where this package's products are placed after each build that succeeded; see below |
 | `mcpp::xpkg_dir(ns, name)` / `mcpp::xpkg_dir(name)` *(2026.8.19+)* | the payload directory of a package declared in `[xlings.workspace]` — by this manifest, or by a dependency compiled into this build program *(2026.9.6.6+)*; `""` when it was not declared or is not installed (see below) |
+| `mcpp::xpkg_command(name, program)` / `mcpp::xpkg_command(ns, name, program)` *(protocol 25)* | the words that start a program of a package declared in `[xlings.dependencies]`, as xlings starts it: its path, or for an image the runner's words and the image; none where the package registered no such program, or its payload is overridden or not installed |
 | `mcpp::xpkg_source(ns, name)` / `mcpp::xpkg_program(ns, name)` *(protocol 15)* | where that payload comes from — `payload`, `override`, `pending`, or `""` — and the program an override named |
 | `mcpp::xpkg_request(ns, name)` / `mcpp::xpkg_pending()` *(protocol 15)* | the directory of a payload declared `provision = "on-request"`, asking for it when it is not installed yet; `xpkg_pending()` is then true and the program should return (see below) |
 | `mcpp::phase()` *(protocol 15)* | `"toolchain"` while a root program states the build toolchain, `"platform"` while a platform's `plugin` runs (protocol 17), `"build"` otherwise |
@@ -1603,6 +1604,13 @@ hold for a native program too.
         .output("gen/proto/foo.pb.cc").submit();
    }
    ```
+
+   `mcpp::xpkg_command(name, program)` does the same for a program of a package
+   declared in `[xlings.dependencies]`: the runner of an image comes with the
+   package, so the project declares nothing more, and a package published for
+   openkal alone is started this way on every machine. Where the store holds a
+   machine's own release of a version and another platform's (`1.0.0` and
+   `1.0.0+openkal`), `xpkg_dir` and `xpkg_command` answer the machine's own.
 
 3. **Declare tools and libraries** as payloads or dependencies; do not load them
    with `dlopen` or from a fixed path of a system.
