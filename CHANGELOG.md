@@ -53,6 +53,10 @@
   link, naming the package that stated it (`library-not-at-hand`); the notice `build/library-not-at-hand` is removed.
   The names the C library contains (`m`, `pthread`, `dl`, `rt`, ...) are answered, as data of the engine's C library
   table and of the C library package's `[c-abi-link] names` (SPEC-013 §9.2, SPEC-002 §3.13).
+- The `<arch>-openkal` targets take `mcpplibs.openkal-platform@0.34.9` by default (the openkal 0.27.9 family, libokrt
+  1.0.4, openkal-image 0.10.9): an image's signal handlers run (`trap`, `alarm`, the end of a child, Ctrl-C), the file
+  mode mask starts as 022, and its `chmod` states whether a file is a program where it answered `ENOSYS`. The registry's
+  `okrun` is 0.10.9.
 - `mcpp emit xpkg --package` of a tree of images whose runner the machine provides writes one `xpm.openkal` table with
   the runner as `deps.runner`; `linux`, `macosx` and `windows` inherit it and keep the dependency for hosts before
   xlings 2027.1.2.1. A self-contained tree and every other package are described as before (SPEC-014 §8).
@@ -62,7 +66,6 @@
 - Where a store held a version's release for the machine and another platform's (`1.0.0` and
   `1.0.0+openkal`) and mcpp had no record of what xlings resolved the request to, `mcpp::xpkg_dir` answered
   whichever the directory listed first; it answers the machine's own.
-
 
 ## [2026.12.31.2] - 2027-01-01
 
