@@ -53,7 +53,7 @@ the host:
 | Windows without it | `gcc@16.2.0` for `x86_64-windows-gnu` |
 | Windows on ARM64 with usable MSVC | `msvc@system` |
 | Windows on ARM64 without it | `llvm@23.1.3` for `aarch64-windows-gnu` |
-| A system that starts images itself (releases after 2026.12.31.2) | `llvm@23.1.3` for `<arch>-openkal` |
+| A system that starts images itself (2027.1.2.1+) | `llvm@23.1.3` for `<arch>-openkal` |
 
 The Linux aarch64 default applies from 2026.10.8.1, and gcc 16.2.0 from
 2026.11.21.1. Existing configured toolchains and targets remain in effect; a

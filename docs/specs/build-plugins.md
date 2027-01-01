@@ -7,7 +7,7 @@
 | 状态 | 草案 v0.23 |
 | 版本 | 0.23 |
 | 最后修改 | 2027-01-01 |
-| 对应实现 | 逐条标注。未注明版本的「已实现」条款对应 mcpp >= 2026.9.26.1;注明 mcpp#702 的条款对应 mcpp >= 2026.9.26.2;注明 mcpp#707、#708、#709、#711 的条款对应 mcpp >= 2026.9.27.1;注明 mcpp#723 的条款对应 mcpp >= 2026.9.28.1;注明 mcpp 2026.9.28.2 的条款对应该版本;§9 与注明 mcpp#734 的条款对应 mcpp >= 2026.9.28.3;注明 mcpp#778 的条款对应 mcpp >= 2026.10.10.1;§10 对应 mcpp >= 2026.10.11.1;R9.10 与协议 17 对应 mcpp >= 2026.10.27.1;§3.1 与协议 18 对应 mcpp >= 2026.11.5.1;协议 19 对应 mcpp >= 2026.11.16.1;协议 20 与 R3.16、R3.17、R6.7、R10.7 对应 mcpp >= 2026.11.19.1;协议 21 与 R10.8–R10.10 对应 mcpp >= 2026.11.21.1;协议 22 与 R2.5 对应 mcpp >= 2026.12.4.1;R3.18 对应 mcpp >= 2026.12.22.1;R2.1 的拼写对应 mcpp >= 2026.12.27.3;协议 23、R2.6 与 R9.11 对应 mcpp >= 2026.12.29.1;协议 24 与 R2.7 对应 mcpp >= 2026.12.31.1;协议 25 与 R6.8–R6.11 对应 mcpp 2026.12.31.2 之后的发布 |
+| 对应实现 | 逐条标注。未注明版本的「已实现」条款对应 mcpp >= 2026.9.26.1;注明 mcpp#702 的条款对应 mcpp >= 2026.9.26.2;注明 mcpp#707、#708、#709、#711 的条款对应 mcpp >= 2026.9.27.1;注明 mcpp#723 的条款对应 mcpp >= 2026.9.28.1;注明 mcpp 2026.9.28.2 的条款对应该版本;§9 与注明 mcpp#734 的条款对应 mcpp >= 2026.9.28.3;注明 mcpp#778 的条款对应 mcpp >= 2026.10.10.1;§10 对应 mcpp >= 2026.10.11.1;R9.10 与协议 17 对应 mcpp >= 2026.10.27.1;§3.1 与协议 18 对应 mcpp >= 2026.11.5.1;协议 19 对应 mcpp >= 2026.11.16.1;协议 20 与 R3.16、R3.17、R6.7、R10.7 对应 mcpp >= 2026.11.19.1;协议 21 与 R10.8–R10.10 对应 mcpp >= 2026.11.21.1;协议 22 与 R2.5 对应 mcpp >= 2026.12.4.1;R3.18 对应 mcpp >= 2026.12.22.1;R2.1 的拼写对应 mcpp >= 2026.12.27.3;协议 23、R2.6 与 R9.11 对应 mcpp >= 2026.12.29.1;协议 24 与 R2.7 对应 mcpp >= 2026.12.31.1;协议 25 与 R6.8–R6.11 对应 mcpp >= 2027.1.2.1 |
 | 相关设计文档 | `.agents/docs/2026-09-26-compile-database-and-issue-699-design.md`(§5)、`.agents/docs/2026-09-28-ecosystem-design-and-optimisation-plan.md`(WS1、WS3)、`.agents/docs/2026-09-28-build-cost-foreign-toolsets-and-library-surface-design.md`(§3、§4)、`.agents/docs/2026-10-10-one-source-one-meaning-design.md`(§4)、`.agents/docs/2026-10-11-build-dependencies-one-pipeline-design.md`、`.agents/docs/2026-12-28-build-directories-plugins-first-and-contribution-design.md`(§2、§3)、`.agents/docs/2026-12-30-modules-through-cps-design.md` |
 | 相关 issue | mcpp#699、mcpp#701、mcpp#702、mcpp#703、mcpp#707、mcpp#708、mcpp#709、mcpp#711、mcpp#734、mcpp#755、mcpp#778、mcpp#797、mcpp#852、mcpp#991、mcpp#1114 |
 | 使用文档 | [docs/30 - build.mcpp](../30-build-mcpp.md)、[docs/31 - 编写规则包](../31-authoring-a-rule-package.md) |
@@ -356,7 +356,7 @@
   | 22 | 2026.12.4.1 | 以 CPS 描述声明的包:`cps_package`(`mcpp:cps-package=`,一个 JSON 载荷,R2.5) |
   | 23 | 2026.12.29.1 | 产物另外放置的目录:`place_products`(`mcpp:place-products=`,R2.6) |
   | 24 | 2026.12.31.1 | 预编译库的模块单元:`prebuilt_interface`(`mcpp:prebuilt-interface=`,R2.7);一个源文件自己的编译选项:`source_cxxflag`(`mcpp:source-cxxflag=<路径>\t<词>`) |
-  | 25 | 2026.12.31.2 之后的发布 | 启动依赖工具与所声明载荷的程序的词:`tool_command`、`xpkg_command`(R6.9) |
+  | 25 | 2027.1.2.1 | 启动依赖工具与所声明载荷的程序的词:`tool_command`、`xpkg_command`(R6.9) |
 
 - **R9.3** 构建信息以事实陈述解析出的工具链,不针对任何外部构建系统:`tool(role)`(这一行的
   工具)、`abi_tool(role)`(目标 ABI 的原生工具,MSVC ABI 上为工具集的 `cl`、`link`、`lib`、

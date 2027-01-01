@@ -911,7 +911,7 @@ Authenticode 可以签名它。Linux 与 macOS 经 shell 启动它：`sh pg-0.1.
 `package.name`（如 `compat.zlib` 写为 `zlib-dev`）；不是包名的词被拒绝（`package-name-form`）。树是一个资产，`runs_on` 为空的树被拒绝。运行器由机器提供的树
 （`self-contained` 以外的各模式）写一张 `openkal` 表（xpkg §4.10）：全部架构共用归档的地址与摘要，程序所需的运行器写为
 `deps.runner`，机器另需提供的运行时写为 `deps.runtime`。`runs_on` 覆盖到的 `linux`、`macosx`、`windows` 再各写
-`inherits = "openkal"` 与列出同一批包的 `deps`，早于 xlings 2027.1.2.1 的宿主读取它（2026.12.31.2 之后的发布）。
+`inherits = "openkal"` 与列出同一批包的 `deps`，早于 xlings 2027.1.2.1 的宿主读取它（mcpp 2027.1.2.1+）。
 `self-contained` 的树携带运行器，每个系统一项只写 `runs_on` 覆盖到的架构，没有 `openkal` 表。树以文件与格式注册它的映像，`xvm.add("<name>", { file = "lib/${arch}/<name>.oke", format = "ok" })`
 （xpkg 0.0.70，设计 openxlings/xlings 2026-12-11 §7）：由宿主的格式表启动它（2026.12.12.1+；此前在 `bin/` 下注册启动器）。
 包写明映像需要运行器的哪个版本时（`launch.needs`，如 `xim:okrun@>=0.9.0`，打包时从映像读出，2026.12.24.1+；`--mode system` 时也从机器提供的运行时读出，2026.12.26.1+），条目把它写为依赖

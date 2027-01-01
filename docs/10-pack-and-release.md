@@ -1137,7 +1137,7 @@ address and digest for every architecture, the runner its programs need as
 `deps.runner`, and a run-time the machine provides as `deps.runtime`. Each of
 `linux`, `macosx` and `windows` that `runs_on` covers then states
 `inherits = "openkal"` and the same packages in `deps`, which is what a host
-older than xlings 2027.1.2.1 reads (releases after 2026.12.31.2). A
+older than xlings 2027.1.2.1 reads (mcpp 2027.1.2.1+). A
 self-contained tree carries its runner; each system's block names the
 architectures its `runs_on` covers, and there is no `openkal` table. A tree registers its image by its file and format, `xvm.add("<name>",
 { file = "lib/${arch}/<name>.oke", format = "ok" })` (xpkg 0.0.70, design

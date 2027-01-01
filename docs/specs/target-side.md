@@ -6,7 +6,7 @@
 | 标题 | 目标侧模型与能力声明(`mcpp:` 保留命名空间) |
 | 状态 | 评审中 v1.16 |
 | 最后修改 | 2027-01-01 |
-| 对应实现 | mcpp >= 2026.8.24.2;§2.2 的对象形式与 §7 mcpp >= 2026.10.26.1;§2.2 的依赖边、§2.5.1 与 §3.12 mcpp >= 2026.12.26.1;§7.7 第 4 类 mcpp >= 2026.12.29.1;§3.13 mcpp 2026.12.31.2 之后的发布 |
+| 对应实现 | mcpp >= 2026.8.24.2;§2.2 的对象形式与 §7 mcpp >= 2026.10.26.1;§2.2 的依赖边、§2.5.1 与 §3.12 mcpp >= 2026.12.26.1;§7.7 第 4 类 mcpp >= 2026.12.29.1;§3.13 mcpp >= 2027.1.2.1 |
 | 相关设计文档 | `.agents/docs/2026-08-24-target-side-design.md`、`.agents/docs/2026-10-23-target-base-and-execution-host-design.md`、`.agents/docs/2026-10-26-control-contract-runtime-and-ide-ecosystem-design.md` §6、`.agents/docs/2026-11-22-kernel-interface-and-derived-state-ecosystem-design.md` |
 | 使用文档 | [docs/22 - 目标侧](../zh/22-target-side.md) |
 
@@ -316,7 +316,7 @@ hosted 与否是 C 环境的一个声明:提供 `hosted-standard-library` 的 sy
 **必须**与其无条件的 `ldflags` 一样进入链接它的程序的命令行;生成的库包在同一条件下同时陈述 `ldflags` 与
 `[target.<条件>.runtime]` 时,后者取代前者中的库引用,与按目标的条件相同。
 
-### 3.13 C 库包含的链接名称 已实现(mcpp 2026.12.31.2 之后)
+### 3.13 C 库包含的链接名称 已实现(mcpp >= 2027.1.2.1)
 
 按名链接的库中,哪些名称属于 C 库本身是该层的事实,而不是引擎对某个平台的清单:引擎的 C 库表按接口给出
 `link-names`,`c-abi` 供给者**可以**以顶层表 `[c-abi-link] names = [...]` 补充。直接链接时这些名称已被回应,其余按名

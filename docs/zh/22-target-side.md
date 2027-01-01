@@ -712,7 +712,7 @@ tcsetattr = { form = "accepted-no-effect", note = "the fields openkal does not n
 某一项时，mcpp 把这份清单读回来，于是 `undefined reference to 'fork'` 会带着
 那句说明它是缺陷还是这个程序所构建环境之限制的话一起到达。
 
-**C 库包含的名称（`[c-abi-link]`，2026.12.31.2 之后的发布）。** 平台以 `ld.lld` 直接链接时产物没有系统库，
+**C 库包含的名称（`[c-abi-link]`，2027.1.2.1+）。** 平台以 `ld.lld` 直接链接时产物没有系统库，
 按名陈述的库或由 C 库回应，或由依赖图供给，否则被拒绝（见[平台](35-platforms.md)）。C 库包含哪些名称是数据：引擎的表给出
 musl 的（`c`、`m`、`rt`、`pthread`、`crypt`、`util`、`xnet`、`resolv`、`dl`），供给 C 库的包可以补充自己的：
 

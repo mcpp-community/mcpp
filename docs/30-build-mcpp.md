@@ -1578,7 +1578,7 @@ Every toolchain mcpp can build a host program with can build a `build.mcpp`,
 including native MSVC — the module handling reads the same tables the main
 build does, so `cl.exe`'s `.ifc` + `/reference` needs no separate support.
 
-## A build program that runs as an image (releases after 2026.12.31.2)
+## A build program that runs as an image (2027.1.2.1+)
 
 Under a host platform whose programs are images (`--host-platform openkal-platform`,
 [35](35-platforms.md)), a build program is an image that the

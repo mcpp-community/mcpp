@@ -160,7 +160,7 @@ seal steps included.
 `--host-platform` and `MCPP_HOST_PLATFORM` select it for one run, and
 `[host]` in `~/.mcpp/config.toml` for one machine.
 
-**On a system that starts images itself** (releases after 2026.12.31.2) -- mcpp
+**On a system that starts images itself** (2027.1.2.1+) -- mcpp
 is then an image the system started, without a loader -- the machine is
 `<arch>-openkal`: the default toolchain is the one of the platform of ok images,
 a platform's tools are taken as published programs and not built (a tool states
@@ -186,7 +186,7 @@ platforms = ["openkal", "host"]
 ```
 
 Where openkal comes first, a build that states no target builds for
-`<arch>-openkal` (releases after 2026.12.31.2), and the `Target` line says why
+`<arch>-openkal` (2027.1.2.1+), and the `Target` line says why
 (`the environment's order: openkal, linux`). `--target`, `[build] target`, the
 configured default target and a stated toolchain that decides one -- one that
 names a target of its own, or that builds no ok image, such as GCC -- keep the
@@ -198,7 +198,7 @@ Where the build is for `<arch>-openkal` and the environment takes openkal first,
 the products' directory holds, beside each program's image (`hello.oke`), a
 starter named as the program (`hello`): the POSIX launcher `mcpp pack` writes,
 which starts the image through the platform's runner found on `PATH`, and holds
-no path of the build (releases after 2026.12.31.2). The image remains the
+no path of the build (2027.1.2.1+). The image remains the
 product. The starter is listed among the products, so `mcpp clean` removes it,
 and it goes when a build no longer makes it; `mcpp run` and `mcpp test` do not
 use it. No starter is written on a host that starts images itself, nor on
@@ -422,7 +422,7 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   `driver = "lld"`, a dependency's `[build] ldflags` (`-Wl,` written as the
   words it carries), `link_library_dirs` and `libraries` reach the `ld.lld`
   line. No run-time search path is written.
-- **A library stated by name has a source** (releases after 2026.12.31.2). An
+- **A library stated by name has a source** (2027.1.2.1+). An
   artifact linked so has no library of a system. A name the graph's C library
   contains (`m`, `pthread`, `dl`, `rt` and the others of musl, and the names a
   C library's package states in `[c-abi-link]`) is answered and adds no word to
@@ -432,7 +432,7 @@ seal   = [["okld", "note", "{}"], ["okld", "place", "{}"], ["okld", "check", "{}
   naming the package that stated it: depend on a package that provides it, or
   state it only where a system has it
   (`[target.'cfg(not(os = "openkal"))'.build]`).
-- **Words of a compiler driver in `ldflags`** (releases after 2026.12.31.2).
+- **Words of a compiler driver in `ldflags`** (2027.1.2.1+).
   `ld.lld` is started for itself, so `-Wl,` is unwrapped, `-pthread` is written as
   `-lpthread` (answered by the C library's names) and `-rdynamic` as
   `--export-dynamic`. Words that only steer a driver or its compiler
