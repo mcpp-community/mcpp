@@ -159,6 +159,12 @@ struct Runner {
     // that was asked to end has not). A variable the invocation has keeps its
     // value. Part of the command, as `requires` is.
     std::map<std::string, std::string> testEnv;
+    // `not_run_exit = 77`: THE STATUS BY WHICH THE RUNNER SAYS THAT IT RAN
+    // NOTHING -- no board is connected, its port belongs to another program. Any
+    // other status but 0 is the artifact's failure. `mcpp test` counts such a
+    // test as not run; `mcpp run` hands the status on. 0: the runner has none.
+    // Part of the command, as `requires` is.
+    int                      notRunExit = 0;
     // WHETHER THE RUNNER IS USED (R1, design 2026-11-15 §5.1). A runner whose
     // first use fetches a whole machine image or an emulator, or leaves state
     // outside the build tree and the package store, is stated `enabled = false`

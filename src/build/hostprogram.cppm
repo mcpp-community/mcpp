@@ -550,6 +550,7 @@ struct runner_spec {
     bool        longlived = false;    // no natural end; `mcpp test` does not use it
     bool        exclusive = false;    // runs do not overlap
     bool        enabled   = true;     // false: used once a project or this machine enables it
+    int         not_run_exit = 0;     // the status by which it says that it ran nothing; 0: it has none
     runner_spec& arg(const char* token)   { put(cmd_, token); return *this; }
     runner_spec& hosts(const char* pair)  { put(hosts_, pair); return *this; }   // `<os>-<arch>`
     // `requires` is a C++ keyword: the nearest spelling of the table's key.
@@ -559,6 +560,7 @@ struct runner_spec {
         std::printf(",\"host\":");                    json_detail::esc(host);
         std::printf(",\"longlived\":%s,\"exclusive\":%s,\"enabled\":%s",
                     longlived ? "true" : "false", exclusive ? "true" : "false", enabled ? "true" : "false");
+        if (not_run_exit) std::printf(",\"not_run_exit\":%d", not_run_exit);
         if (overflow_) std::printf(",\"overflow\":true");
         std::printf(",\"cmd\":[%s]", cmd_.c_str());
         std::printf(",\"hosts\":[%s]", hosts_.c_str());

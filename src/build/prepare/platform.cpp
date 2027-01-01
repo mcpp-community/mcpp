@@ -1785,6 +1785,7 @@ mp::Statement platform_statement(const PrepareState& state, std::vector<std::str
         if (!f.host.empty()) r.host = f.host;
         if (!f.enabled) { r.enabled = false; r.enabledSet = true; }
         if (f.exclusive) { r.exclusive = true; r.exclusiveSet = true; }
+        r.notRunExit = f.notRunExit;
     };
     if (!state.m->buildConfig.runner.empty()) {
         program.runner.cmd = state.m->buildConfig.runner;

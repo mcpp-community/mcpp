@@ -351,8 +351,8 @@ std::expected<Selection, std::string> select_host(std::string_view flagOrEnv, bo
     return none;
 }
 
-// ONE RUNNER OVER ANOTHER (SPEC-013 §10; R1, R2): `cmd`, `requires`, `test_env`
-// and `enabled` are one statement, replaced together; `host`, `hosts`,
+// ONE RUNNER OVER ANOTHER (SPEC-013 §10; R1, R2): `cmd`, `requires`, `test_env`,
+// `not_run_exit` and `enabled` are one statement, replaced together; `host`, `hosts`,
 // `exclusive`, `longlived` and `built-as` each stand until a nearer statement
 // writes them. A table without `cmd` adjusts the runner below it.
 void merge_runner(mp::Runner& b, const mp::Runner& o) {
@@ -363,6 +363,7 @@ void merge_runner(mp::Runner& b, const mp::Runner& o) {
         b.package = o.package;
         b.floor = o.floor;
         b.testEnv = o.testEnv;
+        b.notRunExit = o.notRunExit;
         b.origin = o.origin;
         b.set = true;
         b.enabled = o.enabledSet ? o.enabled : true;
@@ -372,6 +373,7 @@ void merge_runner(mp::Runner& b, const mp::Runner& o) {
         b.enabledSet = true;
     }
     if (!o.set && !o.testEnv.empty()) b.testEnv = o.testEnv;
+    if (!o.set && o.notRunExit != 0) b.notRunExit = o.notRunExit;
     if (!o.builtAs.empty()) b.builtAs = o.builtAs;
     if (!o.host.empty()) b.host = o.host;
     if (o.exclusiveSet) {

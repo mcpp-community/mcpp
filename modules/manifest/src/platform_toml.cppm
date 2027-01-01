@@ -384,6 +384,11 @@ std::expected<Runner, std::string> Reader::runner(const toml::Value& v, std::str
                         return std::unexpected(std::format("{}.{} must be a string, the variable's value", key, name));
                     r.testEnv[name] = value.as_string();
                 }
+            } else if (k == "not_run_exit") {
+                if (!val.is_int() || val.as_int() < 1 || val.as_int() > 255)
+                    return std::unexpected(std::format(
+                        "{} must be a status from 1 to 255, by which the runner says that it ran nothing", key));
+                r.notRunExit = static_cast<int>(val.as_int());
             } else if (k == "built-as") {
                 if (!val.is_table())
                     return std::unexpected(std::format(
@@ -399,7 +404,7 @@ std::expected<Runner, std::string> Reader::runner(const toml::Value& v, std::str
             } else {
                 warn(std::format(
                     "{}: '{}' is not a key of a runner (ignored); the keys are cmd, host, hosts, "
-                    "exclusive, requires, argv0, package, floor, test_env, enabled, longlived, built-as", where, k));
+                    "exclusive, requires, argv0, package, floor, test_env, not_run_exit, enabled, longlived, built-as", where, k));
             }
         }
     } else {

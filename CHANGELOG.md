@@ -47,6 +47,9 @@
 - A runner table states the variables `mcpp test` sets for its command, `test_env = { NAME = "1" }`; `mcpp run` does not
   set them, and a variable the environment has keeps its value. The key belongs to the command: a statement that replaces
   `cmd` replaces it too (SPEC-013 §10).
+- A runner table names the status by which the runner says that it ran nothing, `not_run_exit = 77`: no board is
+  connected, or its port is in use. `mcpp test` counts such a test as not run, with the runner's last line as the reason,
+  and exits 2; `mcpp run` returns the status. A build program states it in `mcpp::runner_spec` (SPEC-013 §10, #1190).
 - `[platform] plugin_phases` names the preparations the platform's program runs in, `build` or `pack`; with `["pack"]` an
   ordinary build neither compiles nor runs it, nor builds the tools it asks for. Without the key it runs in every build,
   as before (SPEC-013 §12.1).

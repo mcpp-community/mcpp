@@ -1750,6 +1750,7 @@ struct RunnerChoice {
     bool notEnabled = false;
     std::vector<std::string> requires_;
     std::map<std::string, std::string> testEnv;   // what a test's run sets for it (`runner.test_env`)
+    int notRunExit = 0;                 // the status by which it says that it ran nothing (`runner.not_run_exit`)
     std::string name;                   // the named runner; empty: the default
     // The hosts the stated runner exists for, when this machine is not one
     // of them (`runner.hosts`): the runner is not taken, and a refusal for
@@ -1969,6 +1970,7 @@ RunnerChoice choose_device_action(const BuildContext& ctx,
             c.fromManifest = overrides_program(pf.runner.origin,
                                                !ctx.manifest.buildConfig.runner.empty());
             c.testEnv = pf.runner.testEnv;
+            c.notRunExit = pf.runner.notRunExit;
             take(pf.runner);
         }
     } else if (auto it = pf.runners.find(std::string(which));
@@ -1981,6 +1983,7 @@ RunnerChoice choose_device_action(const BuildContext& ctx,
                                            nr != ctx.manifest.buildConfig.namedRunners.end());
         c.longLived = it->second.longlived;
         c.testEnv = it->second.testEnv;
+        c.notRunExit = it->second.notRunExit;
         take(it->second);
     }
     // AND THE TOOLCHAIN'S OWN ANSWER, WHEN NOTHING ABOVE GAVE ONE.
@@ -5064,6 +5067,21 @@ struct TestResult {
     std::optional<mcpp::build::result::Launch> launch;
 };
 
+// Whether `status` is the runner's word that it ran nothing (`runner.not_run_exit`): no board is connected, or its port
+// belongs to another program. A program that spoke the test protocol ran, whatever its status.
+static bool ran_nothing(const RunnerChoice& choice, bool underRunner, int status, int protocol) {
+    return underRunner && choice.notRunExit != 0 && status == choice.notRunExit && protocol == 0;
+}
+
+// Why, as the runner said it: the last line it wrote.
+static std::string ran_nothing_reason(const std::string& runner, int status, std::string_view said) {
+    const auto end = said.find_last_not_of(" \t\r\n");
+    said = end == std::string_view::npos ? std::string_view{} : said.substr(0, end + 1);
+    const auto line = said.substr(said.find_last_of('\n') + 1);
+    return std::format("{}, exit {}{}{}", std::filesystem::path(runner).filename().string(), status,
+                       line.empty() ? "" : ": ", line);
+}
+
 // THE MACHINE'S CLASS (SPEC-017 P12.4): its processor's model, else its
 // architecture and logical processors. A runner on a hosted pool lands on
 // processors 1.6 times apart in speed (design 2026-11-20 §3.1); estimates
@@ -6243,6 +6261,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
         auto tRunPhase = std::chrono::steady_clock::now();
         std::atomic<std::size_t> next{0};
         std::mutex reportMutex;
+        std::string ranNothingSaid;   // what the runner last said when it ran nothing
 
         // ONE BUDGET FOR THE MACHINE (SPEC-017 O11, design 2026-11-20 §5.5): a
         // directory of a slot file per job of the run; each worker holds one
@@ -6536,6 +6555,13 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
                         "{} ... FAIL (timeout after {}s)", r.name, static_cast<long long>(limit_of(r))));
                     results.push_back({r.name, TestResult::St::RunFail, exitCode, {},
                                        runOutput, ms, true, {}, r.buildMs});
+                } else if (ran_nothing(runnerChoice, !runnerTmpl.empty(), exitCode, spoken)) {
+                    // The runner had nothing to run it on: the same words for every test it is asked to run, shown
+                    // under the first.
+                    if (!json) mcpp::ui::plain(std::format("{} ... not run", r.name));
+                    if (std::exchange(ranNothingSaid, runOutput) == runOutput) runOutput.clear();
+                    results.push_back({r.name, TestResult::St::NotRun, exitCode, {}, runOutput, ms, false,
+                                       ran_nothing_reason(r.argv.front(), exitCode, ranNothingSaid), r.buildMs});
                 } else if (exitCode == 0) {
                     if (!json) mcpp::ui::plain(std::format(
                         "{} ... ok ({:.2f}s{})", r.name, static_cast<double>(ms) / 1000.0, casesNote));

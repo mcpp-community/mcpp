@@ -212,7 +212,7 @@ enum class Slot : std::size_t {
     PackPrograms,
     // Protocol 19 (design 2026-11-15 R2): one runner, default or named, as the
     // table it is in data -- `cmd`, `host`, `hosts`, `requires`, `enabled`,
-    // `longlived`, `exclusive` -- in one JSON payload (`mcpp::runner_spec`).
+    // `longlived`, `exclusive`, `not_run_exit` -- in one JSON payload (`mcpp::runner_spec`).
     RunnerSpecs,
     // Protocol 20 (design 2026-11-19 §8.4): `<package>\t<tool>` for each tool
     // `mcpp::dep_bin` was asked for that no edge and no feature declares. The
@@ -1206,6 +1206,7 @@ void apply(mcpp::manifest::Manifest& m, const Directives& d) {
         fields.enabled   = j.value("enabled", true);
         fields.exclusive = j.value("exclusive", false);
         fields.longLived = j.value("longlived", false);
+        fields.notRunExit = j.value("not_run_exit", 0);
         if (name.empty()) {
             bc.runner.insert(bc.runner.end(), cmd.begin(), cmd.end());
             if (fields.exclusive) bc.runExclusive = true;
@@ -1661,6 +1662,9 @@ std::string runner_spec_error(const Directives& d) {
         if (auto h = j.value("host", std::string()); !h.empty() && h != "same-arch" && h != "any")
             return std::format("build.mcpp's runner_spec for {} states host \"{}\"; it is \"same-arch\" or \"any\".",
                                shown, h);
+        if (const auto status = j.value("not_run_exit", 0); status < 0 || status > 255)
+            return std::format("build.mcpp's runner_spec for {} states not_run_exit {}; it is a status from 1 to 255.",
+                               shown, status);
         if (!seen.insert(name).second)
             return std::format("build.mcpp submitted a runner_spec for {} twice; a runner is one statement.", shown);
         const bool tokens = name.empty()

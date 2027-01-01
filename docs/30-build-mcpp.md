@@ -342,6 +342,7 @@ web.submit();
 |---|---|
 | `cmd` | `.arg(tok)`, as `action.arg()` |
 | `longlived`, `exclusive`, `enabled` | fields of the same name (`enabled` defaults to `true`) |
+| `not_run_exit` | the field of the same name; `0` leaves it unstated (2027.1.2.1+) |
 | `host` | the field of the same name (`"same-arch"`, `"any"`) |
 | `hosts` | `.hosts(pair)`, one `<os>-<arch>` per call |
 | `requires` | `.require(pkg)`: `requires` is a C++ keyword |

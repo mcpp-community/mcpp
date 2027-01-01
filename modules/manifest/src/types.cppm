@@ -1002,11 +1002,13 @@ struct NamedRunner {
     bool                     longLived = false;
     // The rest of the runner's table (`mcpp::runner_spec`, protocol 19; R2):
     // the packages it is installed from, where it exists, how it reaches the
-    // artifact, whether runs overlap and whether it is enabled.
+    // artifact, whether runs overlap, whether it is enabled, and the status by
+    // which it says that it ran nothing.
     std::vector<std::string> requires_, hosts;
     std::string              host;
     bool                     exclusive = false;
     bool                     enabled   = true;
+    int                      notRunExit = 0;
 };
 
 // THE C STANDARD OF A PACKAGE THAT DECLARES NONE (#695).

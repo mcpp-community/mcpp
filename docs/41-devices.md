@@ -280,6 +280,7 @@ and the manifest table that would declare it.
 | `runner_longlived(name)` | has no natural end; the operator ends it |
 | `longlived = true` in a runner table | the same, stated in data (2026.11.16.1+) |
 | `test_env = { NAME = "1" }` in a runner table | variables `mcpp test` sets for the runner and `mcpp run` does not; one the environment has keeps its value (2027.1.2.1+) |
+| `not_run_exit = 77` in a runner table | the status by which the runner says that it ran nothing (2027.1.2.1+) |
 
 `openocd -c "program image.elf verify reset exit"` terminates and `openocd -c
 "init"` does not, and the two are spelled alike up to the argument the package
@@ -289,6 +290,25 @@ to infer it from — so the package states it.
 `mcpp run --runner debug` starts a **server** and stops there. The client that
 attaches is the user's debugger or IDE, which learns what it needs through the
 machine-output protocol.
+
+### A runner with nothing to run on (2027.1.2.1+)
+
+A runner for hardware can find no board connected, or its port in use by another
+program. Its status is then the same kind as that of a test that ran and failed,
+so a machine without the board would report failures that say nothing of the
+program. `not_run_exit` names the status that means this:
+
+```toml
+[target.thumbv7em-none-eabihf]
+runner = { cmd = ["probe-rs", "run", "--chip", "STM32L475VG", "{}"], not_run_exit = 77 }
+```
+
+`mcpp test` counts such a test as not run, with the last line the runner wrote as
+the reason, and the command exits 2, as for any test that was not run
+([08 — Testing](08-testing.md)); a test that failed beside it makes that 1.
+`mcpp run` returns the status as it is. A tool with no status of its own for this
+is started by a script that looks for the board first. The status is one the
+programs themselves do not return.
 
 ## Runs that cannot overlap
 

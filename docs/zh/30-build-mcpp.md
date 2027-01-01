@@ -298,6 +298,7 @@ web.submit();
 |---|---|
 | `cmd` | `.arg(tok)`，与 `action.arg()` 相同 |
 | `longlived`、`exclusive`、`enabled` | 同名字段（`enabled` 缺省为 `true`） |
+| `not_run_exit` | 同名字段；`0` 为不陈述（2027.1.2.1+） |
 | `host` | 同名字段（`"same-arch"`、`"any"`） |
 | `hosts` | `.hosts(pair)`，每次一个 `<os>-<arch>` |
 | `requires` | `.require(pkg)`：`requires` 是 C++ 关键字 |
