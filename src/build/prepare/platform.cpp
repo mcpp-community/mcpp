@@ -1261,6 +1261,9 @@ std::expected<bool, std::string> step4b_apply_platform(PrepareState& state) {
                 "{}: the package for the tool {} names no package; write {{ name = \"<package>\", ... }}",
                 mcpp::platform::origin_text(e.origin), name));
         if (state.platformInjected.contains("tool:" + name)) continue;
+        // A system that starts images itself takes a platform's tools as published programs (SPEC-013 §4.3): an
+        // image that builds an image needs the tool first.
+        if (mcpp::toolchain::triple::starts_images_itself(mcpp::toolchain::triple::host_triple())) continue;
         toolsByKey[key].push_back(name);
         toolEntryOf[key] = &e;
     }
@@ -1667,7 +1670,7 @@ mp::Statement platform_statement(const PrepareState& state, std::vector<std::str
     // on the hosts the provider names for it.
     mp::Statement s;
     if (auto const* p = chosen_provider(state); p && !p->runner.empty()) {
-        const auto host = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(),
+        const auto host = mcpp::toolchain::target::host_pair(mcpp::toolchain::triple::host_triple().os,
                                                              mcpp::toolchain::platform::host_arch);
         const bool here = p->runnerHosts.empty()
             || std::ranges::any_of(p->runnerHosts, [&](std::string_view h) {
@@ -1762,6 +1765,11 @@ mp::Statement platform_statement(const PrepareState& state, std::vector<std::str
         else mcpp::diag::warning("runner/enabled", std::format(
             "{}={} is not true or false (ignored)", enabledKey, *e));
     }
+    // A system that starts images itself starts an image of its own architecture directly, so the runner the
+    // platform or the row states for other systems is not used; one the project or the machine states still is.
+    if (!mcpp::toolchain::triple::platform_runner_applies(mcpp::toolchain::triple::host_triple(), t)
+        && (s.runner.origin.tier == mp::Tier::Platform || s.runner.origin.tier == mp::Tier::BuiltIn))
+        s.runner = mp::Runner{};
     return s;
 }
 
@@ -1848,6 +1856,15 @@ std::expected<void, std::string> step13_finish_platform(PrepareState& state, Bui
             }
             if (!linksSomething) continue;
             refusal::record(refusal::Code::PlatformToolAbsent);
+            const auto selector = P.active ? std::format("'cfg(platform = \"{}\")'",
+                                                         mp::platform_name(state.platformPackageShortName))
+                                           : t.str();
+            if (mcpp::toolchain::triple::starts_images_itself(mcpp::toolchain::triple::host_triple()))
+                return std::unexpected(std::format(
+                    "{} links {} with `{}`, and it is not on this machine: a system that starts images itself takes "
+                    "a platform's tools as published programs and builds none.\n"
+                    "       Install the program, or name it under [target.{}.tools]: {} = {{ program = \"<name>\" }}",
+                    stater, t.str(), name, selector, name));
             auto it = P.fields.tools.find(name);
             const std::string from = it == P.fields.tools.end()
                 ? std::string("no package that builds it is named")
@@ -1860,11 +1877,7 @@ std::expected<void, std::string> step13_finish_platform(PrepareState& state, Bui
                 "\n"
                 "           [target.{}.tools]\n"
                 "           {} = \"<package>@<version>\"      # or {{ path = \"<dir>\" }}, {{ program = \"<name>\" }}",
-                stater, t.str(), name, from,
-                P.active ? std::format("'cfg(platform = \"{}\")'",
-                                       mp::platform_name(state.platformPackageShortName))
-                         : t.str(),
-                name));
+                stater, t.str(), name, from, selector, name));
         }
     }
     if (state.tc)

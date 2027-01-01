@@ -1604,7 +1604,7 @@ bool runner_exists_here(const mcpp::manifest::platform::Runner& r) {
     if (!r.hostsSet || r.origin.tier == T::Manifest || r.origin.tier == T::Config
         || r.origin.tier == T::Env)
         return true;
-    const auto here = std::format("{}-{}", mcpp::toolchain::platform::name(),
+    const auto here = std::format("{}-{}", mcpp::toolchain::triple::host_triple().os,
                                                          mcpp::toolchain::platform::host_arch);
     return std::ranges::contains(r.hosts, here) || std::ranges::contains(r.hosts, std::string("*"));
 }

@@ -160,6 +160,13 @@ seal steps included.
 `--host-platform` and `MCPP_HOST_PLATFORM` select it for one run, and
 `[host]` in `~/.mcpp/config.toml` for one machine.
 
+**On a system that starts images itself** (releases after 2026.12.31.2) -- mcpp
+is then an image the system started, without a loader -- the machine is
+`<arch>-openkal`: the default toolchain is the one of the platform of ok images,
+a platform's tools are taken as published programs and not built, and images of
+the machine's architecture are started directly, not through the platform's
+runner. No such system is released yet.
+
 ## The hosted arrangement
 
 A host triple that selects a platform takes only the platform's

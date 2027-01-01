@@ -1040,7 +1040,9 @@ build_group(PrepareState& state, const fs::path& dir, const std::vector<Program>
     // THE RUNNER, under a host platform: the platform's, with its program
     // as that build located it (§6.1). A platform with none cannot run what
     // it built, which is said here rather than at the first program's run.
-    if (!tc.platform.empty()) {
+    // A system that starts images itself starts them with no runner.
+    if (!tc.platform.empty()
+        && !mcpp::toolchain::triple::starts_images_itself(mcpp::toolchain::triple::host_triple())) {
         auto const& pr = ctx->plan.platform.fields.runner;
         if (!pr.set || pr.cmd.empty())
             return std::unexpected(std::format(

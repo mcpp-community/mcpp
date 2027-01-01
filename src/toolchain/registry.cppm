@@ -1206,7 +1206,7 @@ bool host_can_serve(const triple::Triple& target) {
     // graph is known. Which hosts a payload exists for is a fact of the index,
     // written once beside the provider; this function names no system and no
     // architecture.
-    const auto host = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(),
+    const auto host = mcpp::toolchain::target::host_pair(mcpp::toolchain::triple::host_triple().os,
                                                          mcpp::toolchain::platform::host_arch);
     const auto identity = target.str();
     for (auto const* p : mcpp::toolchain::target::providers())

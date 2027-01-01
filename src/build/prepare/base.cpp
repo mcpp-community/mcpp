@@ -380,7 +380,7 @@ std::expected<fs::path, std::string> package_root(const std::string& ref, bool i
 
 const mcpp::toolchain::target::Provider* chosen_provider(const PrepareState& state) {
     if (state.targetChoice.provider.empty()) return nullptr;
-    const auto host = mcpp::toolchain::target::host_pair(mcpp::toolchain::platform::name(),
+    const auto host = mcpp::toolchain::target::host_pair(mcpp::toolchain::triple::host_triple().os,
                                                          mcpp::toolchain::platform::host_arch);
     const mcpp::toolchain::target::Provider* named = nullptr;
     for (auto const* p : mcpp::toolchain::target::providers()) {

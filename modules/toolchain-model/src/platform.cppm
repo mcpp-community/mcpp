@@ -43,6 +43,8 @@ export namespace mcpp::toolchain::platform {
 // is the build's in both: an image runs on a machine of its own architecture.
 constexpr std::string_view name() { return mcpplibs::os::name(mcpplibs::os::host()); }
 inline constexpr std::string_view host_arch = mcpplibs::os::name(mcpplibs::os::ARCH);
+// Whether this mcpp is an ok image (openkal SPEC clause 12) rather than a program of one system.
+inline constexpr bool kOkImage = mcpplibs::os::is_openkal;
 constexpr bool host_is(mcpplibs::os::platform p) { return mcpplibs::os::host() == p; }
 constexpr std::string_view xpkg_platform() {
     return host_is(mcpplibs::os::platform::windows) ? "windows"

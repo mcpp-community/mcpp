@@ -420,6 +420,13 @@ std::filesystem::path mcpp_exe_path() {
 
 namespace {
 
+// Whether this machine starts the graph's commands with no shell between (SPEC-013 §4.3): the rules then use the
+// forms that need none, which are the ones Windows takes.
+bool no_shell() {
+    return mcpplibs::os::host() == mcpplibs::os::platform::windows
+        || mcpp::toolchain::triple::starts_images_itself(mcpp::toolchain::triple::host_triple());
+}
+
 // The engine a step of `plan`'s graph starts: the build directory's link
 // (mcpp.build.graph_engine), which is a program in both of mcpp's forms; this
 // engine's own path where the planner named none.
@@ -2523,12 +2530,12 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
                                            : std::format("$mmd -MF $out.d{} ", traits.moduleFileDepsFlag))
                    : std::string{};
     const std::string mmd_filter =
-        (needsGnuModuleFilter && (mcpplibs::os::host() != mcpplibs::os::platform::windows))
+        (needsGnuModuleFilter && !no_shell())
         ? " && awk 'NR==1{print;next} /^[^ ]/{exit} {print}' "
           "\"$out.d.raw\" > \"$out.d\" && rm -f \"$out.d.raw\""
         : "";
     const std::string win_depfile_filter =
-        (needsGnuModuleFilter && (mcpplibs::os::host() == mcpplibs::os::platform::windows))
+        (needsGnuModuleFilter && no_shell())
         ? "$mcpp depfile-filter --raw $out.d.raw --out $out.d -- "
         : "";
     // The GNU driver writes the Make rule `$out.d`; the executor gives
@@ -2631,7 +2638,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         return cu.fillsCache ? traits.headerTextFlag : std::string_view();
     };
     append("rule cxx_module\n");
-    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
+    if (no_shell()) {
         const std::string payload = " $local_includes";
         append(std::format("  command = {}{}$cxx{} $cxxflags $unit_cxxflags"
                            " $module_output $module_lang {}{}\n",
@@ -2725,7 +2732,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         // ninja's `restat` compares the output's MTIME, and a compiler that
         // rewrites an equivalent BMI still moves it. What ends the rebuild
         // here is putting the old file back.
-        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
+        if (no_shell()) {
             const std::string payload = " $local_includes";
             append(std::format(
                 "  command = {}{}$cxx{} $cxxflags $unit_cxxflags{} $header_text{} {}$in {}$out\n",
@@ -2749,7 +2756,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         // write one file. Identical to cxx_object except for the language flag
         // that tells the driver this source is a module interface.
         append("rule cxx_module_object\n");
-        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
+        if (no_shell()) {
             const std::string payload = " $local_includes";
             append(std::format("  command = {}{}$cxx{} $cxxflags $unit_cxxflags{} {}{}\n",
                                win_depfile_filter, objectPrefix, rsp_ref(payload), module_src_flags,
@@ -2767,7 +2774,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     }
 
     append("rule cxx_object\n");
-    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
+    if (no_shell()) {
         const std::string payload = " $local_includes";
         append(std::format("  command = {}{}$cxx{} $cxxflags $unit_cxxflags {}{}\n",
                            win_depfile_filter, objectPrefix, rsp_ref(payload), mmd_flag,
@@ -2940,7 +2947,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     // expands the words.
     const std::string expandWord = flags.archiverTakesResponseFiles ? std::string{} : std::string(" --expand");
     auto publish_link = [&](std::string cmd, bool archive) {
-        if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
+        if (no_shell()) {
             if (archive)
                 return textWord.empty() && expandWord.empty()
                     ? cmd : "$mcpp link-output --output $out" + textWord + expandWord + " -- " + cmd;
@@ -3168,7 +3175,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
     }
 
     append("rule runtime_alias\n");
-    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
+    if (no_shell()) {
         // PE has no soname symlink, so the alias is a copy — and a copy of a
         // just-rebuilt DLL is exactly the hazard #311 is about (a program still
         // running from a previous `mcpp run` holds the old one). Route it
@@ -3180,7 +3187,7 @@ std::string emit_ninja_string(const BuildPlan& plan, std::string* placements,
         append("  command = mkdir -p $$(dirname $out) && rm -f $out && ln -s $$(basename $in) $out\n");
     }
     append("  description = ALIAS $out\n");
-    if (mcpplibs::os::host() == mcpplibs::os::platform::windows) {
+    if (no_shell()) {
         append("  restat = 1\n");
     }
     append("\n");
@@ -5165,7 +5172,7 @@ std::optional<std::string> check_inline_command_lengths(const std::string& manif
         if (auto lit = literalCommand.find(rule); lit != literalCommand.end())
             measured = lit->second;
         auto over = mcpp::build::cmdlimits::check_inline(
-            measured, (mcpplibs::os::host() == mcpplibs::os::platform::windows), /*needsShell=*/(mcpplibs::os::host() != mcpplibs::os::platform::windows));
+            measured, (mcpplibs::os::host() == mcpplibs::os::platform::windows), /*needsShell=*/!no_shell());
         if (!over) continue;
 
         // The edge is named by its FIRST output and the count of the rest:
