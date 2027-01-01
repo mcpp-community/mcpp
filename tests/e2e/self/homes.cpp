@@ -303,7 +303,9 @@ E2E homes{"homes", s::home_fixture, [] {
         // below the floor asks for it, and one whose entry is above it asks for nothing.
         const auto work = s::case_dir();
         std::string every;
-        for (int release = 0; release < 1000; ++release) every += row(std::format("0.{}.{}", release / 10, release % 10));
+        constexpr int minors = 100, patches = 32;
+        for (int release = 0; release < minors * patches; ++release)
+            every += row(std::format("0.{}.{}", release / patches, release % patches));
         const s::project app(work / "app", {{"mcpp.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\n"}, {"src/main.cpp", "int main() { return 0; }\n"}});
         const auto asked = [&](std::string_view version) {
             const registry_with_entry had(work / version, version, every);

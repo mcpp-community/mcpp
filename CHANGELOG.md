@@ -65,7 +65,7 @@
   and its tools state their published images. An image's signal handlers run (`trap`, `alarm`, the end of a child,
   Ctrl-C), a request to end reaches a copy of a program (`kill` of a background job in a shell), the file
   mode mask starts as 022, and its `chmod` states whether a file is a program where it answered `ENOSYS`. The registry's
-  `okrun` is 0.10.11.
+  `okrun` is 0.10.12.
 - `mcpp emit xpkg --package` of a tree of images whose runner the machine provides writes one `xpm.openkal` table with
   the runner as `deps.runner`; `linux`, `macosx` and `windows` inherit it and keep the dependency for hosts before
   xlings 2027.1.2.1. A self-contained tree and every other package are described as before (SPEC-014 §8).
