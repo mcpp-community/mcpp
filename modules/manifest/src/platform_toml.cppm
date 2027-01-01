@@ -376,6 +376,14 @@ std::expected<Runner, std::string> Reader::runner(const toml::Value& v, std::str
                         "{} must be a command of [platform.tools] with the artifact as `{{}}`, for example "
                         "[\"okld\", \"inspect\", \"{{}}\"]", key));
                 r.floor = std::move(*w);
+            } else if (k == "test_env") {
+                if (!val.is_table())
+                    return std::unexpected(std::format("{} must be a table of variables, for example {{ NAME = \"1\" }}", key));
+                for (auto const& [name, value] : val.as_table()) {
+                    if (name.empty() || name.contains('=') || !value.is_string())
+                        return std::unexpected(std::format("{}.{} must be a string, the variable's value", key, name));
+                    r.testEnv[name] = value.as_string();
+                }
             } else if (k == "built-as") {
                 if (!val.is_table())
                     return std::unexpected(std::format(
@@ -391,7 +399,7 @@ std::expected<Runner, std::string> Reader::runner(const toml::Value& v, std::str
             } else {
                 warn(std::format(
                     "{}: '{}' is not a key of a runner (ignored); the keys are cmd, host, hosts, "
-                    "exclusive, requires, argv0, package, floor, enabled, longlived, built-as", where, k));
+                    "exclusive, requires, argv0, package, floor, test_env, enabled, longlived, built-as", where, k));
             }
         }
     } else {

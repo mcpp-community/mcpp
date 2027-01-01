@@ -452,6 +452,36 @@ int main() {
         expect(fatal(e2e::contains(s::text(r), std::format("[target.{}] runner = true", host)))) << "H: the refusal does not name the spelling: " << s::text(r);
     };
 
+    "1238 a runner states what a test's run sets for it"_test[s::unix_shell] = [] {
+        // SPEC-013 §10: `test_env` is set by `mcpp test` for the runner and not by `mcpp run`; a variable the
+        // environment has keeps its value. The runner writes down what it was given.
+        auto p = s::project::scaffold("app");
+        for (const auto& t : s::glob(p.at("tests"), "*.cpp")) fs::remove(t);
+        p.write("src/main.cpp", "int main() { return 0; }\n");
+        p.write("tests/one.cpp", "int main() { return 0; }\n");
+        const auto seen = s::case_dir() / "seen";
+        const auto runner = (s::case_dir() / "runner.sh").string();
+        s::write_executable(runner, std::format("#!/bin/sh\necho \"[$TOY_SAYS]\" > '{}'\nexec \"$@\"\n", seen.string()));
+        const auto base = p.read("mcpp.toml");
+        const auto state = [&](std::string_view value) {
+            p.write("mcpp.toml", base + std::format("\n[target.'cfg(unix)']\nrunner = {{ cmd = [\"{}\"], test_env = {} }}\n", runner, value));
+        };
+        const auto said = [&] { return s::read_file(seen); };
+        state("{ TOY_SAYS = \"waits\" }");
+        auto r = p.mcpp({"test"});
+        expect(fatal(e2e::succeeded(r))) << "test: " << s::text(r);
+        expect(eq(said(), "[waits]\n")) << s::text(r);
+        r = p.mcpp({"run"});
+        expect(fatal(e2e::succeeded(r))) << "run: " << s::text(r);
+        expect(eq(said(), "[]\n")) << s::text(r);
+        r = p.mcpp({"test"}, s::options{.env = {{"TOY_SAYS", "mine"}}});
+        expect(fatal(e2e::succeeded(r))) << "test with the variable set: " << s::text(r);
+        expect(eq(said(), "[mine]\n")) << s::text(r);
+        state("[\"TOY_SAYS\"]");
+        r = p.mcpp({"test"});
+        expect(r.status != 0 && e2e::contains(s::text(r), "test_env must be a table of variables")) << s::text(r);
+    };
+
     "1093 a build program states a runner as its table"_test[s::unix_shell] = [] {
         // R2: a dependency's `mcpp::runner_spec` states the default runner with `requires` and
         // `enabled = false`, and a named long-lived one. The run is refused naming the package,

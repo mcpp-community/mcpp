@@ -1541,30 +1541,6 @@ run_contract_env(const mcpp::build::BuildContext& ctx, const std::filesystem::pa
     return env;
 }
 
-// THE HAND-OFF TO A RUNNER, of a test however it was built: the list of the
-// files the program carries (MCPP_RUNTIME_FILES) and the run contract
-// (MCPP_RUN_*, the closure written beside the list). Only a program run through
-// a runner or `run_under` is handed them; one run directly receives neither,
-// and passes neither on to the programs it runs. The test run of a build and
-// the run of an archive's tests both take it from here: two copies of it had
-// differed in which programs received the list (e2e 672, 2026-11-14).
-std::expected<std::vector<std::pair<std::string, std::string>>, std::string>
-runner_handoff_env(const mcpp::build::BuildContext& ctx, const std::filesystem::path& artifact,
-                   const std::vector<std::pair<std::string, std::filesystem::path>>& carried,
-                   std::string_view mode, std::string_view triple, const std::filesystem::path& tree = {},
-                   const std::vector<std::pair<std::string, std::filesystem::path>>& runFiles = {}) {
-    std::vector<std::pair<std::string, std::string>> env;
-    auto both = carried;
-    both.insert(both.end(), runFiles.begin(), runFiles.end());
-    auto listed = write_runtime_files_list(ctx, artifact, both, tree);
-    if (!listed) return std::unexpected(listed.error());
-    env.emplace_back(std::string(kRuntimeFilesEnv), listed->string());
-    auto closure = write_run_closure(ctx, artifact, carried, mode, triple, tree, runFiles);
-    if (!closure) return std::unexpected(closure.error());
-    for (auto& kv : run_contract_env(ctx, artifact, mode, triple, *closure)) env.push_back(std::move(kv));
-    return env;
-}
-
 // `run_under`, its program located as a runner's is (the payloads the project
 // declared, then PATH). An empty result with an empty error is "this
 // machine".
@@ -1773,6 +1749,7 @@ struct RunnerChoice {
     // its first use would install.
     bool notEnabled = false;
     std::vector<std::string> requires_;
+    std::map<std::string, std::string> testEnv;   // what a test's run sets for it (`runner.test_env`)
     std::string name;                   // the named runner; empty: the default
     // The hosts the stated runner exists for, when this machine is not one
     // of them (`runner.hosts`): the runner is not taken, and a refusal for
@@ -1791,6 +1768,36 @@ struct RunnerChoice {
     // the selector that enables a runner for every row of the platform.
     std::string platform;
 };
+
+// THE HAND-OFF TO A RUNNER, of a test however it was built: the list of the
+// files the program carries (MCPP_RUNTIME_FILES) and the run contract
+// (MCPP_RUN_*, the closure written beside the list). Only a program run through
+// a runner or `run_under` is handed them; one run directly receives neither,
+// and passes neither on to the programs it runs. The test run of a build and
+// the run of an archive's tests both take it from here: two copies of it had
+// differed in which programs received the list (e2e 672, 2026-11-14). What the
+// runner's statement sets for a test (`test_env`) is part of it, where the
+// invocation does not have the variable itself.
+std::expected<std::vector<std::pair<std::string, std::string>>, std::string>
+runner_handoff_env(const mcpp::build::BuildContext& ctx, const std::filesystem::path& artifact,
+                   const std::vector<std::pair<std::string, std::filesystem::path>>& carried,
+                   const RunnerChoice& choice, const std::filesystem::path& tree = {},
+                   const std::vector<std::pair<std::string, std::filesystem::path>>& runFiles = {}) {
+    constexpr std::string_view mode = "test";
+    const std::string_view triple = choice.tripleKey;
+    std::vector<std::pair<std::string, std::string>> env;
+    for (auto const& [name, value] : choice.testEnv)
+        if (!mcpp::invocation::get(name)) env.emplace_back(name, value);
+    auto both = carried;
+    both.insert(both.end(), runFiles.begin(), runFiles.end());
+    auto listed = write_runtime_files_list(ctx, artifact, both, tree);
+    if (!listed) return std::unexpected(listed.error());
+    env.emplace_back(std::string(kRuntimeFilesEnv), listed->string());
+    auto closure = write_run_closure(ctx, artifact, carried, mode, triple, tree, runFiles);
+    if (!closure) return std::unexpected(closure.error());
+    for (auto& kv : run_contract_env(ctx, artifact, mode, triple, *closure)) env.push_back(std::move(kv));
+    return env;
+}
 
 // THE PLACES A RUNNER'S TEMPLATE NAMES (SPEC-016 §6). `{sysroot}` is the base
 // the artifact was linked against (a user-mode emulator's root); `{pkg:<name>}`
@@ -1961,6 +1968,7 @@ RunnerChoice choose_device_action(const BuildContext& ctx,
             c.tmpl = pf.runner.cmd;
             c.fromManifest = overrides_program(pf.runner.origin,
                                                !ctx.manifest.buildConfig.runner.empty());
+            c.testEnv = pf.runner.testEnv;
             take(pf.runner);
         }
     } else if (auto it = pf.runners.find(std::string(which));
@@ -1972,6 +1980,7 @@ RunnerChoice choose_device_action(const BuildContext& ctx,
         c.fromManifest = overrides_program(it->second.origin,
                                            nr != ctx.manifest.buildConfig.namedRunners.end());
         c.longLived = it->second.longlived;
+        c.testEnv = it->second.testEnv;
         take(it->second);
     }
     // AND THE TOOLCHAIN'S OWN ANSWER, WHEN NOTHING ABOVE GAVE ONE.
@@ -1994,7 +2003,7 @@ RunnerChoice choose_device_action(const BuildContext& ctx,
     // manifest cannot carry: the triple is native here. On a freestanding
     // target that leaves nothing to execute, and the caller's existing
     // no-runner error is the correct answer.
-    if (noRunner && !c.tmpl.empty()) { c.tmpl.clear(); c.ignored = true; c.notEnabled = false; }
+    if (noRunner && !c.tmpl.empty()) { c.tmpl.clear(); c.testEnv.clear(); c.ignored = true; c.notEnabled = false; }
     return c;
 }
 
@@ -6792,7 +6801,7 @@ static int test_run_member(TestBuild& tb, const TestOptions& testOpts,
             const std::string_view of = owner.empty() ? std::string_view(lu.memberOf) : owner;
             with_member(*ctx, of, [&] { carried = runtime_files_for(*ctx, exe, of); });
             const std::vector<std::pair<std::string, std::filesystem::path>> none;
-            if (auto handoff = runner_handoff_env(*ctx, exe, carried, "test", runnerChoice.tripleKey, {},
+            if (auto handoff = runner_handoff_env(*ctx, exe, carried, runnerChoice, {},
                                                   testDir ? testDir->files : none))
                 for (auto& kv : *handoff) childEnv.push_back(std::move(kv));
             else if (invocationNotRunReason.empty())
@@ -7634,8 +7643,7 @@ export int run_test_archive(std::span<const std::string> passthrough, BuildOverr
                     const auto source = (opened->root / f).lexically_normal();
                     carried.emplace_back(source.lexically_relative(r.program.parent_path()).generic_string(), source);
                 }
-                auto handoff = runner_handoff_env(*tb.ctx, r.program, carried, "test", tb.runnerChoice.tripleKey,
-                                                  opened->root);
+                auto handoff = runner_handoff_env(*tb.ctx, r.program, carried, tb.runnerChoice, opened->root);
                 if (!handoff) {
                     reasons.push_back(std::format("{}: {}", t.name, handoff.error()));
                     ++notRun;

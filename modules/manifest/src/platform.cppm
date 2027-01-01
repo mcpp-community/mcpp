@@ -154,6 +154,11 @@ struct Runner {
     // `requires` is.
     std::string              package;
     std::vector<std::string> floor;
+    // WHAT `mcpp test` SETS FOR THIS RUNNER, and `mcpp run` does not: the words
+    // by which the runner's program says more of a program under test (why one
+    // that was asked to end has not). A variable the invocation has keeps its
+    // value. Part of the command, as `requires` is.
+    std::map<std::string, std::string> testEnv;
     // WHETHER THE RUNNER IS USED (R1, design 2026-11-15 §5.1). A runner whose
     // first use fetches a whole machine image or an emulator, or leaves state
     // outside the build tree and the package store, is stated `enabled = false`

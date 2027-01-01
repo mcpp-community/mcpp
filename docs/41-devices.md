@@ -279,6 +279,7 @@ and the manifest table that would declare it.
 | default | runs to completion; the exit code is the verdict |
 | `runner_longlived(name)` | has no natural end; the operator ends it |
 | `longlived = true` in a runner table | the same, stated in data (2026.11.16.1+) |
+| `test_env = { NAME = "1" }` in a runner table | variables `mcpp test` sets for the runner and `mcpp run` does not; one the environment has keeps its value (2027.1.2.2+) |
 
 `openocd -c "program image.elf verify reset exit"` terminates and `openocd -c
 "init"` does not, and the two are spelled alike up to the argument the package

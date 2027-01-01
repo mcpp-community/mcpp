@@ -227,6 +227,7 @@ mcpp run --pkg-format app --runner other    # a typed --runner still wins
 | default | runs to completion; the exit code is the verdict |
 | `runner_longlived(name)` | has no natural end; the operator ends it |
 | runner 表中的 `longlived = true` | 同上，以数据陈述（2026.11.16.1+） |
+| runner 表中的 `test_env = { NAME = "1" }` | `mcpp test` 为运行器设置、`mcpp run` 不设置的变量；环境已有的变量保持原值（2027.1.2.2+） |
 
 `openocd -c "program image.elf verify reset exit"` 会终止，
 `openocd -c "init"` 不会，两者的拼写直到包所选的那个参数为止都一样。

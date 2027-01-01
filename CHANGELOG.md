@@ -4,6 +4,14 @@
 > Each `## [<version>]` section is that release's notes. Entries are written in English
 > from 2026.9.28.3 on; earlier entries remain as written.
 
+## [2027.1.2.2] - 2027-01-02
+
+### Added
+
+- A runner table states the variables `mcpp test` sets for its command, `test_env = { NAME = "1" }`; `mcpp run` does not
+  set them, and a variable the environment has keeps its value. The key belongs to the command: a statement that replaces
+  `cmd` replaces it too (SPEC-013 §10).
+
 ## [2027.1.2.1] - 2027-01-02
 
 ### Added
