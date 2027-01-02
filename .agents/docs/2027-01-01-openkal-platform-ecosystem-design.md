@@ -1,11 +1,11 @@
 ---
 subject: ecosystem
-status: active
+status: landed
 ---
 
 # openkal 作为平台：包、构建与环境的生态适配方案
 
-**日期：** 2027-01-01 · **状态：** 已通过，实施中 · **涉及仓库：** libxpkg、base、xlings、xim-pkgindex、mcpp、openkal-platform、openkal-image、luban、mcpp-index
+**日期：** 2027-01-01 · **状态：** 已实施（第 17 节） · **涉及仓库：** libxpkg、base、xlings、xim-pkgindex、mcpp、openkal-platform、openkal-image、luban、mcpp-index
 **规范：** SPEC-004、SPEC-007、SPEC-011、SPEC-013、SPEC-014、SPEC-016；xpkg §3.6、§3.7、§4；xlings-toml、xlings-lock
 **来源：** xlings#832、#828、#825；mcpp#1187、#1186、#1185、#1184、#1138、#880
 
@@ -553,3 +553,39 @@ xlings#825 的第二阶段（移除旧的环境实现）在 luban 发布使用�
 - **可验证。** 除 V8 外，全部判据不需要网页；V5 在 Linux 上即可证明构建程序的层次终止于映像。
 - **与原始提案的差别。** 提案要求依赖只从包自己的平台取；改为先取自己的平台再按顺序，并以 ABI 核对库，使映像可以调用只有本机版的命令行工具。
   提案把封装改写为数据列为待办；它已经是数据，缺少的是一步与声明。
+
+## 17. 实施结果
+
+全部各步已经发布。与前文不同之处以本节为准。
+
+| 仓库 | 版本 | 内容 |
+|---|---|---|
+| mcpp | 2026.12.31.2、2027.1.2.1 | 第 6、7、10 节；宿主为 openkal 时的工具链、构建程序与封装；运行器的 `not_run_exit` |
+| libxpkg | 0.0.81 | 平台的选择、启动方式的计算与格式的识别；xpkg 规范 4.10 |
+| xlings | 2027.1.2.1 至 2027.1.2.4 | 第 4、5 节；经运行器启动的程序得到其包声明的环境；映像以命令名启动 |
+| openkal-platform | 0.34.10 | 封装的数据与 `plugin_phases` |
+| xim-pkgindex | 2027-01-02 | 映像的构建流程（`tools/res`）；busybox、curl、git、jq、llvm、lua、sqlite、vim、okld、okprof 的映像；`openkal-devkit` |
+
+与 8.1 节不同：`platforms` 与 `runners` 由 xlings 定义和读写，base 没有这两个字段；mcpp 经 libxlings 取得项目环境的顺序。
+
+第 13 节各项的结果：
+
+| 编号 | 结果 | 依据 |
+|---|---|---|
+| V1 | 成立 | mcpp 的 `golden/*`，xlings 在三个系统上的单元与端到端用例 |
+| V2 | 成立 | `PackagePlatforms.*`（Linux、macOS、Windows）；五台干净机器与一台 macOS 15.5 上以正式版本重复 |
+| V3 | 成立 | xim-pkgindex 的 `ci_candidates`：jq、llvm、sqlite、vim 在 Linux（两种架构）、macOS、Windows 上安装并运行 |
+| V4、V11 | 成立，有一处限制 | 2026.12.27.1 与 2027.1.1.2 安装并运行当日索引中的 mcpp、jq、sqlite、busybox，`self update` 之后照常可用。限制：较早的客户端以 `remove jq@1.8.1+openkal` 移除的是本机的一份 |
+| V5 | 成立 | `e2e/openkal` 的 1228、953 |
+| V6 | 成立 | 网页系统中封装的 `.okb` 与 Linux 上封装的逐字节相同 |
+| V7 | 成立 | `e2e/openkal` 的 1229 |
+| V8 | 在 Node 中成立，持续集成未建立 | openkal-web 的内核，只用正式版本，从空的家目录开始：`xlings install mcpp git`，`mcpp new`、`build`、`run`、`test` |
+| V9 | 在 Linux、macOS 上成立 | `e2e/openkal` 的 1235；Windows 上不写出启动器，由 `mcpp run` 启动 |
+| V10 | 成立 | `e2e/build/basics` |
+| V12、V13 | 成立 | `ProgramFormats.*`、`Platforms.WhereImagesStartAloneTheyAreTheMachinesOwn` |
+| V14 | 成立 | `PackagePlatforms.AnUpdateSaysWhereAnotherPlatformIsFurther` |
+| V15 | 成立 | `PackagePlatforms.ALockOfOnePlatformHoldsUnderAnOrder` |
+
+尚未验证：浏览器页面中的内存与网络（V8 在 Node 中进行）；没有网络时封装 `.okb`（Windows 的启动器需要下载）。
+
+第 15 节各项：编译器映像由索引的流程构建，归档为 39 MB（x86_64）与 38 MB（aarch64）；`okld` 与 `okprof` 的映像已经发布；构建程序的第三层消失（V5）。

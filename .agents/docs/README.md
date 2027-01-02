@@ -102,7 +102,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### ecosystem
 
-- [openkal 作为平台：包、构建与环境的生态适配方案](2027-01-01-openkal-platform-ecosystem-design.md) — active
+- [openkal 作为平台：包、构建与环境的生态适配方案](2027-01-01-openkal-platform-ecosystem-design.md) — landed
 - [okrun 与 ok 镜像的跨版本兼容](2026-12-23-okrun-image-compatibility-design.md) — landed
 - [发布形态的宿主语义：2026.12.22.1 的跨仓库修正](2026-12-21-release-form-host-semantics-design.md) — landed
 - [生态架构升级：镜像发布、libxlings 与来源身份](2026-12-18-image-release-libxlings-and-source-identity-design.md) — landed
@@ -240,7 +240,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### 2027-01
 
-- [openkal 作为平台：包、构建与环境的生态适配方案](2027-01-01-openkal-platform-ecosystem-design.md) — active
+- [openkal 作为平台：包、构建与环境的生态适配方案](2027-01-01-openkal-platform-ecosystem-design.md) — landed
 ### 2026-12
 
 - [不构建的命令以一种形式作答](2026-12-30-one-form-for-the-answers-of-a-command-design.md) — landed
