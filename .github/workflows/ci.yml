@@ -855,16 +855,29 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
+      # Only `success` and `skipped` pass: a job no hosted machine took reads as `abandoned` here
+      # (run 53205252488, attempt 2), which a list of the bad results did not have. GitHub has too few
+      # machines of macOS on ARM64, so its test lanes are let through once the run was started again
+      # (ci-again.yml) and none came a second time; the run's summary and the tree's mark say which.
       - name: Every job passed or was not this tier's
+        id: jobs
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           set -euo pipefail
-          bad=$(jq -r 'to_entries[] | select(.value.result == "failure" or .value.result == "cancelled") | "\(.key): \(.value.result)"' <<< "$NEEDS")
+          without=""
+          if [ "$GITHUB_RUN_ATTEMPT" -ge 2 ]; then
+            without=$(jq -r '[to_entries[] | select((.key | startswith("macos")) and .value.result == "abandoned") | .key] | join(", ")' <<< "$NEEDS")
+          fi
+          bad=$(jq -r --arg without "$without" '($without | split(", ")) as $let
+            | to_entries[] | select((.value.result | IN("success", "skipped") | not) and (.key | IN($let[]) | not))
+            | "\(.key): \(.value.result)"' <<< "$NEEDS")
           if [ -n "$bad" ]; then
             echo "::error::the run did not pass:"; echo "$bad"; exit 1
           fi
-          echo "every job passed or was not this run's"
+          echo "without=$without" >> "$GITHUB_OUTPUT"
+          [ -z "$without" ] || echo "::warning::no machine took these jobs, asked twice; they tested nothing: $without"
+          echo "every${without:+ other} job passed or was not this run's"
       - uses: actions/checkout@v4
         if: ${{ always() }}
       - name: What the run took, here and in the mirror
@@ -879,6 +892,7 @@ jobs:
           TREE: ${{ needs.changes.outputs.tree }}
           MIRROR: ${{ needs.lanes.outputs.mirror }}
           MIRROR_RUN: ${{ needs.lanes.outputs.mirror_run }}
+          WITHOUT: ${{ steps.jobs.outputs.without }}
         run: |
           set -euo pipefail
           mkdir verified tested
@@ -888,7 +902,8 @@ jobs:
             echo "mirror $MIRROR@$MIRROR_RUN" >> verified/mark
             echo "$MIRROR@$MIRROR_RUN" >> tested/runs
           fi
-          echo "The tree \`$TREE\` is verified by this run." >> "$GITHUB_STEP_SUMMARY"
+          [ -z "$WITHOUT" ] || echo "without $WITHOUT" >> verified/mark
+          echo "The tree \`$TREE\` is verified by this run${WITHOUT:+, without the jobs no machine took: $WITHOUT}." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: ${{ needs.changes.outputs.set == 'full' && needs.lanes.outputs.part != 'mirror' }}
         with:
