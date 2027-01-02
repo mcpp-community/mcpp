@@ -18,7 +18,7 @@ superseded_by: 2026-09-07-....md  # when status is superseded
 ---
 ```
 
-389 records.
+390 records.
 
 ## By subject
 
@@ -102,6 +102,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### ecosystem
 
+- [任何地方的 Luban 开发环境：映像、启动器与翻译的分层方案](2027-01-01-programs-anywhere-and-runners-design.md) — active
 - [openkal 作为平台：包、构建与环境的生态适配方案](2027-01-01-openkal-platform-ecosystem-design.md) — landed
 - [okrun 与 ok 镜像的跨版本兼容](2026-12-23-okrun-image-compatibility-design.md) — landed
 - [发布形态的宿主语义：2026.12.22.1 的跨仓库修正](2026-12-21-release-form-host-semantics-design.md) — landed
@@ -240,6 +241,7 @@ Records that declare one. Everything else is listed by date below.
 
 ### 2027-01
 
+- [任何地方的 Luban 开发环境：映像、启动器与翻译的分层方案](2027-01-01-programs-anywhere-and-runners-design.md) — active
 - [openkal 作为平台：包、构建与环境的生态适配方案](2027-01-01-openkal-platform-ecosystem-design.md) — landed
 ### 2026-12
 
